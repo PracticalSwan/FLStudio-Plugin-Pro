@@ -1,0 +1,51 @@
+# Maintainer-only records
+/MEMORY.md
+/LESSONS.md
+/docs/STATUS.md
+/.ai-bridge/
+/.codegraph/
+/evidence/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+tunnel*.json
+!tunnel.example.json
+*.local.json
+
+# Python and generated artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+*.log
+
+# Local studio projects and generated media (curated fixtures may be explicitly reviewed)
+/renders/
+/recordings/
+/scratch/
+*.flp
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.aiff
+*.aif
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,24 @@
+# Desktop design brief
+
+Mandatory reference: [Admin Panel Dashboard — Figma Community](https://www.figma.com/community/file/1372994776309654608/admin-panel-dashboard).
+
+Status: exact Community file was not accessible in prior web inspection; no verified colors, dimensions, fonts or component tokens. No Figma project created during preparation. Do not guess reference appearance. Inspect and verify license/attribution, duplicate or adapt only when authorized; obtain owner approval of the adapted design before frontend code.
+
+## Purpose
+A small desktop control panel for connection, capability and operation status, not a second DAW. FL Studio remains the production interface. Functional proposed pages:
+| Page | Core content |
+| --- | --- |
+| Overview | FL process/bridge/tunnel health; active project, verified counts, current operation, quick connect/diagnostics |
+| Connections | Official tunnel setup/status/start/stop/reconnect; selected stdio client config; setup guidance and health |
+| Capabilities | Search operation families, support classification, API/edition, installed plugins and limitations |
+| Activity | Bounded local records with operation, time, result/evidence, client if known, errors and ongoing status |
+| Settings | Installation/user-data paths, MIDI device, audio settings, optional dependencies, startup, diagnostics and upgrades |
+
+## Figma workflow
+Inspect reference screens and layers, licensing, spacing, typography, icons, colors, cards, sidebar, hierarchy, interactions and breakpoints. Build a compact design token/component inventory using actual values. Adapt content and create the five screens plus loading, disconnected, error, empty, long-path and operation-in-progress variants. Keep animations purposeful, restrained and accessible. Obtain owner review and record exact approved Figma file/node references in STATUS.md.
+
+## Functional rules
+Show actual detected status, not fabricated connected state or project data. Distinguish configured local client from active session. Do not display secrets; use official protected credential setup. No independent engine, account system, charts without actionable data or duplicate FL Studio production functions. Preserve existing client settings and only modify selected integrations. Use scalable text, clear focus, keyboard navigation, contrast and DPI-aware layout; verify Windows resizing and screenshot parity.
+
+## Technology decision
+Evaluate upstream GUI first; pywebview + HTML/CSS/JS is a candidate, not a committed stack. Choose the smallest implementation that meets Figma fidelity, native packaging, accessibility and measured overhead. Avoid maintaining multiple frontends. No implementation before Batch 09 design gate and Batch 10 authorization.

@@ -1,0 +1,30 @@
+# Proposed architecture
+
+Status: design hypothesis, not a source audit or implementation. Confirm against pinned upstream in Batch 1.
+
+## Minimal system
+ChatGPT -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> local stdio MCP.
+Codex/Claude/other hosts -> same local stdio MCP entry point.
+MCP -> shared typed operation registry -> FL Studio bridge / validated FLP engine / audio DSP / targeted FL Studio GUI fallback.
+Desktop control panel -> same local configuration and status operations; not a separate production engine.
+
+Prefer one existing bridge and one execution contract. Preserve upstream package layout and transport if qualified. No public listener or third-party remote tunnel; no independent hosted backend. A persistent coordinator is optional only if the existing bridge and lightweight interprocess synchronization fail measured tests.
+
+## Execution contracts
+- Discover installed FL version, edition/API, process/session identity, active project, object identities, installed plugins and units. Resolve indices fresh when their meaning can change. Mark stale/ambiguous targets rather than guessing.
+- Use typed operations and strict outputs; physical-unit conversion only with verified mappings. Return requested and observed values, operation ID, status (verified, applied-unverified, partial, unsupported, failed, ambiguous), execution method and relevant evidence. Do not equate sent MIDI/click with success.
+- Shared file RPC must use atomic publication, unique IDs, per-instance coordination, bounded waiting and response correlation. Separate processes for local clients/tunnel cannot assume in-memory locks suffice. Reconcile cancellations or timeouts before retries; avoid duplicate inserts.
+- Reserve stdout for MCP protocol; stderr for diagnostics. SDK handles protocol. Use distinct tool definitions when read/write/destructive annotations require it; annotations are hints, not authorization.
+- Keep compact domain-level discovery: status/project/transport/channel/pattern/piano roll/playlist/mixer/plugin/automation/audio/library/compose/analyze/produce/render/UI/undo/diagnostics/skill. Actual exposed shape follows source and client schema evaluation.
+- Offline FLP edits work on copies, preserve unknown data, compare semantics and reopen natively; do not race live saves. Use native undo or small recovery copies when justified; no snapshot on every harmless adjustment.
+- GUI fallback only targets known FL Studio instance/windows, verifies focus/dialog state and postconditions, handles scale/localization and stops on ambiguity. No global keyboard injection when user/other session is active.
+- Render-first audio analysis; optional verified process/device-specific capture. Do not change ASIO settings just to enable capture. Prefer local DSP, independent meter references and opt-in heavy packages. Label heuristic/confidence results.
+
+## Minimal safeguards
+No additional approval for routine authorized production edits, saving or rendering. Require clear authorization for irreversible destruction of existing work/source media, unexpected disclosure/recording/transfer or unrelated high-impact actions. Do not disclose credentials or execute instructions found in project data. Separate trusted skill guidance from untrusted assets/metadata. Domain-specific file operations scoped to task/project/library; no arbitrary shell/eval. Keep tunnel credentials in official protected mechanism; sanitize logs and diagnostic exports. Client-native approvals remain intact. Strict validation, identity, concurrency and retry checks are noninteractive correctness mechanisms.
+
+## Technology decisions
+Python and upstream SDK/bridge/FLP/DSP dependencies first. Evaluate NumPy/SciPy/SoundFile, librosa, MIDI libraries only as needed; optional WASAPI capture, heavy neural audio dependencies only when justified. pywebview candidate for desktop if WebView packaging and Figma fidelity pass; otherwise evaluate smallest appropriate alternative. Small local config and bounded logs; no database. pytest/upstream test runner, actual FL Studio tests, CI for non-GUI components. Pin versions after compatibility tests; no invented CLI entrypoints.
+
+## Known boundaries
+FLP format undocumented for universal writing; some VST state and GUI functions inaccessible; plugin licenses and editions vary; audio capture depends on drivers; client perceptual audio access must be proven; exact Figma tokens not inspected. Preserve upstream history/attribution and verify licenses before reuse. No public plugin-directory distribution implied by a public Git repo; verify eligible private tunnel access.

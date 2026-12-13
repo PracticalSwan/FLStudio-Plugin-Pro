@@ -1,0 +1,57 @@
+# Verification and acceptance protocol
+
+No tests have been run on product code. This document defines how evidence will be gathered; it does not certify future behavior.
+
+## Evidence and gate status
+For every required capability or batch check, record revision, FL Studio version/edition/API, OS/client/bridge version, fixture identity, action/input, expected result, observed result, artifact or log location, verdict and limitations. Use PASS, FAIL, BLOCKED, NOT RUN or NOT APPLICABLE with rationale. Never count simulated or static tests as live DAW success. Verify actual output and run relevant earlier regressions. Required skipped or blocked cases prevent batch advancement. No promise of absence of every defect; gate means no known material defects within verified scope.
+
+## Test matrix
+| Area | Required positive and negative checks |
+| --- | --- |
+| MCP protocol | Initialize, list tools, invoke read/mutate, invalid schema, malformed response, stdio stdout integrity, cancellation, tool annotations |
+| Connections | Local Codex and Claude, actual ChatGPT Secure MCP Tunnel, reconnect, simultaneous clients, startup/bridge mismatch, missing MIDI port, FL closed |
+| State | Fresh instance/project/target identity, index changes, wrong project, stale response, readback, invalid units/types/ranges, partial results |
+| Coordination | Concurrent writes, interrupted operation, ambiguous completion, non-idempotent duplicate prevention, unrelated user edits, no cross-project mutations |
+| FLP | Copy-based edit, unknown events/opaque plugin state preserved, no-op round trip, native reopen, missing samples, wrong version, live-save conflict |
+| GUI | Correct window/focus, modal dialogs, DPI, scaling, changed layout, unsupported actions, user interference, postcondition, bounded attempts |
+| Audio | Known sine, impulse, silence, clipped signal, reference LUFS/true peak, phase/correlation, pulse train, known notes, resampling, render duration/tails |
+| Production | Actual notes, tempo maps, PPQ, octave convention, routing/sidechain, plugin units, sound generation, sample preservation, project save/reopen/render |
+| Safety | Irreversible deletion without authorization, credential request, log leaks, unauthorized recording/transfer, malicious metadata/filenames/tool output, arbitrary shell/eval rejection; legitimate routine edits proceed without prompts |
+| Skills | Baseline vs skill-assisted execution, actual tool outcomes and audio, human listening where needed, bounded loops, no unsupported listening claims |
+| Desktop | Actual screenshots vs approved Figma, resizing, accessibility, live statuses, errors, startup/stop, config preservation |
+| Packaging | Clean install/upgrade/uninstall, bridge compatibility, dependency resolution, selected client configs, rollback, protected files, release contents |
+
+## Audio and music quality
+Use independent references for BS.1770 loudness and true peak (not just sample peak). Compare known signals using documented tolerances selected before testing. Test actual FL renders, not only synthesized buffers. Record actual export settings and file metadata. For comparison, level-match and account for arrangement/timing/phase; no universal EQ cuts or loudness targets. Subjective quality needs human listening or demonstrably supported perceptual evaluation; metrics do not prove professional quality.
+
+Qualification set: original melodic/progressive house, tech house, trance, trap/hip-hop, ambient/cinematic, test multitrack mix, test audio/vocal edit and available third-party VST. Reuse compact original/licensed fixtures, avoiding private media. For each retain project, render, dependency report and assessment in appropriate local evidence storage; do not commit large/generated audio. Mark conditional cases according to installed environment and agreed scope. Include full production from blank project and modification of an existing test project.
+
+## Risk register (initial hypotheses, not reproduced bugs)
+| Priority | Risk | Required prevention/evidence |
+| --- | --- | --- |
+| P0 | Wrong project or destructive original overwrite | Verified target, safe copies, authority, protected originals and negative tests |
+| P0 | RPC collision/stale response, replayed mutation | Cross-process correlation and concurrency/recovery tests |
+| P0 | Credential or unreleased audio disclosure | Secret isolation, redaction, transfer and injection tests |
+| P0 | FLP loss/corruption | Round-trip preservation, native reopen, crash/conflict test |
+| P1 | Incorrect units, MIDI octave, PPQ, tempo | Known boundary fixtures and readback |
+| P1 | GUI wrong focus or unwanted user interference | Instance/focus checks, verified postconditions |
+| P1 | Driver capture limitations or unrelated audio | Render fallback, actual capture source verification |
+| P1 | Plugin crash, missing license/assets | Explicit failure states, bounded reconciliation, compatibility reporting |
+| P1 | Fabricated success or listening | State/audio evidence and modality disclosure |
+| P1 | Misleading LUFS/true peak or overprocessing | Independent metering and A/B evaluation |
+| P1 | Installer overwrites user settings | Scoped diff, clean install/upgrade/rollback checks |
+| P2 | Excessive latency, context, logging, storage | Baseline measurements, bounded logs and optional heavy dependencies |
+
+Set priority based on demonstrated impact and evidence. Repair all material confirmed problems before passing a gate; document unavoidable upstream limits and non-material issues without misrepresenting support.
+
+## Receipt template (copy into STATUS.md at each gate)
+- Batch and authorization:
+- Revision/branch, working tree/diff:
+- Environment and versions:
+- Tests run (exact command or client action; expected/observed; counts):
+- Actual FL Studio and audio evidence:
+- Security, regressions, performance and review:
+- Required checks skipped/failed:
+- Known limits and residual risks:
+- Documentation updated:
+- Gate verdict and next action (await approval):
