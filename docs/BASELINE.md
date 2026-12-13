@@ -24,6 +24,9 @@ Windows 11; isolated CPython 3.11.14, uv 0.9.21; upstream project version 1.0.0,
 | Full post-fix local recheck | Aborted by pytest internal error (exit 3; 322 passed, 120 failed before interruption). Host was under severe memory pressure; exact cause of all failures not established |
 | Distribution build | Pass: wheel and sdist generated; both FL-side scripts present in wheel |
 | Clean wheel installation and real stdio subprocess | Pass: 14 unique tools and truthful offline status |
+| Full post-fix CI (Windows, Ubuntu) | PASS; Windows 1,138 passed / 11 skipped; Ubuntu 1,126 passed / 23 skipped; zero failures on both |
+| Standalone FLBench | 50/50 on both CI runners |
+| Isolated bridge installation | PASS; both installed scripts byte-identical to source, no MIDI/client changes |
 | Actual live native and audio operations | Blocked pending trusted FL installation and wake-port setup |
 | Full qualification | Not passed |
 
@@ -47,13 +50,15 @@ uv pip install --python .venv/Scripts/python.exe -e ".[dev,audio]"
 .venv/Scripts/python.exe scripts/run_flbench.py --strict
 uv build
 ```
-The full rerun and standalone benchmark must be checked independently before recording PASS. Distribution build, clean wheel installation and real stdio smoke (`python scripts/check_stdio.py`) passed. The initial suite includes the 50-task FLBench assertion; do not count it as separate standalone run evidence. Scope all test data and avoid existing user projects. Do not use the broad upstream installer or `doctor --fix` as an unreviewed recovery action.
+The post-fix regression suite, standalone benchmark, builds and real stdio checks passed in [CI run 49144312932](https://github.com/PracticalSwan/FLStudio-Plugin-Pro/actions/runs/49144312932) at revision `8e3a53f7f49834921fa37aa7841650b49d9368b1`. The local clean wheel installation also passed. CI skipped platform-specific or installed-DAW cases; these are not live qualifications. The bridge installer was exercised locally using a new isolated user-data directory with `--no-midi --no-clients`; both installed scripts matched the source bytes. Scope all test data and avoid existing user projects. Do not use the broad upstream installer or `doctor --fix` as an unreviewed recovery action.
 
 ## Remaining gate
 
-Use a trusted FL executable; verify FL version/edition/API, actual MIDI wake device/bridge script paths, supported plugins, and native read/write/readback, notes, mixer, save/reopen and FL-render output on a test-owned project. Complete full regression, standalone benchmark and record CI results. The actual stdio subprocess and build/install artifact already passed offline checks. Keep Batch 02 blocked until these requirements pass. See [verification](VERIFICATION.md).
+Use a trusted FL executable; verify FL version/edition/API, actual MIDI wake device/bridge script paths, supported plugins, and native read/write/readback, notes, mixer, save/reopen and FL-render output on a test-owned project. The full offline CI, standalone benchmark, actual stdio subprocess, build/install artifact and isolated bridge installation have passed. Executable integrity recheck still returns Authenticode HashMismatch for both installed executables; no live launch or repair has been performed. Use an official trusted installation before proceeding. Keep Batch 02 blocked until these requirements pass. See [verification](VERIFICATION.md).
 
 ## References
+- [Official Image-Line download and update guidance](https://www.image-line.com/fl-studio/download)
+- [Image-Line installation and parallel-installation guidance](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/app_flstudioinstallationfiles.htm)
 - [Image-Line MIDI scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm)
 - [Image-Line export and CLI rendering](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/fformats_save_export.htm)
 - [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
