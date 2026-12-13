@@ -27,7 +27,8 @@ Windows 11; isolated CPython 3.11.14, uv 0.9.21; upstream project version 1.0.0,
 | Full post-fix CI (Windows, Ubuntu) | PASS; Windows 1,138 passed / 11 skipped; Ubuntu 1,126 passed / 23 skipped; zero failures on both |
 | Standalone FLBench | 50/50 on both CI runners |
 | Isolated bridge installation | PASS; both installed scripts byte-identical to source, no MIDI/client changes |
-| Actual live native and audio operations | Blocked pending trusted FL installation and wake-port setup |
+| Current-version bridge and virtual MIDI setup | PASS for installation/configuration: both scripts match source; signed loopMIDI 1.0.16.27 and fLMCP port verified |
+| Actual live native and audio operations | Blocked by severe host memory pressure; live controller load, edits and rendering not tested |
 | Full qualification | Not passed |
 
 Confirmed fixes:
@@ -35,7 +36,7 @@ Confirmed fixes:
 - Windows registry path test now explicitly clears the user-data override, retaining task-specific test isolation.
 - Live-check harness now rejects invalid/empty/scalar response objects and non-Boolean success fields, handles empty error messages and failed verification predicates, and preserves valid domain result fields. Malformed receipts cannot count as passing.
 
-No native FL version, plugin, rendering, real MCP-client, or perceptual audio claim follows from these offline tests. The current host failed executable-integrity verification; do not start or repair an existing installation silently. Use a verified official installation before configuring MIDI and launching a disposable test project. Do not run a bulk live write test on user projects.
+No native FL version, plugin, rendering, real MCP-client, or perceptual audio claim follows from these offline tests. The current host failed executable-integrity verification; the maintainer elected to retain that exact installation. Its signature status remains an unresolved risk, not proof of a particular cause. Do not alter the executable, licensing or OS safeguards. A verified official installation is recommended for trusted qualification. Do not run a bulk live write test on user projects.
 
 ## Development commands (qualified in the isolated environment unless indicated)
 
@@ -54,7 +55,7 @@ The post-fix regression suite, standalone benchmark, builds and real stdio check
 
 ## Remaining gate
 
-Use a trusted FL executable; verify FL version/edition/API, actual MIDI wake device/bridge script paths, supported plugins, and native read/write/readback, notes, mixer, save/reopen and FL-render output on a test-owned project. The full offline CI, standalone benchmark, actual stdio subprocess, build/install artifact and isolated bridge installation have passed. Executable integrity recheck still returns Authenticode HashMismatch for both installed executables; no live launch or repair has been performed. Use an official trusted installation before proceeding. Keep Batch 02 blocked until these requirements pass. See [verification](VERIFICATION.md).
+Verify live FL version/edition/API, controller loading, supported plugins, and native read/write/readback, notes, mixer, save/reopen and FL-render output on a test-owned project. Full offline CI, benchmark, stdio subprocess, build/install artifact, bridge script installation and MIDI configuration passed. The existing FL executable remains unchanged with Authenticode HashMismatch. No live launch performed because available physical memory fell below 0.4 GiB and virtual-memory headroom was low; do not interfere with unrelated workloads. Keep Batch 02 blocked until these requirements pass. See [verification](VERIFICATION.md).
 
 ## References
 - [Official Image-Line download and update guidance](https://www.image-line.com/fl-studio/download)
