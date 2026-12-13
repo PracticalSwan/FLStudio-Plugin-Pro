@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, batch-01-qualification]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    name: Offline checks (${{ matrix.os }}, Python 3.11)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev,audio]" build
+      - name: Static checks
+        run: |
+          ruff check .
+          python -m py_compile fl_bridge/device_FLStudioMCP.py
+          python scripts/gen_tools_doc.py --check
+      - name: Real stdio smoke (no FL Studio)
+        run: python scripts/check_stdio.py
+      - name: Offline regression suite
+        run: python -m pytest -o addopts= -q
+      - name: Offline benchmark
+        run: python scripts/run_flbench.py --strict
+      - name: Build wheel and source distribution
+        run: python -m build
+      - name: Check installed wheel
+        if: runner.os == 'Linux'
+        run: |
+          python -m venv "$RUNNER_TEMP/flsp-wheel"
+          "$RUNNER_TEMP/flsp-wheel/bin/python" -m pip install dist/*.whl
+          "$RUNNER_TEMP/flsp-wheel/bin/python" scripts/check_stdio.py

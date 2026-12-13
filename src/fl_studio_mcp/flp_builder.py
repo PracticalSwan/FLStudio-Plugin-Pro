@@ -1,0 +1,1120 @@
+"""Offline FL Studio `.flp` Song & Template Compiler / Mutator (v2).
+
+Builds a brand-new `.flp` project from scratch (or enriches an existing `.flp`
+copy-on-write) with:
+- Sampler / Audio Clip channels pointing to real local WAV samples
+- Stock FL generator channels (e.g. 3x Osc, FLEX, Sytrus, FPC)
+- Binary `FL_PatternNotes` (event 224, exact 24-byte FL 20–26 note layout)
+- Multi-section Playlist arrangements (`sections` shorthand or explicit clips + markers)
+- Named & routed Mixer tracks
+- Patch Mine grafts: generator channels and mixer FX chains copied from `.fst`/`.flp`
+  files (`patch_path` / `patch_graft` channel specs, `mixer_chains`)
+- Automation Clip channels (`kind="automation_clip"`, event 234 envelopes)
+
+Refuses to overwrite any `source_path` in place, round-trip verifies every built
+binary through `flp_parser._inspect()`, and publishes atomically on disk.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import struct
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from . import flp_parser, flp_writer
+
+_DEFAULT_FL_VERSION = "24.2.99.4720"
+_DEFAULT_FL_BUILD = 4720
+_DEFAULT_CLIP_STRIDE = 80
+_DEFAULT_PPQ = 96
+_DEFAULT_CHANNEL_COLOR_BGR = 0x006A645C  # neutral FL gray-blue
+
+# Canonical FL Studio 24.2–26 binary defaults extracted from FL's factory `Empty.flp`
+# so standalone `.flp` files open and render cleanly on FL Studio 2024–2026 without warnings.
+_FL_PROJ_237_DEFAULT = bytes.fromhex("538c412c4d85e440000000d290a2643f")
+_FL_CHAN_212_DEFAULT = bytes.fromhex(
+    "0000000000000000ffffffff0000000050000000000000000000000000000000"
+    "00000000c2000000160100000000000000000000"
+)
+_FL_CHAN_209_DEFAULT = bytes.fromhex("0000000000190000000000000400000090000000")
+_FL_CHAN_219_DEFAULT = bytes.fromhex("001900001027000000000000000100000000000000000000")  # pan=6400, vol=10000
+_FL_CHAN_229_DEFAULT = bytes.fromhex("0000000000320000000000000000000000000000")
+_FL_CHAN_221_DEFAULT = bytes.fromhex("000000003403000000")
+_FL_CHAN_215_DEFAULT = bytes.fromhex(
+    "ffffffff0000000000000001ffffffff3c0000000000803f0000803f0000803f"
+    "0000803f0000803f0000000001000000ffffffff000400003000000000000000"
+    "a705000000000000000100000000000000000000000000000000000001000000"
+    "0000000000000000000000000000000002000000feffffffffffffff00000000"
+    "0000000000000000000000000000f03f0000000000000000ffffffff00010000"
+    "000000000000e03f"
+)
+_FL_CHAN_228_A = bytes.fromhex("64000000000000000000000000000000")
+_FL_CHAN_228_B = bytes.fromhex("3c000000000000000000000000000000")
+_FL_CHAN_218_A = bytes.fromhex(
+    "000000000000000064000000204e0000204e00003075000032000000204e0000"
+    "0000000064000000204e000000000000b680000000000000000000000000000000000000"
+)
+_FL_CHAN_218_B = bytes.fromhex(
+    "140000000000000064000000204e0000204e00003075000032000000204e0000"
+    "0000000064000000204e000000000000b68000000000000000000000000000009bffffff"
+)
+_FL_TRACK_TAIL_66 = bytes.fromhex(
+    "4851560000000000010000803ff0ffffff0000000000000000000500000000000000"
+    "010000000000000000000000000000ffffffffffffffff010000000000000000"
+)
+_FL_ARR_242_DEFAULT = bytes.fromhex("000000000000000000000000000000a0999919400000000010000000")
+_FL_TAIL_243_DEFAULT = bytes.fromhex("feffffff00000000")
+
+_CHANNEL_KIND_TO_TYPE = {
+    "sampler": 0,
+    "generator": 2,
+    "audio_clip": 4,
+}
+
+_NAMED_COLORS_RGB: dict[str, int] = {
+    "red": 0xE04040,
+    "orange": 0xF08C28,
+    "yellow": 0xE6C838,
+    "green": 0x48B858,
+    "teal": 0x28A898,
+    "cyan": 0x30B8E0,
+    "blue": 0x4480E8,
+    "purple": 0x9858E0,
+    "pink": 0xE058A8,
+    "gray": 0x707880,
+    "grey": 0x707880,
+}
+
+
+def _color_to_fl_bgr(value: str | int | None) -> int:
+    if value is None:
+        return _DEFAULT_CHANNEL_COLOR_BGR
+    if isinstance(value, int):
+        rgb = max(0, min(0xFFFFFF, value))
+    else:
+        text = str(value).strip().lower()
+        if text in _NAMED_COLORS_RGB:
+            rgb = _NAMED_COLORS_RGB[text]
+        elif text.startswith("#") and len(text) == 7 and all(c in "0123456789abcdef" for c in text[1:]):
+            rgb = int(text[1:], 16)
+        else:
+            raise ValueError(f"Unsupported color {value!r}; use '#RRGGBB' or a named color")
+    r = (rgb >> 16) & 0xFF
+    g = (rgb >> 8) & 0xFF
+    b = rgb & 0xFF
+    return (b << 16) | (g << 8) | r
+
+
+def encode_pattern_note(
+    *,
+    position_ticks: int,
+    length_ticks: int,
+    channel: int,
+    midi: int,
+    velocity: float = 0.78,
+    pan: float = 0.0,
+    color: int = 0,
+    slide: bool = False,
+    porta: bool = False,
+    muted: bool = False,
+    fine_pitch: int = 120,
+    release: int = 64,
+    mod_x: int = 128,
+    mod_y: int = 128,
+    group: int = 0,
+) -> bytes:
+    """Encode one note into FL Studio's exact 24-byte `FL_PatternNotes` (event 224) record."""
+    if position_ticks < 0 or position_ticks > 0xFFFFFFFF:
+        raise ValueError("position_ticks must be between 0 and 0xFFFFFFFF")
+    if length_ticks < 0 or length_ticks > 0xFFFFFFFF:
+        raise ValueError("length_ticks must be between 0 and 0xFFFFFFFF")
+    if not 0 <= channel <= 65535:
+        raise ValueError("channel must be between 0 and 65535")
+    if not 0 <= midi <= 127:
+        raise ValueError("midi note must be between 0 and 127")
+    if isinstance(group, bool) or not isinstance(group, int) or not 0 <= group <= 0xFFFF:
+        raise ValueError(f"note group must be an integer 0..65535, got {group!r}")
+    flags = 0x4000
+    if slide:
+        flags |= 0x0008
+    if porta:
+        flags |= 0x0010
+    if muted:
+        flags |= 0x8000
+    vel_byte = max(0, min(128, int(round(float(velocity) * 128.0))))
+    pan_byte = max(0, min(128, int(round(float(pan) * 64.0 + 64.0))))
+    col_byte = max(0, min(15, int(color)))
+    return struct.pack(
+        "<IHHIHHBBBBBBBB",
+        int(position_ticks),
+        flags,
+        int(channel),
+        int(length_ticks),
+        int(midi),
+        int(group),
+        max(0, min(240, int(fine_pitch))),
+        0,
+        max(0, min(128, int(release))),
+        col_byte,
+        pan_byte,
+        vel_byte,
+        max(0, min(255, int(mod_x))),
+        max(0, min(255, int(mod_y))),
+    )
+
+
+def _encode_grafted_channel(
+    index: int,
+    spec: dict[str, Any],
+    *,
+    unicode: bool,
+    target_version: tuple[int, ...] | None = None,
+) -> bytes:
+    """A channel carrying a Patch Mine plugin state (`patch_path` or `patch_graft`)."""
+    from . import patch_mine  # lazy: patch_mine imports this module back
+
+    graft = spec.get("patch_graft")
+    if graft is None:
+        patch_path = spec.get("patch_path")
+        if not isinstance(patch_path, (str, os.PathLike)) or not str(patch_path).strip():
+            raise ValueError("patch_path must be a path to a generator .fst or an .flp")
+        channel_index = spec.get("patch_channel_index", 0)
+        if isinstance(channel_index, bool) or not isinstance(channel_index, int) or channel_index < 0:
+            raise ValueError(f"patch_channel_index must be an integer >= 0, got {channel_index!r}")
+        eff_target = spec.get("target_version")
+        if eff_target is None:
+            eff_target = target_version if target_version is not None else patch_mine.DEFAULT_TARGET_VERSION
+        graft = patch_mine.extract_channel_graft(
+            patch_path,
+            channel_index=channel_index,
+            target_version=eff_target,
+            allow_newer=bool(spec.get("allow_newer", False)),
+        )
+    elif not isinstance(graft, dict):
+        raise ValueError("patch_graft must be an extract_channel_graft result object")
+    return patch_mine.build_grafted_channel_events(
+        index,
+        graft,
+        name=spec.get("name"),
+        mixer_track=spec.get("mixer_track"),
+        color=spec.get("color"),
+        unicode=unicode,
+    )
+
+
+def _encode_channel_events(
+    index: int,
+    spec: dict[str, Any],
+    *,
+    unicode: bool = True,
+    beats_per_bar: float = 4.0,
+    target_version: tuple[int, ...] | None = None,
+) -> bytes:
+    if spec.get("patch_path") is not None or spec.get("patch_graft") is not None:
+        return _encode_grafted_channel(index, spec, unicode=unicode, target_version=target_version)
+    kind = str(spec.get("kind", "sampler")).strip().lower()
+    if kind in ("automation_clip", "automation"):
+        from . import flp_automation  # lazy: flp_automation imports this module back
+
+        points = spec.get("points")
+        if not isinstance(points, list) or not points:
+            raise ValueError("An automation_clip channel needs a non-empty 'points' list")
+        return flp_automation.build_automation_channel_events(
+            index,
+            str(spec.get("name") or ""),
+            points,
+            color=spec.get("color"),
+            beats_per_bar=float(spec.get("beats_per_bar", beats_per_bar)),
+            unicode=unicode,
+        )
+    if kind not in _CHANNEL_KIND_TO_TYPE:
+        raise ValueError(
+            f"Unsupported channel kind {kind!r}; choose from {', '.join(_CHANNEL_KIND_TO_TYPE)}, automation_clip"
+        )
+    ch_type = _CHANNEL_KIND_TO_TYPE[kind]
+    name = str(spec.get("name") or f"Channel {index + 1}").strip()
+    plugin = str(spec.get("plugin") or "").strip()
+    sample_path = spec.get("sample_path")
+    if sample_path is not None:
+        sample_path = str(sample_path).strip()
+    mixer_track = spec.get("mixer_track")
+    if mixer_track is not None:
+        mixer_track = int(mixer_track)
+        if not 0 <= mixer_track <= 500:
+            raise ValueError(f"mixer_track must be 0..500, got {mixer_track}")
+    color_bgr = _color_to_fl_bgr(spec.get("color"))
+
+    enc = flp_writer._encode_event
+    s_enc = flp_writer._encode_string
+    is_audio_clip = ch_type == 4
+    fx_track = mixer_track if mixer_track is not None else 0
+    chunks = [
+        enc(64, index),                               # FL_NewChan (uint16)
+        enc(21, ch_type),                             # FL_ChanType (0=Sampler, 2=Generator, 4=AudioClip)
+        enc(201, s_enc(plugin, unicode)),             # FL_PluginName
+        enc(212, _FL_CHAN_212_DEFAULT),               # FL_PluginWindow / channel flags
+        enc(203, s_enc(name, unicode)),               # FL_ChanName
+        enc(155, 0),
+        enc(128, color_bgr),                          # FL_Color (uint32 BGR)
+        enc(41, 1 if is_audio_clip else 0),
+        enc(0, 1),                                    # FL_ChanEnabled = 1
+        enc(209, _FL_CHAN_209_DEFAULT),               # FL_BasicChanParams
+        enc(138, 0x00800080),
+        enc(139, 0x00010000),
+        enc(89, 0),
+        enc(97, 0x0080),
+        enc(48, 0),
+        enc(69, 0x0080),
+        enc(86, 0 if is_audio_clip else 0x0100),
+        enc(71, 0x0400),
+        enc(83, 0),
+        enc(74, 0),
+        enc(75, 0),
+        enc(76, 0),
+        enc(85, 0x0800),
+        enc(131, 0x00800000),
+        enc(70, 0),
+        enc(104, fx_track),                           # FL_FXTrack (int16)
+        enc(50, 1),
+        enc(219, _FL_CHAN_219_DEFAULT),               # FL_ChanTracking (pan=6400, vol=10000)
+        enc(229, _FL_CHAN_229_DEFAULT),
+        enc(221, _FL_CHAN_221_DEFAULT),
+        enc(215, _FL_CHAN_215_DEFAULT),               # FL_ChanParams (168 B)
+        enc(132, 0),
+        enc(144, 0),
+        enc(145, 0),
+        enc(32, 0),
+        enc(228, _FL_CHAN_228_A),
+        enc(228, _FL_CHAN_228_B),
+        enc(218, _FL_CHAN_218_A),
+        enc(218, _FL_CHAN_218_B),
+        enc(218, _FL_CHAN_218_A),
+        enc(218, _FL_CHAN_218_A),
+        enc(218, _FL_CHAN_218_A),
+        enc(143, 2 if is_audio_clip else 3),
+        enc(20, 0),
+    ]
+    if sample_path:
+        chunks.append(enc(196, s_enc(sample_path, unicode)))  # FL_SamplePath
+    return b"".join(chunks)
+
+
+def _encode_pattern_events(
+    pat_spec: dict[str, Any],
+    *,
+    ppq: int,
+    beats_per_bar: float,
+    unicode: bool = True,
+) -> bytes:
+    index = int(pat_spec["index"])
+    if isinstance(pat_spec["index"], bool) or not 1 <= index <= 999:
+        raise ValueError(f"Pattern index must be 1..999, got {index}")
+    name = pat_spec.get("name")
+    notes_in = pat_spec.get("notes") or []
+    ticks_per_bar = ppq * beats_per_bar
+    enc = flp_writer._encode_event
+    s_enc = flp_writer._encode_string
+
+    chunks = [enc(65, index)]  # FL_NewPat
+    if name:
+        chunks.append(enc(193, s_enc(str(name), unicode)))  # FL_PatName
+
+    if notes_in:
+        encoded_pairs: list[tuple[int, bytes]] = []
+        for n in notes_in:
+            if not isinstance(n, dict):
+                raise ValueError(f"Pattern {index} notes must be objects, got {n!r}")
+            midi = n.get("midi")
+            if not isinstance(midi, (int, float)) or isinstance(midi, bool) or not math.isfinite(midi):
+                raise ValueError(f"Pattern {index} note needs a numeric `midi` 0..127, got {midi!r}")
+            if "position_ticks" in n:
+                pos = int(n["position_ticks"])
+            else:
+                # 0-based start_bar inside a pattern (matching Piano Roll convention).
+                bar_val = float(n.get("start_bar", n.get("time_bars", 0.0)))
+                if not math.isfinite(bar_val) or bar_val < 0:
+                    raise ValueError(f"Invalid note start_bar {bar_val!r}")
+                pos = int(round(bar_val * ticks_per_bar))
+            if "length_ticks" in n:
+                length = int(n["length_ticks"])
+            else:
+                dur_bars = float(n.get("length_bars", n.get("duration_bars", 0.25)))
+                if not math.isfinite(dur_bars) or dur_bars < 0:
+                    raise ValueError(f"Invalid note length_bars {dur_bars!r}")
+                length = int(round(dur_bars * ticks_per_bar))
+            encoded_pairs.append((
+                pos,
+                encode_pattern_note(
+                    position_ticks=pos,
+                    length_ticks=length,
+                    channel=int(n.get("channel", 0)),
+                    midi=int(midi),
+                    velocity=float(n.get("velocity", 0.78)),
+                    pan=float(n.get("pan", 0.0)),
+                    color=int(n.get("color", 0)),
+                    slide=bool(n.get("slide", False)),
+                    porta=bool(n.get("porta", False)),
+                    muted=bool(n.get("muted", False)),
+                ),
+            ))
+        encoded_pairs.sort(key=lambda pair: pair[0])
+        note_bytes = b"".join(raw for _, raw in encoded_pairs)
+        chunks.append(enc(224, note_bytes))
+    return b"".join(chunks)
+
+
+def _expand_sections(
+    sections: list[dict[str, Any]],
+    *,
+    default_pattern_bars: float = 4.0,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Expand high-level song `sections` into Playlist `placements` and timeline `markers`."""
+    placements: list[dict[str, Any]] = []
+    markers: list[dict[str, Any]] = []
+    cursor_bar = 1.0
+    for sec in sections:
+        name = str(sec.get("name") or "").strip()
+        bars = float(sec.get("bars", default_pattern_bars))
+        if not math.isfinite(bars) or bars <= 0:
+            raise ValueError(f"Section {name!r} bars must be > 0")
+        if name:
+            marker: dict[str, Any] = {"name": name, "bar": cursor_bar}
+            if "numerator" in sec and "denominator" in sec:
+                marker["numerator"] = int(sec["numerator"])
+                marker["denominator"] = int(sec["denominator"])
+            markers.append(marker)
+        pat_items = sec.get("patterns") or []
+        for lane_offset, item in enumerate(pat_items, start=1):
+            if isinstance(item, int) and not isinstance(item, bool):
+                pat_idx = item
+                track = lane_offset
+                pat_len = float(sec.get("pattern_bars", min(bars, default_pattern_bars)))
+            elif isinstance(item, dict):
+                pat_idx = int(item["pattern"])
+                track = int(item.get("track", lane_offset))
+                pat_len = float(item.get("length_bars", min(bars, default_pattern_bars)))
+            else:
+                raise ValueError("Section pattern entry must be an int pattern index or dict")
+            if not math.isfinite(pat_len) or pat_len < 0.0625:
+                raise ValueError("Section pattern length_bars must be finite and >= 0.0625")
+            # Tile the pattern cleanly across the section's bars.
+            rem = bars
+            cur = cursor_bar
+            while rem > 1e-6:
+                clip_len = min(pat_len, rem)
+                placements.append({
+                    "pattern": pat_idx,
+                    "track": track,
+                    "start_bar": cur,
+                    "length_bars": clip_len,
+                })
+                cur += clip_len
+                rem -= clip_len
+                if len(placements) > 4096:
+                    raise ValueError("Expanded section placements exceed safety limit (4096 clips)")
+        cursor_bar += bars
+    return placements, markers
+
+
+_MAX_CHAIN_TRACK = 125  # FL 2024–2026: Master + 125 inserts
+_SLOT_EVENT_KEYS = frozenset({201, 212, 203, 155, 128, 41, 213, 98})
+_LEGACY_PLUGIN_KEYS = frozenset({201, 212, 213})  # plugin events of a slot, with or without `ev 98`
+_EV_SLOT_COUNT = 53  # FL 26.1.99+: how many FX slots the mixer track's events describe
+_EV225_MODERN_SINCE = (24, 2)  # first FL whose `ev 225` plugin records use base 0x7000
+_EV225_BASE_LEGACY = 0x2000
+_SLOT_FRAMING_SINCE = (12,)  # first FL whose mixer slots carry `ev 98`
+
+
+def _resolve_mixer_chains(
+    mixer_chains: dict[Any, Any] | None,
+    *,
+    target_version: tuple[int, ...] | None = None,
+) -> dict[int, dict[str, Any]]:
+    """`{track: graft}` from `{track: path | extract_mixer_chain_graft result | {patch_path, ...}}`.
+
+    Track keys are 0-based mixer track indices (0 = Master). A dict value with
+    `patch_path` may also carry `source_mixer_track` (which `.flp` track to copy) and
+    `allow_newer`.
+    """
+    if not mixer_chains:
+        return {}
+    if not isinstance(mixer_chains, dict):
+        raise ValueError("mixer_chains must be a {mixer_track: preset path or graft} object")
+    from . import patch_mine  # lazy
+
+    eff_target = target_version if target_version is not None else patch_mine.DEFAULT_TARGET_VERSION
+    out: dict[int, dict[str, Any]] = {}
+    for key, value in mixer_chains.items():
+        if isinstance(key, bool):
+            raise ValueError(f"mixer_chains key {key!r} must be a mixer track index")
+        try:
+            track = int(key)
+        except (TypeError, ValueError):
+            raise ValueError(f"mixer_chains key {key!r} must be a mixer track index (0 = Master)") from None
+        if not 0 <= track <= _MAX_CHAIN_TRACK:
+            raise ValueError(f"mixer_chains track must be 0..{_MAX_CHAIN_TRACK}, got {track}")
+        if track in out:
+            raise ValueError(f"mixer_chains gives mixer track {track} twice")
+        if isinstance(value, (str, os.PathLike)):
+            graft = patch_mine.extract_mixer_chain_graft(value, target_version=eff_target)
+        elif isinstance(value, dict) and value.get("patch_path") is not None:
+            source_track = value.get("source_mixer_track")
+            graft = patch_mine.extract_mixer_chain_graft(
+                value["patch_path"],
+                mixer_track=None if source_track is None else int(source_track),
+                target_version=value.get("target_version", eff_target),
+                allow_newer=bool(value.get("allow_newer", False)),
+            )
+        elif isinstance(value, dict) and isinstance(value.get("slots"), list):
+            if value.get("ok") is False:
+                raise ValueError(f"mixer_chains[{key!r}] is a failed graft")
+            graft = value
+        else:
+            raise ValueError(
+                f"mixer_chains[{key!r}] must be a mixer .fst/.flp path or an extract_mixer_chain_graft result"
+            )
+        if not graft.get("slots"):
+            raise ValueError(f"mixer_chains[{key!r}] has no FX slots")
+        out[track] = graft
+    return out
+
+
+def _chain_ev225(graft: dict[str, Any]) -> bytes:
+    from . import patch_mine  # lazy
+
+    raw = graft.get("ev225_raw")
+    if raw is None or raw == "":
+        return b""
+    return patch_mine._as_bytes(raw, "ev225_raw")
+
+
+def _ev225_base_for_version(target_version: tuple[int, ...] | None) -> int:
+    """The plugin-parameter base a project of `target_version` uses when it has no records yet.
+
+    FL 24.2+ (and fresh or unversioned projects) use `0x7000`; older projects use `0x2000`.
+    """
+    from . import patch_mine  # lazy
+
+    if target_version and tuple(target_version) < _EV225_MODERN_SINCE:
+        return _EV225_BASE_LEGACY
+    return patch_mine._PLUG_BASE_MODERN
+
+
+def _merge_chain_ev225(
+    existing: bytes,
+    chains: dict[int, dict[str, Any]],
+    *,
+    target_version: tuple[int, ...] | None = None,
+) -> bytes:
+    """Merge every chain's `ev 225` records into `existing`, dropping stale slot records first.
+
+    Slot-scope records already in `existing` for a grafted track belong to the plugins
+    the graft replaces, so they go; track-level records (volume, pan, EQ, sends) stay
+    unless the preset overrides them. The records keep the base `existing` already uses;
+    when it has no plugin-range records, the base follows the project's `target_version`.
+    A known FL 12+ `target_version` also settles legacy-range records: they use `0x2000`,
+    even when every record sits on tracks 64+ and would otherwise read as `0x3000`.
+    """
+    from . import patch_mine  # lazy
+
+    merged = bytes(existing or b"")
+    orig_base: int | None = None
+    if merged and chains:
+        orig_base = patch_mine._ev225_base(patch_mine._ev225_records(merged), version=target_version)
+        rows = patch_mine.decode_ev225(merged, version=target_version)
+        kept = bytearray()
+        for i, row in enumerate(rows):
+            if row["scope"] == "slot" and row["track"] in chains:
+                continue
+            kept += merged[i * 12:(i + 1) * 12]
+        merged = bytes(kept)
+    if orig_base is None:
+        orig_base = _ev225_base_for_version(target_version)
+    for track in sorted(chains):
+        merged = patch_mine.merge_ev225_records(
+            merged, _chain_ev225(chains[track]), target_insert=track, target_base=orig_base,
+        )
+    return merged
+
+
+def _apply_mixer_chains(
+    body: bytes,
+    chains: dict[int, dict[str, Any]],
+    *,
+    unicode: bool,
+    target_version: tuple[int, ...] | None = None,
+) -> bytes:
+    """Replace the FX-slot block of each grafted mixer track and merge `ev 225` (existing project).
+
+    A track's `ev 53` slot count (FL 26.1.99+) is rewritten to the number of slots the
+    graft emits. Projects older than FL 12 keep plugins on a track without `ev 98` slot
+    framing; those are refused, because the old plugins would stay behind the new slots.
+    A project that declares an FL version below 12, or has any mixer track with plugin
+    events but no `ev 98`, is refused as a whole, even when the target track is empty.
+    """
+    if not chains:
+        return body
+    if target_version and tuple(target_version) < _SLOT_FRAMING_SINCE:
+        shown = ".".join(str(v) for v in target_version)
+        raise ValueError(
+            f"Mixer chain grafting requires FL Studio 12+ projects with ev 98 FX slot framing (this project is FL {shown})"
+        )
+    from . import patch_mine  # lazy
+
+    enc = flp_writer._encode_event
+    events = list(flp_parser._iter_raw_events(memoryview(body)))
+    keys = [k for k, _, _ in events]
+    track_pos = [i for i, k in enumerate(keys) if k == 236]
+    if not track_pos:
+        raise ValueError("Project has no mixer tracks to graft FX chains onto")
+    ev225_pos = next((i for i in range(track_pos[-1], len(keys)) if keys[i] == 225), None)
+    mixer_end = ev225_pos if ev225_pos is not None else len(keys)
+    for t, start in enumerate(track_pos):
+        end = track_pos[t + 1] if t + 1 < len(track_pos) else mixer_end
+        seg = keys[start + 1:end]
+        if 98 not in seg and any(k in _LEGACY_PLUGIN_KEYS for k in seg):
+            raise ValueError(
+                "Mixer chain grafting requires FL Studio 12+ projects with ev 98 FX slot framing"
+                f" (mixer track {t} holds plugins without it)"
+            )
+
+    emitted_slots = patch_mine._MAX_SLOTS  # build_mixer_slot_events always writes every slot
+    slot_count_event = enc(_EV_SLOT_COUNT, emitted_slots)
+    replace: dict[int, tuple[int, bytes]] = {}  # start index -> (end index exclusive, new bytes)
+    rewrite: dict[int, bytes] = {}  # event index -> replacement event
+    for track, graft in chains.items():
+        if track >= len(track_pos):
+            raise ValueError(f"mixer_chains track {track} is past the project's {len(track_pos)} mixer tracks")
+        if len(track_pos) >= 3 and track == len(track_pos) - 1:
+            raise ValueError(
+                f"mixer_chains track {track} targets FL Studio's hidden Current track; choose 0..{len(track_pos) - 2}"
+            )
+        seg_start = track_pos[track] + 1
+        seg_end = track_pos[track + 1] if track + 1 < len(track_pos) else mixer_end
+        block = patch_mine.build_mixer_slot_events(graft["slots"], unicode=unicode, total_slots=emitted_slots)
+        count_pos = [i for i in range(seg_start, seg_end) if keys[i] == _EV_SLOT_COUNT]
+        last98 = next((i for i in range(seg_end - 1, seg_start - 1, -1) if keys[i] == 98), None)
+        if last98 is None:  # no plugin events either: checked above
+            for i in count_pos:
+                rewrite[i] = slot_count_event
+            # No slot events yet: insert after 236, and after the slot count when there is one.
+            insert_at = count_pos[-1] + 1 if count_pos else seg_start
+            replace[insert_at] = (insert_at, block)
+            continue
+        first = next(i for i in range(seg_start, last98 + 1) if keys[i] in _SLOT_EVENT_KEYS)
+        if any(first < i < last98 for i in count_pos):
+            block = slot_count_event + block  # a count between the old slots would go with them
+        for i in count_pos:
+            if not first < i < last98:
+                rewrite[i] = slot_count_event
+        replace[first] = (last98 + 1, block)
+
+    existing225 = bytes(events[ev225_pos][1]) if ev225_pos is not None else b""
+    ev225 = enc(225, _merge_chain_ev225(existing225, chains, target_version=target_version))
+    insert225_at = None
+    if ev225_pos is None:
+        tail_keys = (133, 243, 47)
+        insert225_at = next((i for i in range(track_pos[-1], len(keys)) if keys[i] in tail_keys), len(keys))
+
+    out = bytearray()
+    i = 0
+    while i < len(events):
+        if i in replace:
+            end, block = replace[i]
+            out += block
+            if end > i:
+                if i == insert225_at:
+                    out += ev225
+                i = end
+                continue
+        if i == insert225_at:
+            out += ev225
+        if i == ev225_pos:
+            out += ev225
+        else:
+            out += rewrite.get(i, events[i][2])
+        i += 1
+    if len(events) in replace:
+        out += replace[len(events)][1]
+    if insert225_at == len(events):
+        out += ev225
+    return bytes(out)
+
+
+def _build_fresh_flp_bytes(
+    *,
+    tempo: float = 128.0,
+    ppq: int = _DEFAULT_PPQ,
+    title: str | None = None,
+    author: str | None = None,
+    genre: str | None = None,
+    channels: list[dict[str, Any]],
+    patterns: list[dict[str, Any]],
+    placements: list[dict[str, Any]],
+    markers: list[dict[str, Any]],
+    track_names: dict[str, str] | None = None,
+    mixer_tracks: dict[str, str] | None = None,
+    beats_per_bar: float = 4.0,
+    mixer_chains: dict[str, Any] | None = None,
+) -> bytes:
+    """Compile a valid standalone FL Studio 26 `.flp` binary from scratch."""
+    if not math.isfinite(tempo) or not 10.0 <= tempo <= 999.0:
+        raise ValueError("tempo must be finite and between 10 and 999 BPM")
+    if ppq not in (24, 48, 72, 96, 120, 144, 168, 192, 384, 768, 960):
+        raise ValueError(f"Unsupported PPQ {ppq}; standard FL values are 96, 192, 384, etc.")
+
+    enc = flp_writer._encode_event
+    s_enc = flp_writer._encode_string
+    body = bytearray()
+
+    # 1. Header metadata events (FL 24.2–26 UTF-16LE unicode mode, matching Empty.flp).
+    song_mode = 1 if placements else 0
+    ts_num = max(1, min(16, int(round(beats_per_bar))))
+    body.extend(enc(199, (_DEFAULT_FL_VERSION + "\0").encode("ascii")))  # FL_Version
+    body.extend(enc(159, _DEFAULT_FL_BUILD))                             # FL_Build
+    body.extend(enc(169, 7))
+    body.extend(enc(28, 1))
+    body.extend(enc(37, 1))
+    body.extend(enc(156, int(round(tempo * 1000.0))))                    # FL_FineTempo
+    body.extend(enc(67, 1))                                              # FL_CurrentPatNum
+    body.extend(enc(9, song_mode))                                       # FL_LoopActive (1 = Song mode)
+    body.extend(enc(11, 0))                                              # FL_Shuffle
+    body.extend(enc(80, 0))                                              # FL_MainPitch
+    body.extend(enc(17, ts_num))                                         # FL_TimeSigNum
+    body.extend(enc(18, 4))                                              # FL_TimeSigDen
+    body.extend(enc(35, 1))
+    body.extend(enc(23, 0))
+    body.extend(enc(44, 1))
+    body.extend(enc(30, 1))
+    body.extend(enc(10, song_mode))                                      # Song/Pattern mode flag
+    body.extend(enc(194, s_enc(title or "", True)))
+    body.extend(enc(206, s_enc(genre or "", True)))
+    body.extend(enc(207, s_enc(author or "", True)))
+    body.extend(enc(167, 0))
+    body.extend(enc(202, s_enc("", True)))
+    body.extend(enc(195, s_enc("", True)))
+    body.extend(enc(237, _FL_PROJ_237_DEFAULT))
+    body.extend(enc(231, s_enc("Unsorted", True)))
+    body.extend(enc(146, -1))
+    body.extend(enc(216, b""))
+
+    # 2. Channels (ensure at least one Sampler channel if none specified).
+    ch_specs = list(channels) if channels else [{"name": "Sampler", "kind": "sampler", "mixer_track": 1}]
+    for idx, ch in enumerate(ch_specs):
+        body.extend(_encode_channel_events(idx, ch, unicode=True, beats_per_bar=beats_per_bar))
+
+    # 3. Patterns + binary 24-byte notes.
+    for pat in patterns:
+        body.extend(_encode_pattern_events(pat, ppq=ppq, beats_per_bar=beats_per_bar, unicode=True))
+
+    # 4. Arrangement 0 (clips BEFORE tracks, matching FL 24.2–26 Empty.flp).
+    body.extend(enc(99, 0))
+    body.extend(enc(241, s_enc("Arrangement", True)))
+    body.extend(enc(36, 0))
+
+    max_track_idx = 16
+    track_name_map: dict[int, str] = {}
+    if track_names:
+        for k_str, label in track_names.items():
+            t_idx = int(k_str)
+            if t_idx < 1 or t_idx > 500:
+                raise ValueError(f"Playlist track index out of range: {t_idx}")
+            track_name_map[t_idx] = str(label)
+            if t_idx > max_track_idx:
+                max_track_idx = t_idx
+
+    if placements:
+        expanded_clips = flp_writer._expand_placements(placements, ppq, beats_per_bar)
+        clip_buf = bytearray()
+        for c in expanded_clips:
+            lane = c["track"]
+            if lane > max_track_idx and lane <= 500:
+                max_track_idx = lane
+            if "channel" in c and "pattern" not in c:
+                clip_buf.extend(
+                    flp_writer._build_channel_clip(
+                        _DEFAULT_CLIP_STRIDE,
+                        500,
+                        channel=c["channel"],
+                        track=lane,
+                        position_ticks=c["position_ticks"],
+                        length_ticks=c["length_ticks"],
+                        ppq=ppq,
+                    )
+                )
+            else:
+                clip_buf.extend(
+                    flp_writer._build_pattern_clip(
+                        _DEFAULT_CLIP_STRIDE,
+                        500,
+                        pattern=c["pattern"],
+                        track=lane,
+                        position_ticks=c["position_ticks"],
+                        length_ticks=c["length_ticks"],
+                        template=None,
+                    )
+                )
+        body.extend(enc(233, bytes(clip_buf)))
+    else:
+        body.extend(enc(233, b""))
+
+    for t_idx in range(1, max_track_idx + 1):
+        body.extend(enc(238, struct.pack("<I", t_idx) + _FL_TRACK_TAIL_66))
+        if t_idx in track_name_map:
+            body.extend(enc(239, s_enc(track_name_map[t_idx], True)))
+        body.extend(enc(43, 0))
+
+    expanded_markers = flp_writer._expand_markers(markers, ppq, beats_per_bar)
+    if expanded_markers:
+        body.extend(flp_writer._build_marker_events(expanded_markers, unicode=True))
+
+    body.extend(enc(242, _FL_ARR_242_DEFAULT))
+    body.extend(enc(100, 0))
+    body.extend(enc(29, 1))
+    body.extend(enc(39, 1))
+    body.extend(enc(40, 0))
+    body.extend(enc(31, 0))
+    body.extend(enc(38, 1))
+
+    # 5. Mixer track definitions (Master + inserts + Current, matching FL 24.2–26 Empty.flp).
+    max_insert = 16
+    for ch in ch_specs:
+        mt = ch.get("mixer_track")
+        if mt is not None and not isinstance(mt, bool):
+            mt_i = int(mt)
+            if mt_i > max_insert:
+                max_insert = mt_i
+    chains = _resolve_mixer_chains(mixer_chains)
+    if chains:
+        max_insert = max(max_insert, max(chains))
+    mixer_map: dict[int, str] = {}
+    if mixer_tracks:
+        for k_str, label in mixer_tracks.items():
+            idx = int(k_str)
+            if idx < 0 or idx > 500:
+                raise ValueError(f"Mixer track index out of range: {idx}")
+            mixer_map[idx] = str(label)
+            if idx > max_insert:
+                max_insert = idx
+    total_mixer = max_insert + 2  # Master (0) + inserts (1..max_insert) + Current (max_insert + 1)
+    body.extend(enc(103, total_mixer))
+    for idx in range(total_mixer):
+        is_master = idx == 0
+        is_current = idx == total_mixer - 1
+        body.extend(enc(42, 0))
+        label = mixer_map.get(idx)
+        if is_master and not label:
+            label = "Master"
+        if label:
+            body.extend(enc(204, s_enc(label, True)))
+        flags = 0x0C if (is_master or is_current) else 0x4C
+        body.extend(enc(236, struct.pack("<III", 0, flags, 0)))
+        if idx in chains:
+            from . import patch_mine  # lazy
+
+            body.extend(patch_mine.build_mixer_slot_events(chains[idx]["slots"], unicode=True))
+        else:
+            for slot in range(10):
+                body.extend(enc(98, slot))
+        if not is_master and not is_current:
+            body.extend(enc(235, b"\x01"))  # route insert to Master
+        body.extend(enc(165, 3))
+        body.extend(enc(166, 1))
+        body.extend(enc(49, 0))
+        body.extend(enc(154, -1))
+        body.extend(enc(147, 0 if is_master else -1))
+
+    if chains:
+        merged225 = _merge_chain_ev225(b"", chains)
+        if merged225:
+            body.extend(enc(225, merged225))  # FL_InitFxParams: one event after the last mixer track
+    body.extend(enc(133, 158))
+    body.extend(enc(243, _FL_TAIL_243_DEFAULT))
+    body.extend(enc(47, 0))
+
+    header = b"FLhd" + struct.pack("<IHHH", 6, 0, len(ch_specs), ppq)
+    return header + b"FLdt" + struct.pack("<I", len(body)) + bytes(body)
+
+
+def _patch_existing_flp_bytes(
+    source_bytes: bytes,
+    *,
+    tempo: float | None = None,
+    title: str | None = None,
+    author: str | None = None,
+    genre: str | None = None,
+    channels: list[dict[str, Any]] | None = None,
+    patterns: list[dict[str, Any]] | None = None,
+    placements: list[dict[str, Any]] | None = None,
+    markers: list[dict[str, Any]] | None = None,
+    track_names: dict[str, str] | None = None,
+    replace_clips: bool = False,
+    beats_per_bar: float = 4.0,
+    mixer_chains: dict[str, Any] | None = None,
+) -> bytes:
+    """Enrich an existing `.flp` binary while preserving all untouched FL chunks verbatim."""
+    if tempo is not None and (not math.isfinite(tempo) or not 10.0 <= tempo <= 999.0):
+        raise ValueError("tempo must be finite and between 10 and 999 BPM")
+    inspected = flp_parser._inspect(source_bytes)
+    ppq = int(inspected["ppq"])
+    version_str = inspected.get("fl_version") or ""
+    version = tuple(int(v) for v in __import__("re").findall(r"\d+", version_str)[:3])
+    unicode = version >= (11, 5)
+    enc = flp_writer._encode_event
+    s_enc = flp_writer._encode_string
+
+    events = list(flp_parser._iter_raw_events(memoryview(source_bytes)[22:]))
+    existing_ch_count = (max((int(c["index"]) for c in inspected["channels"]), default=-1) + 1)
+    existing_pat_ids = {int(p["index"]) for p in inspected["patterns"]}
+    extra_channels = list(channels or [])
+    extra_patterns = [p for p in (patterns or []) if int(p["index"]) not in existing_pat_ids]
+
+    # Rebuild body: replace tempo/metadata if provided, insert new channels after last channel,
+    # insert new patterns before arrangements/mixer.
+    new_body = bytearray()
+    wrote_tempo = False
+    wrote_meta: set[int] = set()
+    meta_values = {
+        194: title,
+        207: author,
+        206: genre,
+    }
+
+    # Find insertion positions: right before first arrangement (key 99) or mixer (key 236/204).
+    insert_before_idx = len(events)
+    for i, (k, _, _) in enumerate(events):
+        if k in (99, 236, 204):
+            insert_before_idx = i
+            break
+
+    for i, (key, _raw, raw_event) in enumerate(events):
+        if i == insert_before_idx:
+            # Append new channels and new patterns cleanly before arrangements/mixer.
+            for offset, ch in enumerate(extra_channels):
+                new_body.extend(_encode_channel_events(
+                    existing_ch_count + offset, ch, unicode=unicode,
+                    beats_per_bar=beats_per_bar, target_version=version or None,
+                ))
+            for pat in extra_patterns:
+                new_body.extend(_encode_pattern_events(pat, ppq=ppq, beats_per_bar=beats_per_bar, unicode=unicode))
+
+        if key == 156 and tempo is not None:
+            new_body.extend(enc(156, int(round(tempo * 1000.0))))
+            wrote_tempo = True
+            continue
+        if key in (9, 10) and placements:
+            new_body.extend(enc(key, 1))
+            continue
+        if key in meta_values and meta_values[key] is not None:
+            new_body.extend(enc(key, s_enc(str(meta_values[key]), unicode)))
+            wrote_meta.add(key)
+            continue
+        new_body.extend(bytes(raw_event))
+
+    if insert_before_idx == len(events):
+        for offset, ch in enumerate(extra_channels):
+            new_body.extend(_encode_channel_events(
+                existing_ch_count + offset, ch, unicode=unicode,
+                beats_per_bar=beats_per_bar, target_version=version or None,
+            ))
+        for pat in extra_patterns:
+            new_body.extend(_encode_pattern_events(pat, ppq=ppq, beats_per_bar=beats_per_bar, unicode=unicode))
+
+    # Prepend tempo/meta right after version event if they weren't already present.
+    prefix_extra = bytearray()
+    if tempo is not None and not wrote_tempo:
+        prefix_extra.extend(enc(156, int(round(tempo * 1000.0))))
+    for mkey, mval in meta_values.items():
+        if mval is not None and mkey not in wrote_meta:
+            prefix_extra.extend(enc(mkey, s_enc(str(mval), unicode)))
+    if prefix_extra:
+        # Place right after the first FL_Version (199) event if present.
+        re_events = list(flp_parser._iter_raw_events(memoryview(new_body)))
+        patched = bytearray()
+        injected = False
+        for k, _, raw_ev in re_events:
+            patched.extend(bytes(raw_ev))
+            if k == 199 and not injected:
+                patched.extend(prefix_extra)
+                injected = True
+        if not injected:
+            patched = prefix_extra + patched
+        new_body = patched
+
+    chains = _resolve_mixer_chains(mixer_chains, target_version=version or None)
+    if chains:
+        new_body = bytearray(_apply_mixer_chains(
+            bytes(new_body), chains, unicode=unicode, target_version=version or None,
+        ))
+
+    total_ch = existing_ch_count + len(extra_channels)
+    size, fmt, _old_cnt, hdr_ppq = struct.unpack_from("<IHHH", source_bytes, 4)
+    rebuilt = b"FLhd" + struct.pack("<IHHH", size, fmt, total_ch, hdr_ppq) + b"FLdt" + struct.pack("<I", len(new_body)) + bytes(new_body)
+
+    # Apply arrangement placements / markers / track names via proven `flp_writer` engine if requested.
+    if placements or markers or track_names or replace_clips:
+        with tempfile.TemporaryDirectory(prefix="flmcp-flp-build-") as td:
+            tmp_in = Path(td) / "stage.flp"
+            tmp_out = Path(td) / "arranged.flp"
+            tmp_in.write_bytes(rebuilt)
+            arr_res = flp_writer.arrange_flp(
+                tmp_in,
+                tmp_out,
+                placements=placements,
+                markers=markers,
+                track_names=track_names,
+                beats_per_bar=beats_per_bar,
+                replace_clips=replace_clips,
+                overwrite=True,
+                dry_run=False,
+            )
+            if not arr_res.get("ok"):
+                raise ValueError(arr_res.get("error") or "Arrangement patching failed")
+            rebuilt = tmp_out.read_bytes()
+
+    return rebuilt
+
+
+def build_flp(
+    output_path: str | Path,
+    *,
+    source_path: str | Path | None = None,
+    tempo: float | None = None,
+    ppq: int = _DEFAULT_PPQ,
+    title: str | None = None,
+    author: str | None = None,
+    genre: str | None = None,
+    channels: list[dict[str, Any]] | None = None,
+    patterns: list[dict[str, Any]] | None = None,
+    sections: list[dict[str, Any]] | None = None,
+    placements: list[dict[str, Any]] | None = None,
+    markers: list[dict[str, Any]] | None = None,
+    track_names: dict[str, str] | None = None,
+    mixer_tracks: dict[str, str] | None = None,
+    beats_per_bar: float = 4.0,
+    replace_clips: bool = False,
+    overwrite: bool = False,
+    dry_run: bool = True,
+    mixer_chains: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a new `.flp` from scratch or enrich an existing `.flp` copy-on-write.
+
+    Channel specs may graft a Patch Mine plugin state (`patch_path` to a generator
+    `.fst`/`.flp`, optional `patch_channel_index` and `allow_newer`, or a pre-extracted
+    `patch_graft`) or be `kind="automation_clip"` with envelope `points`.
+    `mixer_chains` maps 0-based mixer track indices (0 = Master) to a mixer `.fst`/`.flp`
+    path or an `extract_mixer_chain_graft` result; those tracks get the grafted FX slots
+    and their `ev 225` parameters.
+    """
+    if isinstance(beats_per_bar, bool) or not math.isfinite(beats_per_bar) or beats_per_bar <= 0:
+        raise ValueError("beats_per_bar must be finite and > 0")
+    out_file = Path(output_path).expanduser().resolve()
+    if out_file.suffix.lower() != ".flp":
+        raise ValueError("output_path must end with .flp")
+
+    src_file: Path | None = None
+    if source_path is not None:
+        src_file = Path(source_path).expanduser().resolve()
+        if not src_file.is_file():
+            raise ValueError(f"source_path not found: {src_file}")
+        if src_file == out_file:
+            raise ValueError("Refusing to overwrite source_path in place; choose a distinct output_path")
+
+    if out_file.exists() and not overwrite and not dry_run:
+        raise ValueError(f"output_path already exists: {out_file} (pass overwrite=True to replace)")
+
+    all_placements = list(placements or [])
+    all_markers = list(markers or [])
+    if sections:
+        sec_clips, sec_markers = _expand_sections(sections)
+        all_placements.extend(sec_clips)
+        all_markers.extend(sec_markers)
+
+    if src_file is not None:
+        if src_file.stat().st_size > flp_parser._MAX_BYTES:
+            raise ValueError("source_path exceeds the 256 MiB FLP limit")
+        built = _patch_existing_flp_bytes(
+            src_file.read_bytes(),
+            tempo=tempo,
+            title=title,
+            author=author,
+            genre=genre,
+            channels=channels,
+            patterns=patterns,
+            placements=all_placements,
+            markers=all_markers,
+            track_names=track_names,
+            replace_clips=replace_clips,
+            beats_per_bar=beats_per_bar,
+            mixer_chains=mixer_chains,
+        )
+    else:
+        built = _build_fresh_flp_bytes(
+            tempo=128.0 if tempo is None else float(tempo),
+            ppq=ppq,
+            title=title,
+            author=author,
+            genre=genre,
+            channels=list(channels or []),
+            patterns=list(patterns or []),
+            placements=all_placements,
+            markers=all_markers,
+            track_names=track_names,
+            mixer_tracks=mixer_tracks,
+            beats_per_bar=beats_per_bar,
+            mixer_chains=mixer_chains,
+        )
+
+    # Mandatory round-trip parse verification before writing any bytes to disk.
+    verified = flp_parser._inspect(built)
+    if not verified.get("ok"):
+        raise ValueError(f"Round-trip FLP verification failed: {verified.get('error')}")
+    if verified.get("warnings"):
+        raise ValueError(f"Round-trip FLP verification warnings: {verified['warnings']}")
+
+    if not dry_run:
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".flmcp-build-", suffix=".flp", dir=str(out_file.parent))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(built)
+            os.replace(tmp_name, out_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    total_notes = sum(int(p.get("note_count", 0)) for p in verified["patterns"])
+    arr0 = verified["arrangements"][0] if verified["arrangements"] else {"clips": [], "markers": [], "tracks": []}
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "mode": "enrich_copy" if src_file is not None else "compile_new",
+        "source_path": str(src_file) if src_file is not None else None,
+        "output_path": str(out_file),
+        "bytes": len(built),
+        "verified": {
+            "fl_version": verified["fl_version"],
+            "ppq": verified["ppq"],
+            "tempo": verified["tempo"],
+            "title": verified["title"],
+            "channel_count": len(verified["channels"]),
+            "pattern_count": len(verified["patterns"]),
+            "note_count": total_notes,
+            "clip_count": len(arr0["clips"]),
+            "marker_count": len(arr0["markers"]),
+            "mixer_track_count": len(verified["mixer_tracks"]),
+            "warnings": verified["warnings"],
+        },
+        "hint": (
+            "Preview verified via round-trip parse. Re-run with dry_run=False to write the `.flp`, "
+            "then open it in FL Studio or render offline with `project_render`."
+            if dry_run
+            else "Saved and verified `.flp`. Open it in FL Studio or bounce audio offline via `project_render`."
+        ),
+    }

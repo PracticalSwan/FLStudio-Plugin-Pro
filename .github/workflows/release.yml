@@ -1,0 +1,12 @@
+# Upstream automated publishing intentionally disabled in this fork.
+# Future release automation requires separate maintainer authorization, new package/registry identities and qualification.
+name: Release disabled
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'No package, registry or GitHub release will be published by this workflow.'

@@ -2,7 +2,7 @@
 
 Open-source MCP integration for agent-driven music production in FL Studio.
 
-**Status:** Planning and preparation. Not yet installable.
+**Status:** Development baseline (Batch 01 blocked). Not a supported release.
 
 ## Planned features
 
@@ -14,9 +14,9 @@ Open-source MCP integration for agent-driven music production in FL Studio.
 
 ## Development
 
-Development proceeds in individually tested batches. The proposed foundation is [FLStudioMCP](https://github.com/geezoria/FLStudioMCP), with selected ideas from [FL-MCP](https://github.com/Rtur2003/FL-MCP), subject to qualification and license review. Upstream code has not yet been imported.
+Development proceeds in individually tested batches. The foundation is [FLStudioMCP](https://github.com/geezoria/FLStudioMCP) (upstream 1.0.0, commit `088ba4bc`). [FL-MCP](https://github.com/Rtur2003/FL-MCP) is a secondary reference. The upstream package and CLI names are retained temporarily for baseline qualification; do not publish or install upstream registry packages as FL Studio Plugin Pro.
 
-See the [roadmap](docs/IMPLEMENTATION_PLAN.md), [requirements](docs/REQUIREMENTS.md) and [architecture](docs/ARCHITECTURE.md) for technical details.
+See the [roadmap](docs/IMPLEMENTATION_PLAN.md), [requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [capability inventory](docs/CAPABILITIES.md) and [baseline results](docs/BASELINE.md) for technical details.
 
 ## Contributing
 
@@ -24,6 +24,6 @@ Contributions are welcome. Follow the [contribution guidelines](CONTRIBUTING.md)
 
 ## License
 
-[MIT](LICENSE) © 2026 Sithu Win San. Upstream copyright and license notices will be retained when code is incorporated.
+[MIT](LICENSE) © 2026 Sithu Win San. Includes MIT-licensed fLMCP contributions; see the copyright notices in LICENSE.
 
 Independent community project; not affiliated with Image-Line or OpenAI.

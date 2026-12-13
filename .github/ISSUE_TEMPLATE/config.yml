@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/PracticalSwan/FLStudio-Plugin-Pro/security/advisories/new
+    about: Do not disclose security-sensitive findings in public issues.

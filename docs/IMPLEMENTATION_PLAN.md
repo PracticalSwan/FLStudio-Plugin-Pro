@@ -1,6 +1,6 @@
 # Sequential implementation plan
 
-**Status: planning only.** Do not execute any batch until the owner authorizes it. Specification: REQUIREMENTS.md; architecture: ARCHITECTURE.md; test protocol: VERIFICATION.md. This is an outcome-level roadmap, not a file-level patch plan: upstream has not been cloned or inspected locally. Derive exact files, interfaces, commands and expected test outputs from the real source at each batch start.
+**Status: planning only.** Do not execute any batch until the owner authorizes it. Specification: REQUIREMENTS.md; architecture: ARCHITECTURE.md; test protocol: VERIFICATION.md. This is an outcome-level roadmap, not a file-level patch plan: the upstream baseline is pinned and imported; consult BASELINE.md and current local status. Derive exact files, interfaces, commands and expected test outputs from the real source at each batch start.
 
 ## Gate procedure (applies to every batch)
 1. Verify workspace/Git state, current status and owner authorization. Confirm prerequisites and relevant version/edition/client capabilities.
@@ -8,7 +8,7 @@
 3. Establish baseline and reproduce defects or missing behavior; add meaningful failing regression/feature tests when applicable.
 4. Implement the smallest coherent change, preserving earlier qualified behavior. Use test-owned projects and protect user media/settings.
 5. Run new targeted tests, relevant prior regression suites and required real application/client/audio checks. Check actual outcomes, not just process exits or screenshots. Include success, failure, boundary and concurrent cases where relevant.
-6. Review diffs, security/privacy, dependency changes, resource use and unresolved issues; correct material defects and rerun affected checks. Update docs and lessons.
+6. Review diffs, security/privacy, dependency changes, resource use and unresolved issues; correct material defects and rerun affected checks. Automatically run applicable lint, tests, builds and CI, update documentation and lessons, and qualify scoped local installations. Commit/push verified changes as authorized under AGENTS.md; use a clearly identified qualification branch for a blocked batch, not an unsupported release. Verify remote HEAD and CI outcomes.
 7. Record a gate receipt in STATUS.md: batch ID, revision/diff, environment, commands, expected/observed outcomes, counts, artifact locations, issues, skipped checks, limitations and decision (PASS / FAIL / BLOCKED). A required skipped check is BLOCKED. No unresolved material defects. Stop and report. Owner approval is required before the next batch; passing a batch alone does not authorize publication or later work.
 
 ## Batch overview

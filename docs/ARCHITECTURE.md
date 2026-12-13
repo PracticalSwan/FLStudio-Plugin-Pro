@@ -1,6 +1,6 @@
 # Proposed architecture
 
-Status: design hypothesis, not a source audit or implementation. Confirm against pinned upstream in Batch 1.
+Status: target architecture; baseline imported from upstream 1.0.0. See [upstream architecture](UPSTREAM_ARCHITECTURE.md) for the existing bridge implementation; qualify differences in each batch.
 
 ## Minimal system
 ChatGPT -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> local stdio MCP.

@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This project is in planning; no supported software release exists yet. The supported-version policy will be updated before the first release.
+This project is in baseline qualification; no supported software release exists yet. The supported-version policy will be updated before the first release.
 
 ## Reporting a vulnerability
 

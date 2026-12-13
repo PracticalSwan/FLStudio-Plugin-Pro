@@ -1,0 +1,358 @@
+"""
+fLMCP piano-roll pyscript
+
+Runs inside FL Studio's piano roll when the user (or fl-studio-mcp) triggers
+Ctrl+Alt+Y / Cmd+Opt+Y. Processes queued requests from fLMCP_request.json
+and exports the current piano-roll state to fLMCP_state.json.
+
+Supported actions:
+  - clear                     delete all notes
+  - add_notes                 add notes  (time / duration in QUARTER NOTES)
+  - import_notes              add or replace notes with rollback on failure
+  - add_chord                 add a chord
+  - edit_notes                update matching notes in place
+  - delete_notes              delete notes by (midi, time) match
+  - quantize                  snap notes to a grid
+  - transpose                 shift all notes by N semitones
+  - humanize                  jitter timing + velocity
+  - duplicate                 copy a time-range to another location
+  - set_timeline_selection    set the selection in project bars
+  - export_only               no-op, just refresh state file
+"""
+
+import flpianoroll as flp
+import json
+import os
+import random
+
+
+def _script_dir():
+    script_file = globals().get("__file__")
+    if script_file:
+        return os.path.dirname(os.path.abspath(script_file))
+    return os.path.expanduser("~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts")
+
+
+REQUEST = os.path.join(_script_dir(), "fLMCP_request.json")
+STATE = os.path.join(_script_dir(), "fLMCP_state.json")
+
+
+def _time_signature():
+    num = getattr(flp.score, "tsnum", 0)
+    # FL 26.1.7 exposes sixteenths per beat here: 2 for eighths, 8 for halves.
+    steps_per_beat = getattr(flp.score, "tsden", 0)
+    return (num, 16 // steps_per_beat) if num and steps_per_beat in (1, 2, 4, 8, 16) else None
+
+
+def _quarters_per_bar():
+    num = getattr(flp.score, "tsnum", 0)
+    steps = getattr(flp.score, "tsden", 0)
+    return num * steps / 4.0 if num > 0 and steps > 0 else 4.0
+
+
+def _quarters(data, key, default=0):
+    if key + "_bars" in data:
+        return float(data[key + "_bars"]) * _quarters_per_bar()
+    return float(data.get(key, default))  # older requests use quarters
+
+
+def _native_fields(note, values):
+    for key in ("velocity", "pan", "release", "fcut", "fres"):
+        if key in values and hasattr(note, key):
+            setattr(note, key, max(0.0, min(1.0, float(values[key]))))
+    for key, low, high in (("color", 0, 15), ("pitchofs", -120, 120)):
+        if key in values:
+            setattr(note, key, max(low, min(high, int(values[key]))))
+    for key in ("slide", "porta", "muted"):
+        if key in values:
+            setattr(note, key, bool(values[key]))
+
+
+def _export_state(action_state=None):
+    ppq = flp.score.PPQ
+    quarters_per_bar = _quarters_per_bar()
+    notes = []
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        notes.append({
+            "midi": n.number,
+            "time_bars": (n.time / ppq) / quarters_per_bar if ppq else 0,
+            "time_quarters": n.time / ppq if ppq else 0,
+            "duration_bars": (n.length / ppq) / quarters_per_bar if ppq else 0,
+            "duration_quarters": n.length / ppq if ppq else 0,
+            "velocity": n.velocity,
+            "pan": n.pan,
+            "color": n.color,
+            "fcut": n.fcut,
+            "fres": n.fres,
+            "pitchofs": n.pitchofs,
+            "selected": n.selected,
+            "muted": n.muted,
+            "slide": getattr(n, "slide", False),
+            "porta": getattr(n, "porta", False),
+            "release": getattr(n, "release", None),
+        })
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump({"ppq": ppq, "quarters_per_bar": quarters_per_bar, "time_signature": _time_signature(),
+                   "noteCount": flp.score.noteCount, "notes": notes, **(action_state or {})}, f, indent=2)
+
+
+def _clear():
+    for i in range(flp.score.noteCount - 1, -1, -1):
+        flp.score.deleteNote(i)
+
+
+def _build_notes(req):
+    ppq = flp.score.PPQ
+    notes = []
+    for d in req.get("notes", []):
+        n = flp.Note()
+        n.number = max(0, min(127, int(d["midi"])))
+        n.velocity = 0.8
+        n.time = max(0, round(ppq * _quarters(d, "time", d.get("offset", 0))))
+        n.length = max(1, round(ppq * _quarters(d, "duration", 1)))
+        _native_fields(n, d)
+        notes.append(n)
+    return notes
+
+
+def _add_notes(req):
+    notes = _build_notes(req)
+    for note in notes:
+        flp.score.addNote(note)
+    return len(notes)
+
+
+def _import_notes(req):
+    notes = _build_notes(req)
+    score = flp.score
+    before_count = score.noteCount
+    clear_first = req.get("clear_first")
+    original = [score.getNote(i).clone() for i in range(before_count)] if clear_first else []
+    try:
+        if clear_first:
+            _clear()
+        for note in notes:
+            score.addNote(note)
+    except Exception as exc:
+        try:
+            if clear_first:
+                _clear()
+                for note in original:
+                    score.addNote(note)
+            else:
+                while score.noteCount > before_count:
+                    score.deleteNote(score.noteCount - 1)
+        except Exception as rollback:
+            raise RuntimeError(f"MIDI import failed ({exc}); restoring original notes failed ({rollback}).") from exc
+        outcome = "restored" if clear_first else "preserved"
+        raise RuntimeError(f"MIDI import failed ({exc}); original notes {outcome}.") from exc
+    return {"applied_count": len(notes)}
+
+
+def _add_chord(req):
+    ppq = flp.score.PPQ
+    base_time = round(ppq * _quarters(req, "time"))
+    base_dur = _quarters(req, "duration", 1)
+    added = 0
+    for d in req.get("notes", []):
+        n = flp.Note()
+        n.number = max(0, min(127, int(d["midi"])))
+        n.velocity = 0.8
+        n.time = base_time + int(ppq * float(d.get("offset", 0)))
+        n.length = max(1, round(ppq * _quarters(d, "duration", base_dur)))
+        _native_fields(n, req)
+        _native_fields(n, d)
+        flp.score.addNote(n)
+        added += 1
+    return added
+
+
+def _delete_notes(req):
+    ppq = flp.score.PPQ
+    criteria = []
+    for d in req.get("notes", []):
+        criteria.append((int(d["midi"]), round(ppq * _quarters(d, "time"))))
+    deleted = 0
+    for i in range(flp.score.noteCount - 1, -1, -1):
+        n = flp.score.getNote(i)
+        for midi, t in criteria:
+            if n.number == midi and abs(n.time - t) <= ppq // 16:
+                flp.score.deleteNote(i)
+                deleted += 1
+                break
+    return deleted
+
+
+def _quantize(req):
+    ppq = flp.score.PPQ
+    grid_q = _quarters(req, "grid", 1)  # in quarter notes
+    grid_ticks = max(1, int(ppq * grid_q))
+    strength = max(0.0, min(1.0, float(req.get("strength", 1.0))))
+    moved = 0
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        snapped = round(n.time / grid_ticks) * grid_ticks
+        target = int(n.time + (snapped - n.time) * strength)
+        if target != n.time:
+            n.time = target
+            moved += 1
+    return moved
+
+
+def _transpose(req):
+    semis = int(req.get("semitones", 0))
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        n.number = max(0, min(127, n.number + semis))
+
+
+def _humanize(req):
+    ppq = flp.score.PPQ
+    tj = _quarters(req, "timing_jitter", 0.05) * ppq
+    vj = float(req.get("velocity_jitter", 0.1))
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        n.time = max(0, int(n.time + random.uniform(-tj, tj)))
+        n.velocity = max(0.0, min(1.0, n.velocity + random.uniform(-vj, vj)))
+
+
+def _duplicate(req):
+    ppq = flp.score.PPQ
+    src = round(ppq * _quarters(req, "source_time"))
+    length = round(ppq * _quarters(req, "length"))
+    dest = round(ppq * _quarters(req, "dest_time"))
+    delta = dest - src
+    new_notes = []
+    for i in range(flp.score.noteCount):
+        n = flp.score.getNote(i)
+        if src <= n.time < src + length:
+            clone = n.clone()
+            clone.time = n.time + delta
+            new_notes.append(clone)
+    for n in new_notes:
+        flp.score.addNote(n)
+    return len(new_notes)
+
+
+def _edit_notes(req):
+    filters = req.get("filters") or {}
+    changes = req["updates"]
+    ppq = flp.score.PPQ
+    bar = ppq * _quarters_per_bar()
+    tol = max(1, ppq // 16)
+    matches = None
+    if "matches" in filters:
+        matches = [(int(m["midi"]), round(float(m["time_bars"]) * bar)) for m in filters["matches"]]
+    # Take references before altering times or pitches, which can affect note order.
+    notes = [flp.score.getNote(i) for i in range(flp.score.noteCount)]
+    for n in notes:
+        if ("midi" in filters and n.number != filters["midi"]
+                or n.number < filters.get("midi_min", 0) or n.number > filters.get("midi_max", 127)
+                or "color" in filters and n.color != filters["color"]
+                or "start_bars" in filters and n.time < round(filters["start_bars"] * bar)
+                or "end_bars" in filters and n.time >= round(filters["end_bars"] * bar)
+                or matches is not None and not any(
+                    n.number == midi and abs(n.time - t) <= tol for midi, t in matches)):
+            continue
+        _native_fields(n, changes)
+        if "velocity_delta" in changes:
+            n.velocity = max(0., min(1., n.velocity + changes["velocity_delta"]))
+        if "duration_bars" in changes:
+            n.length = max(1, round(bar * changes["duration_bars"]))
+        if "time_delta_bars" in changes:
+            n.time = max(0, n.time + round(bar * changes["time_delta_bars"]))
+        if "transpose" in changes:
+            n.number = max(0, min(127, n.number + changes["transpose"]))
+
+
+def _set_timeline_selection(req):
+    if not hasattr(flp.score, "setTimelineSelection"):
+        return {"ok": False, "error": "Piano Roll timeline selection is not supported by this FL Studio version.",
+                "hint": "Select the range in the Piano Roll or upgrade to a build with score.setTimelineSelection."}
+    bar = flp.score.PPQ * _quarters_per_bar()
+    start = round(float(req["start_bars"]) * bar)
+    end = round(float(req["end_bars"]) * bar)
+    try:
+        flp.score.setTimelineSelection(start, end)
+        if hasattr(flp.score, "getTimelineSelection"):
+            start, end = flp.score.getTimelineSelection()
+    except Exception as exc:
+        return {"ok": False, "error": str(exc),
+                "hint": "Check the selected Piano Roll and timeline range, then retry."}
+    return {"ok": True, "start_tick": start, "end_tick": end}
+
+
+def _dispatch(req):
+    action = req.get("action", "")
+    if action == "clear":
+        _clear()
+    elif action == "add_notes":
+        _add_notes(req)
+    elif action == "import_notes":
+        return _import_notes(req)
+    elif action == "add_chord":
+        _add_chord(req)
+    elif action == "edit_notes":
+        _edit_notes(req)
+    elif action == "delete_notes":
+        _delete_notes(req)
+    elif action == "quantize":
+        _quantize(req)
+    elif action == "transpose":
+        _transpose(req)
+    elif action == "humanize":
+        _humanize(req)
+    elif action == "duplicate":
+        _duplicate(req)
+    elif action == "set_timeline_selection":
+        return {"timeline_selection": _set_timeline_selection(req)}
+    elif action == "export_only":
+        pass  # just export below
+    else:
+        raise ValueError(f"Unknown Piano Roll action: {action}")
+
+
+def _process_queue():
+    request_id = None
+    try:
+        with open(REQUEST, "r+", encoding="utf-8") as f:
+            content = json.load(f)
+            if isinstance(content, dict):
+                if "actions" in content:
+                    request_id = content.get("request_id")
+                    content = content["actions"]
+                else:
+                    content = [content]  # legacy single-action request
+            if not isinstance(content, list) or (not content and request_id is None):
+                return
+            # Consume this file before editing. A timed-out callback must never
+            # reopen the path and erase a later request.
+            f.seek(0)
+            f.write("[]")
+            f.truncate()
+    except Exception:
+        return
+    action_state = {"applied_count": 0, "errors": []}
+    if request_id is not None:
+        action_state["request_id"] = request_id
+    for index, req in enumerate(content):
+        try:
+            result = _dispatch(req)
+            if result:
+                action_state.update(result)
+        except Exception as exc:
+            action_state["errors"].append({"index": index,
+                                           "action": req.get("action") if isinstance(req, dict) else None,
+                                           "error": str(exc)})
+            break
+    return action_state
+
+
+def apply(form=None):
+    """Silent auto-mode — no UI prompts."""
+    action_state = _process_queue()
+    try:
+        _export_state(action_state)
+    except Exception:
+        pass
