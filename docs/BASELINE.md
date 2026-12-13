@@ -1,6 +1,6 @@
 # Batch 01 — baseline qualification
 
-**Gate: BLOCKED.** This is a development checkpoint, not a release or verified live DAW integration.
+**Gate: PASS for Batch 01 baseline compatibility and representative live workflows.** This is a development checkpoint, not a supported release or full operation qualification. The maintainer retained the existing executable with an unresolved signature warning.
 
 ## Provenance and architecture
 
@@ -12,7 +12,7 @@ Upstream package/CLI/registry metadata is retained temporarily for compatibility
 
 ## Actual baseline and fixes
 
-Windows 11; isolated CPython 3.11.14, uv 0.9.21; upstream project version 1.0.0, MCP SDK 2.3.0, FL API stubs 37.0.1. FL Studio 2026 version 26.2.1.5875 was detected on the qualification host; its API/edition and licensed plugin availability were not validated live.
+Windows 11; isolated CPython 3.11.14, uv 0.9.21; upstream project version 1.0.0, MCP SDK 2.3.0, FL API stubs 37.0.1. FL Studio 2026 Producer Edition 26.2.1 build 5875, API 45, was verified through the actual loaded bridge. Installed stock plugin directories were inventoried (51 generator and 92 effect directories, including 3x Osc, FLEX, FPC, Sytrus, Fruity Limiter, Fruity Parametric EQ 2 and Maximus); installation does not establish license or usable parameter coverage.
 
 | Check | Observed |
 | --- | --- |
@@ -28,15 +28,18 @@ Windows 11; isolated CPython 3.11.14, uv 0.9.21; upstream project version 1.0.0,
 | Standalone FLBench | 50/50 on both CI runners |
 | Isolated bridge installation | PASS; both installed scripts byte-identical to source, no MIDI/client changes |
 | Current-version bridge and virtual MIDI setup | PASS for installation/configuration: both scripts match source; signed loopMIDI 1.0.16.27 and fLMCP port verified |
-| Actual live native and audio operations | Blocked by severe host memory pressure; live controller load, edits and rendering not tested |
-| Full qualification | Not passed |
+| Live controller and MIDI wake | PASS; doctor exit 0; bridge 1.0.0 response in 78 ms, protocol 2, API 45 |
+| Actual stdio native reads and mutations | PASS; tempo, channel route, mixer fader and three Piano Roll notes independently read back |
+| Native project save and reopen | PASS; clean shutdown, fresh process and persisted tempo/route/fader/notes verified on two disposable projects |
+| Native FL CLI render via MCP | PASS on sample-backed project; 44.1 kHz stereo, 84,219 frames, 1.910 s, peak 0.1677856, RMS 0.0443957 |
+| Batch 01 baseline qualification | PASS within representative scope; known limitations below |
 
 Confirmed fixes:
 - FLP inspection previously allocated the entire 256 MiB limit even for a tiny file, leading to observed MemoryError. Bound allocation by size obtained from the opened regular file; detect size changes, retain the cap, return a structured error on memory exhaustion. The size check is not a full concurrent-content integrity guarantee.
 - Windows registry path test now explicitly clears the user-data override, retaining task-specific test isolation.
 - Live-check harness now rejects invalid/empty/scalar response objects and non-Boolean success fields, handles empty error messages and failed verification predicates, and preserves valid domain result fields. Malformed receipts cannot count as passing.
 
-No native FL version, plugin, rendering, real MCP-client, or perceptual audio claim follows from these offline tests. The current host failed executable-integrity verification; the maintainer elected to retain that exact installation. Its signature status remains an unresolved risk, not proof of a particular cause. Do not alter the executable, licensing or OS safeguards. A verified official installation is recommended for trusted qualification. Do not run a bulk live write test on user projects.
+Offline checks alone do not establish live DAW behavior. Representative native functionality was verified separately through a real stdio subprocess and the installed bridge. No perceptual listening or universal plugin support is claimed. The current host failed executable-integrity verification; the maintainer elected to retain that exact installation. Its signature status remains an unresolved risk, not proof of a particular cause. Do not alter the executable, licensing or OS safeguards. A verified official installation is recommended for trusted qualification. Do not run a bulk live write test on user projects.
 
 ## Development commands (qualified in the isolated environment unless indicated)
 
@@ -53,9 +56,15 @@ uv build
 ```
 The post-fix regression suite, standalone benchmark, builds and real stdio checks passed in [CI run 49144312932](https://github.com/PracticalSwan/FLStudio-Plugin-Pro/actions/runs/49144312932) at revision `8e3a53f7f49834921fa37aa7841650b49d9368b1`. The local clean wheel installation also passed. CI skipped platform-specific or installed-DAW cases; these are not live qualifications. The bridge installer was exercised locally using a new isolated user-data directory with `--no-midi --no-clients`; both installed scripts matched the source bytes. Scope all test data and avoid existing user projects. Do not use the broad upstream installer or `doctor --fix` as an unreviewed recovery action.
 
-## Remaining gate
+## Live evidence and limitations
 
-Verify live FL version/edition/API, controller loading, supported plugins, and native read/write/readback, notes, mixer, save/reopen and FL-render output on a test-owned project. Full offline CI, benchmark, stdio subprocess, build/install artifact, bridge script installation and MIDI configuration passed. The existing FL executable remains unchanged with Authenticode HashMismatch. No live launch performed because available physical memory fell below 0.4 GiB and virtual-memory headroom was low; do not interfere with unrelated workloads. Keep Batch 02 blocked until these requirements pass. See [verification](VERIFICATION.md).
+- Host available RAM recovered to approximately 5.46 GiB before ordinary launch. The bridge answered in 78 ms. Local stdio calls verified native state, modified tempo and mixer routing/fader, wrote three Piano Roll notes and read them back. A native save changed the FLP bytes and cleared the unsaved flag; a fresh FL Studio process reopened the file and retained the values.
+- The initial name-only 3x Osc generator spec reopened as a Sampler with no sample and rendered a silent WAV despite exit code 0. A structurally valid FLP and a successful file export do not establish audible sound. The builder emits the plugin name without full generator state unless a qualified patch/state is grafted. Use a real sampler source or a qualified instrument state; independently analyze renders. Generator-state qualification belongs to the advanced project/plugin batches. See [limitations](LIMITATIONS.md).
+- A second original 440 Hz sample-backed project rendered a nonzero signal. Through MCP, it was edited to 126 BPM, mixer insert 1 at fader 0.6, and notes 60, 65, 69 at bars 0, 0.25, 0.5 with durations 0.25, 0.25, 0.5. Native save, graceful close, fresh reopen and independent readback passed. After closing cleanly, MCP project_render produced a stereo 44.1 kHz WAV with 84,219 frames (1.909728 s), 337,206 bytes, finite samples, peak 0.1677856445 and RMS 0.0443957174. This verifies audible-signal content numerically, not subjective listening.
+- Full offline CI and FLBench passed; see [latest code-identical CI](https://github.com/PracticalSwan/FLStudio-Plugin-Pro/actions/runs/49147970809). All real MCP client tests here used the SDK stdio client; Codex/Claude client setup, multi-client concurrency, remote tunnel, all-operation qualification and further safety/adversarial testing remain later batch work.
+- Existing FL executable remains unchanged with Authenticode HashMismatch. The owner declined repair; this is accepted only as a local compatibility-testing condition, not a security certification. No security controls or licenses were modified.
+
+Batch 01 baseline requirements are met within the tested representative scope. Await maintainer approval before Batch 02; no release implied. See [verification](VERIFICATION.md).
 
 ## References
 - [Official Image-Line download and update guidance](https://www.image-line.com/fl-studio/download)

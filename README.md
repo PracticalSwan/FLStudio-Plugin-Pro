@@ -2,7 +2,7 @@
 
 Open-source MCP integration for agent-driven music production in FL Studio.
 
-**Status:** Development baseline (Batch 01 blocked). Not a supported release.
+**Status:** Development baseline (Batch 01 qualified on FL Studio 2026). Not a supported release.
 
 ## Planned features
 

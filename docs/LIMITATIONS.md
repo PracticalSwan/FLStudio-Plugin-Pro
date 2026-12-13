@@ -1,9 +1,7 @@
 # fLMCP — Known limitations
 
-All limits below come from FL Studio's public Python API ([FL Studio API Stubs
-reference](https://il-group.github.io/FL-Studio-API-Stubs/)), not from fLMCP's
-architecture. For each, the bridge returns a helpful error rather than
-silently failing.
+The limits below include FL Studio's public Python API ([FL Studio API Stubs
+reference](https://il-group.github.io/FL-Studio-API-Stubs/)) and implementation-specific behavior. A tool receipt is not proof of a successful audible or persistent change; verify actual state and output.
 
 ## Tool verification status
 
@@ -68,6 +66,7 @@ Legacy placeholders for unavailable operations can be enabled with `FLMCP_TOOLSE
 
 ### Project
 
+- **Name-only generators and silent exports:** On FL 26.2.1 build 5875, a fresh FLP built with a bare generator/plugin name (3x Osc) reopened as an empty Sampler and rendered silence. The name alone does not load full plugin state. Use a real local sampler source or qualified patch/state graft. Structural round-trip verification and successful render exit/file creation do not certify non-silent audio; measure the waveform and verify the loaded instrument. A sample-backed native edit/save/reopen/render workflow passed Batch 01.
 - `project_inspect_flp` reads a saved file offline (including binary pattern notes, clips and marker positions in ticks, sample and plugin paths, and track names). Copy-on-write offline `.flp` patching and full song compilation are available via `project_flp_arrange` and `project_flp_build` (round-trip verified before writing); live in-place editing of an open project still goes through FL's controller/piano-roll bridge.
 - `project_new` and `project_open` require FL's UI. Legacy placeholders are
   available with `FLMCP_TOOLSETS=all,unsupported`.

@@ -8,7 +8,7 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 - Imported the pinned upstream 1.0.0 baseline, retained both MIT notices and disabled upstream publishing automation.
 - Bound FLP inspection allocation to actual file size and reject changing-size reads.
 - Fixed registry-path test isolation and strict live-check result validation.
-- Added baseline qualification evidence, capability inventory and read-only CI. Live qualification remains blocked.
+- Added baseline qualification evidence, capability inventory and read-only CI. Qualified representative live FL Studio 26.2.1/API 45 stdio, MIDI, notes, routing, mixer, save/reopen and sample-backed audio render; documented name-only generator limitation.
 
 ## [1.0.0] — 2026-12-10
 
