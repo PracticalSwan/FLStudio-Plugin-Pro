@@ -77,7 +77,7 @@ Legacy placeholders for unavailable operations can be enabled with `FLMCP_TOOLSE
   pattern-mode test project with an empty playlist produced audible pattern
   audio. Use the export dialog to force a mode or split mixer tracks.
   [Image-Line command-line export reference](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/fformats_save_export.htm#commandline_export).
-- ✅ `project_save`, `project_save_as` — via `transport.globalTransport(FPT_Save)`.
+- `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Save As dispatch is not confirmation of a saved destination. Protocol 3 implementation is offline-qualified only; see [Batch 02 status](BATCH02.md).
 - ✅ `project_undo` / `project_redo` via `general.undoUp/Down`.
 - ⚠️ `project_undo_history` — returns `count / position / last / hint`
   (per-index entry names are not exposed by FL).

@@ -3,7 +3,7 @@
 # url=https://github.com/geezoria/FLStudioMCP
 # receiveFrom=fLMCP Bridge
 
-"""FL Studio controller for the fLMCP protocol 2 file transport.
+"""FL Studio controller for the fLMCP protocol 3 file transport.
 
 FL executes commands and advances automation from its controller callbacks.
 OnIdle polls the command file, and a reserved MIDI CC can also wake the bridge.
@@ -46,7 +46,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # ----------------------------------------------------------------------------
 
 BRIDGE_VERSION = "1.0.0"
-PROTOCOL = 2
+PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
 MAX_LOG_BYTES = 64 * 1024
@@ -94,6 +94,9 @@ _auto_jobs = []          # pending non-blocking automation jobs (see automation 
 _auto_state = None       # None, "arm", "start", "roll" or "finish" (see _process_automation)
 _auto_since = 0.0        # monotonic time when _auto_state last changed
 _LAST_PROJECT_LOAD = None    # {"status", "state", "ok", "ts"} from the last OnProjectLoad call
+_controller_generation = ""
+_project_generation = 0
+_project_state = "ready"
 # Note On/Off arriving on the fLMCP port: None = leave them to FL untouched (default),
 # True = pass them through for the Step Edit cursor, False = swallow them (event.handled).
 _STEP_EDIT_PASSTHROUGH = None
@@ -198,13 +201,47 @@ def _api_version():
 # File transport (standalone because FL loads this script directly)
 # ----------------------------------------------------------------------------
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field: " + key)
+        result[key] = value
+    return result
+
+
+def _finite_number(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("nonfinite JSON number")
+    return number
+
+
+def _check_depth(value, depth=0):
+    if depth > 64:
+        raise ValueError("JSON nesting exceeds 64 levels")
+    if isinstance(value, dict):
+        for item in value.values():
+            _check_depth(item, depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_depth(item, depth + 1)
+
+
+def _valid_action(item):
+    return (isinstance(item, dict) and isinstance(item.get("action"), str)
+            and bool(item["action"].strip()) and isinstance(item.get("params", {}), dict))
+
+
 def _read_command():
     global _last_command
     try:
         with open(COMMAND_FILE, "rb") as command_file:
             raw = command_file.read(MAX_COMMAND_BYTES + 1)
         if raw and raw != _last_command and len(raw) <= MAX_COMMAND_BYTES:
-            request = json.loads(raw.decode("utf-8"))
+            request = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                                 parse_constant=_finite_number, parse_float=_finite_number)
+            _check_depth(request)
             if isinstance(request, dict):
                 _last_command = raw
                 return request
@@ -219,11 +256,17 @@ def _write_json(path, data):
         output.write(body)
 
 
+def _identity():
+    return {"controller": _controller_generation, "project": _project_generation}
+
+
 def _bridge_status():
     fl_version = _safe(lambda: ui.getVersion())
     return {
         "bridge_version": BRIDGE_VERSION,
         "protocol": PROTOCOL,
+        "identity": _identity(),
+        "project_state": _project_state,
         "api_version": _safe(lambda: general.getVersion()),
         "fl_version": fl_version if isinstance(fl_version, str) and fl_version else "unknown",
         "idle_calls": _idle_calls,
@@ -282,29 +325,48 @@ def _poll_command():
     request_id = request.get("id")
     if type(request_id) is not int or request_id <= _last_id:
         return
+    identity = request.get("identity")
+    if not isinstance(identity, dict) or identity.get("controller") != _controller_generation:
+        # A second controller sharing these files must not write a competing
+        # response or consume a command addressed to the selected generation.
+        return
     _last_id = request_id  # Record before dispatch, even if writing the response fails.
     start = time.monotonic()
-    if request.get("protocol") != PROTOCOL:
-        response = {"ok": False, "error": "expected protocol 2"}
+    expected = _identity()
+    if type(request.get("protocol")) is not int or request["protocol"] != PROTOCOL:
+        response = {"ok": False, "error": "expected protocol %d" % PROTOCOL}
+    elif type(identity.get("project")) is not int or identity != expected:
+        response = {"ok": False, "error": "project identity changed before dispatch"}
+    elif _project_state != "ready" and request.get("action") not in ("meta.ping", "project.loadStatus"):
+        response = {"ok": False, "error": "project is loading or failed to load"}
     elif "batch" in request:
         batch = request["batch"]
-        if not isinstance(batch, list) or len(batch) > MAX_BATCH_ACTIONS:
-            response = {"ok": False, "error": "expected a batch of at most %d actions" % MAX_BATCH_ACTIONS}
+        if (not isinstance(batch, list) or len(batch) > MAX_BATCH_ACTIONS
+                or "action" in request or "params" in request
+                or any(not _valid_action(item) for item in batch)):
+            response = {"ok": False, "error": "malformed batch; expected at most %d valid actions" % MAX_BATCH_ACTIONS}
         else:
-            response = {"ok": True, "results": [
-                _action_response(item, include_traceback=False) for item in batch
-            ]}
+            records = []
+            for item in batch:
+                if _identity() != expected or _project_state != "ready":
+                    records.append({"ok": False, "error": "project changed during batch"})
+                else:
+                    records.append(_action_response(item, include_traceback=False))
+            response = {"ok": True, "results": records}
     else:
         response = _action_response(request)
     elapsed_ms = round((time.monotonic() - start) * 1000, 3)
     response["id"] = request_id
+    response["protocol"] = PROTOCOL
+    response["identity"] = _identity()
     if "results" not in response:
         response["elapsed_ms"] = elapsed_ms
     try:
-        _pending_response = json.dumps(response, ensure_ascii=True, separators=(",", ":"))
+        _pending_response = json.dumps(response, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     except Exception as e:
         _pending_response = json.dumps({
-            "id": request_id, "ok": False, "error": "cannot serialize response: %s" % e,
+            "id": request_id, "protocol": PROTOCOL, "identity": _identity(),
+            "ok": False, "error": "cannot serialize response: %s" % e,
             "elapsed_ms": elapsed_ms,
         })
 
@@ -2557,7 +2619,8 @@ def h_project_save(_):
     if fpt is None:
         return {"ok": False, "error": "midi.FPT_Save not available — user must press Ctrl+S."}
     transport.globalTransport(fpt, 1)
-    return {"ok": True}
+    return {"ok": False, "status": "dispatched", "dispatched": True,
+            "verified": False, "error": "Save dispatched; disk persistence requires independent verification"}
 
 
 def h_project_save_as(p):
@@ -2565,7 +2628,9 @@ def h_project_save_as(p):
     if fpt is None:
         return {"ok": False, "error": "midi.FPT_SaveNew not available."}
     transport.globalTransport(fpt, 1)
-    return {"ok": True, "note": "FL will prompt for a filename"}
+    return {"ok": False, "status": "awaiting_user", "dispatched": True,
+            "verified": False, "requested_path": p.get("path"),
+            "error": "FL Save As dialog requires user confirmation; destination not verified"}
 
 
 def h_project_load_status(_):
@@ -3213,8 +3278,13 @@ _HANDLERS = {
 
 def OnInit():
     global _started_at, _idle_calls, _midi_wakes, _last_id, _pending_response
+    global _controller_generation, _project_generation, _project_state, _LAST_PROJECT_LOAD
     try:
         _started_at = time.monotonic()
+        _controller_generation = "%s:%s:%s" % (os.getpid(), time.time_ns(), time.monotonic_ns())
+        _project_generation = 0
+        _project_state = "ready"
+        _LAST_PROJECT_LOAD = None
         _idle_calls = _midi_wakes = 0
         _pending_response = None
         # Suppress any command left by a previous controller session.
@@ -3249,7 +3319,7 @@ _PROJECT_LOAD_STATES = (("PL_Start", 0, "start"), ("PL_LoadOk", 100, "loaded"),
 
 
 def OnProjectLoad(status):
-    global _LAST_PROJECT_LOAD, _last_heartbeat
+    global _LAST_PROJECT_LOAD, _last_heartbeat, _project_generation, _project_state
     try:
         status = int(status)
         state = "unknown"
@@ -3257,6 +3327,8 @@ def OnProjectLoad(status):
             if status == getattr(midi, name, default):
                 state = label
                 break
+        _project_generation += 1
+        _project_state = {"loaded": "ready", "start": "loading"}.get(state, "error")
         _LAST_PROJECT_LOAD = {
             "status": status,
             "state": state,

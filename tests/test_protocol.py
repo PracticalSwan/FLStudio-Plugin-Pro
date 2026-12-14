@@ -1,4 +1,4 @@
-"""Exercise the real FL controller and MCP client over protocol 2 offline."""
+"""Exercise the real FL controller and MCP client over protocol 3 offline."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def test_idle_ping_echo_and_heartbeat(idle):
     assert client.is_connected()
     ping = client.ping()
     assert ping["bridge_version"] == __version__
-    assert ping["protocol"] == 2
+    assert ping["protocol"] == protocol.PROTOCOL
     assert ping["api_version"] == 45
     assert ping["fl_version"] == "FL Studio 26.1.6"
     assert ping["idle_calls"] > 0
@@ -117,14 +117,17 @@ def test_idle_ping_echo_and_heartbeat(idle):
     assert client.call("test.echo", value="áudio") == {"value": "áudio"}
     req = _read(idle.COMMAND_FILE)
     resp = _read(idle.RESPONSE_FILE)
-    assert req == {"protocol": 2, "id": req["id"], "action": "test.echo", "params": {"value": "áudio"}}
-    assert resp == {"id": req["id"], "ok": True, "result": {"value": "áudio"},
-                    "elapsed_ms": resp["elapsed_ms"]}
+    identity = idle._identity()
+    assert req == {"protocol": protocol.PROTOCOL, "id": req["id"], "identity": identity,
+                   "action": "test.echo", "params": {"value": "áudio"}}
+    assert resp == {"id": req["id"], "protocol": protocol.PROTOCOL, "identity": identity,
+                    "ok": True, "result": {"value": "áudio"}, "elapsed_ms": resp["elapsed_ms"]}
     assert resp["elapsed_ms"] >= 0
     assert not list(idle.SCRIPT_DIR.glob("*.tmp"))
     heartbeat = _read(idle.HEARTBEAT_FILE)
     assert {"bridge_version", "protocol", "api_version", "fl_version", "pid",
-            "last_id", "idle_calls", "midi_wakes", "automation", "ts"} == heartbeat.keys()
+            "last_id", "idle_calls", "midi_wakes", "automation", "ts", "identity",
+            "project_state"} == heartbeat.keys()
     assert heartbeat["pid"] == os.getpid()
     assert abs(heartbeat["ts"] - time.time()) < 2
 
@@ -147,6 +150,50 @@ def test_batch_order_and_per_action_errors(idle, monkeypatch):
     assert seen == [1, 2]
     with pytest.raises(RPCError, match="at most 32"):
         client.call_batch([("test.mark", {"value": 3})] * 33)
+
+
+@pytest.mark.parametrize("raw", [
+    '{"protocol":3.0,"id":100,"action":"test.mark"}',
+    '{"protocol":3,"id":100,"action":"test.mark","params":{"x":NaN}}',
+    '{"protocol":3,"id":100,"action":"test.mark","params":{"x":1e999}}',
+    '{"protocol":3,"id":100,"action":"test.mark","params":{"x":1,"x":2}}',
+    '{"protocol":3,"id":100,"batch":[{"action":"test.mark"},7]}',
+])
+def test_controller_rejects_malformed_request_before_dispatch(controller, monkeypatch, raw):
+    seen = []
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p))
+    controller.OnInit()
+    # Keep malformed content intact while binding it to this controller,
+    # so protocol/parser checks (not identity rejection) are what prevent dispatch.
+    bound = raw[:-1] + ',"identity":' + json.dumps(controller._identity()) + '}'
+    controller.COMMAND_FILE.write_text(bound, encoding="utf-8")
+    controller.OnIdle()
+    assert seen == []
+
+
+def test_project_switch_between_dispatch_and_execution_rejected(controller, monkeypatch):
+    controller.OnInit()
+    seen = []
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p))
+    client = BridgeClient(timeout=0.5)
+    def switch_and_dispatch():
+        controller.OnProjectLoad(0)
+        controller.OnProjectLoad(100)
+        controller.OnIdle()
+        return True
+    client._wake_sender = switch_and_dispatch
+    with pytest.raises(RPCError, match="project|identity"):
+        client.call("test.mark")
+    assert seen == []
+
+
+def test_controller_rejects_unbound_command(controller, monkeypatch):
+    controller.OnInit()
+    seen = []
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p))
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(100, {"action": "test.mark"}))
+    controller.OnIdle()
+    assert seen == []
 
 
 def test_single_error_has_traceback(idle):
@@ -173,7 +220,7 @@ def test_restarted_controller_ignores_leftover_command(controller, monkeypatch):
     assert count == []
     assert _read(controller.HEARTBEAT_FILE)["last_id"] == 100
 
-    controller.COMMAND_FILE.write_bytes(protocol.encode_command(101, {"action": "test.mark"}))
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(101, {"action": "test.mark"}, identity=controller._identity()))
     controller.OnIdle()
     controller.OnMidiMsg(_event())
     controller.OnIdle()
@@ -198,7 +245,8 @@ def test_reentrant_tick_and_failed_response_write_do_not_repeat_handler(controll
     monkeypatch.setitem(controller._HANDLERS, "test.mark", mark)
     monkeypatch.setattr(controller, "open", flaky_open, raising=False)
     controller.OnInit()
-    controller.COMMAND_FILE.write_bytes(protocol.encode_command(100, {"action": "test.mark"}))
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+        100, {"action": "test.mark"}, identity=controller._identity()))
     controller.OnIdle()
     assert not controller.RESPONSE_FILE.exists()
     controller.OnIdle()
@@ -274,6 +322,20 @@ def test_permission_error_during_replace_is_retried(idle, monkeypatch):
     assert not list(idle.SCRIPT_DIR.glob("*.tmp"))
 
 
+def test_replace_survives_extended_windows_sharing_violation(idle, monkeypatch):
+    replace = os.replace
+    started = time.monotonic()
+
+    def delayed_replace(*args):
+        if time.monotonic() - started < 0.35:
+            raise PermissionError("sharing violation")
+        replace(*args)
+
+    monkeypatch.setattr(bridge_client.os, "replace", delayed_replace)
+    assert BridgeClient(timeout=2).ping()["ok"]
+    assert not list(idle.SCRIPT_DIR.glob("*.tmp"))
+
+
 def test_timed_out_command_cannot_run_later(controller, monkeypatch):
     seen = []
     monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda _: seen.append(True))
@@ -287,7 +349,7 @@ def test_timed_out_command_cannot_run_later(controller, monkeypatch):
 
 def test_live_wake_only_controller_recovers_stale_heartbeat(wake_only):
     # Age the on-disk heartbeat without waiting five seconds.
-    wake_only.HEARTBEAT_FILE.write_text('{"protocol":2,"ts":1}', encoding="utf-8")
+    wake_only.HEARTBEAT_FILE.write_text('{"protocol":3,"ts":1}', encoding="utf-8")
     wake_only._last_heartbeat = time.monotonic() - 6
     client = BridgeClient()
     assert not client.is_connected()
@@ -347,6 +409,51 @@ def test_concurrent_clients_do_not_overwrite_commands(idle):
     with ThreadPoolExecutor(max_workers=5) as executor:
         requests = [executor.submit(BridgeClient().call, "test.echo", value=i) for i in range(12)]
         assert [call.result(timeout=3)["value"] for call in requests] == list(range(12))
+
+
+def test_compound_workflow_pins_project_generation(idle):
+    from fl_studio_mcp.bridge_client import workflow_scope
+
+    async def exercise():
+        from anyio import to_thread
+        async with workflow_scope(idle.SCRIPT_DIR):
+            client = BridgeClient()
+            assert await to_thread.run_sync(client.ping)
+            idle.OnProjectLoad(0)
+            idle.OnProjectLoad(100)
+            with pytest.raises(RPCError, match="identity changed"):
+                await to_thread.run_sync(lambda: client.call("test.echo", value=1))
+        assert client.ping()["ok"]
+
+    from anyio import run
+    run(exercise)
+
+
+def test_workflow_lock_blocks_independent_process(idle):
+    from fl_studio_mcp.bridge_client import workflow_scope
+
+    async def exercise():
+        from anyio import to_thread
+        async with workflow_scope(idle.SCRIPT_DIR):
+            child_code = (
+                "from anyio import run\n"
+                "from pathlib import Path\n"
+                "import sys\n"
+                "from fl_studio_mcp.bridge_client import workflow_scope\n"
+                "async def main():\n"
+                "    async with workflow_scope(Path(sys.argv[1]), timeout=0.1):\n"
+                "        pass\n"
+                "run(main)\n"
+            )
+            child = await to_thread.run_sync(lambda: subprocess.run(
+                [sys.executable, "-c", child_code, str(idle.SCRIPT_DIR)],
+                capture_output=True, text=True, timeout=8))
+            assert child.returncode != 0 and "TimeoutError" in child.stderr
+        async with workflow_scope(idle.SCRIPT_DIR, timeout=0.2):
+            pass
+
+    from anyio import run
+    run(exercise)
 
 
 def test_cross_process_lock_times_out_then_allows_call(idle):

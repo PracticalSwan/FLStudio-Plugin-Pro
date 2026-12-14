@@ -27,6 +27,7 @@ from unittest.mock import patch
 from anyio import run
 from mcp.client import Client
 
+from fl_studio_mcp.protocol import batch_error
 from fl_studio_mcp.server import build_app
 
 SKIP_PREFIXES = ("voice_", "audio_", "song_")  # need a microphone or audio files
@@ -36,8 +37,15 @@ SKIP_READS = {
     "gen_analyze_musical_context",  # needs an open Piano Roll or explicit notes; checked offline in main()
     "fl_search_tools",  # checked explicitly with query in reads()
 }
-NOT_SUPPORTED = ("not exposed", "not available", "not supported", "requires fl studio",
-                 "fl studio 2026", "unsupported")
+INCOMPLETE_STATES = {"dispatched", "pending", "awaiting_user", "unknown", "partial", "unverified"}
+
+
+def incomplete_receipt(data: dict[str, Any], tool: str) -> str | None:
+    if data.get("status") in INCOMPLETE_STATES or data.get("mode") == "async":
+        return "Operation has not established a completed result"
+    if tool == "fl_batch":
+        return batch_error(data.get("results"))
+    return None
 
 
 class Check:
@@ -78,18 +86,21 @@ class Check:
         print(f"{status:4}  {name:34} {detail}"[:160], flush=True)
 
     async def expect(self, tool: str, check=None, /, label: str | None = None, **args: Any) -> dict:
-        """Call `tool`; it passes unless it raised, returned ok=false or failed `check`."""
+        """A PASS requires an explicit postcondition, not merely a nonempty receipt."""
         data = await self.call(tool, **args)
         label = label or tool
         if "_error" in data:
             self.record(label, False, (data["_error"].splitlines() or ["Tool error"])[0])
         elif data.get("ok") is False:
             reason = str(data.get("error") or data.get("note") or data)
-            unsupported = any(s in reason.lower() for s in NOT_SUPPORTED)
-            self.record(label, False, reason, "N/A" if unsupported else None)
+            self.record(label, False, reason, "N/A" if data.get("status") == "unsupported" else None)
+        elif detail := incomplete_receipt(data, tool):
+            self.record(label, False, detail, "UNVERIFIED")
+        elif check is None:
+            self.record(label, False, "No operation-specific postcondition", "UNVERIFIED")
         else:
             try:
-                verified = check is None or bool(check(data))
+                verified = bool(check(data))
             except Exception as exc:
                 self.record(label, False, f"Verification predicate failed: {type(exc).__name__}: {exc}")
             else:
@@ -161,8 +172,7 @@ async def v1_bridge_reads(c: Check) -> None:
             c.record(label, False, data["_error"].splitlines()[0])
         elif data.get("ok") is False:
             reason = str(data.get("error") or data.get("hint") or data)
-            unsupported = any(s in reason.lower() for s in NOT_SUPPORTED)
-            c.record(label, False, reason, "N/A" if unsupported else None)
+            c.record(label, False, reason, "N/A" if data.get("status") == "unsupported" else None)
         elif not check(data):
             c.record(label, False, "unexpected result: " + json.dumps(data)[:120])
         else:
@@ -193,13 +203,21 @@ async def mixing_roundtrip(c: Check) -> None:
 
 async def restored(c: Check, tool: str, change: dict, restore: dict, verify=None) -> None:
     """Apply `change`, check it with `verify` (an async read returning bool), then restore."""
+    if verify is None:
+        c.record(tool, False, "No change postcondition; edit skipped", "UNVERIFIED")
+        return
     data = await c.call(tool, **change)
-    ok = "_error" not in data and data.get("ok") is not False
-    if ok and verify is not None:
-        ok = await verify()
+    if "_error" in data or data.get("ok") is False or incomplete_receipt(data, tool):
+        c.record(tool, False, "Change failed or is uncertain; automatic restore not dispatched")
+        return
+    if not await verify():
+        c.record(tool, False, "Change postcondition not established; automatic restore not dispatched")
+        return
     back = await c.call(tool, **restore)
-    ok = ok and "_error" not in back and back.get("ok") is not False
-    c.record(tool, ok, "" if ok else json.dumps(data)[:120])
+    if "_error" in back or back.get("ok") is False or incomplete_receipt(back, tool):
+        c.record(tool, False, "Restore failed or uncertain")
+        return
+    c.record(tool, False, "Change verified; restore lacks independent readback", "UNVERIFIED")
 
 
 async def writes(c: Check, seen: dict[str, dict]) -> None:
@@ -484,13 +502,14 @@ async def main(args: argparse.Namespace) -> int:
             await c.expect("playlist_select_tool", lambda d: d["tool_id"] == 0,
                            tool="pencil", label="playlist_select_tool (pencil)")
 
-    counts = {s: sum(1 for r in c.results if r[0] == s) for s in ("PASS", "FAIL", "N/A")}
-    print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['N/A']} not supported by this FL "
-          f"in {time.monotonic() - started:.0f} s")
+    counts = {s: sum(1 for r in c.results if r[0] == s)
+              for s in ("PASS", "FAIL", "N/A", "UNVERIFIED")}
+    print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['N/A']} not supported, "
+          f"{counts['UNVERIFIED']} unverified in {time.monotonic() - started:.0f} s")
     for status, name, detail in c.results:
         if status == "FAIL":
             print(f"  FAIL {name}: {detail}")
-    return 1 if counts["FAIL"] else 0
+    return 1 if counts["FAIL"] or counts["N/A"] or counts["UNVERIFIED"] else 0
 
 
 if __name__ == "__main__":

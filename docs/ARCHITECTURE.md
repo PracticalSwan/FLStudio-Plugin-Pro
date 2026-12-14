@@ -10,6 +10,9 @@ Desktop control panel -> same local configuration and status operations; not a s
 
 Prefer one existing bridge and one execution contract. Preserve upstream package layout and transport if qualified. No public listener or third-party remote tunnel; no independent hosted backend. A persistent coordinator is optional only if the existing bridge and lightweight interprocess synchronization fail measured tests.
 
+## Current corrective implementation
+Protocol 3 binds requests to controller startup and project-load generations. The shared lock serializes MCP calls, not independent tool sequences or manual GUI actions. The controller and all clients must use matching protocol versions. See [Batch 02 status](BATCH02.md) for verified scope and unresolved gates.
+
 ## Execution contracts
 - Discover installed FL version, edition/API, process/session identity, active project, object identities, installed plugins and units. Resolve indices fresh when their meaning can change. Mark stale/ambiguous targets rather than guessing.
 - Use typed operations and strict outputs; physical-unit conversion only with verified mappings. Return requested and observed values, operation ID, status (verified, applied-unverified, partial, unsupported, failed, ambiguous), execution method and relevant evidence. Do not equate sent MIDI/click with success.

@@ -1,3 +1,4 @@
+import io
 import struct
 import subprocess
 from pathlib import Path
@@ -24,13 +25,23 @@ def _valid_wav_bytes(frames: int = 128) -> bytes:
     return struct.pack("<4sI4s", b"RIFF", 4 + len(fmt) + len(data), b"WAVE") + fmt + data
 
 
+def _valid_flac_bytes() -> bytes:
+    import soundfile
+    import numpy as np
+    output = io.BytesIO()
+    soundfile.write(output, np.zeros((128, 2)), 44100, format="FLAC")
+    return output.getvalue()
+
+
 def test_render_windows_stages_output_and_handles_spaces(source, monkeypatch):
+    audio = _valid_flac_bytes()
+
     def run(args, **opts):
         assert args[1:3] == ["/Rmix", "/Eflac"]
         assert args[4] == str(source)
         assert opts["timeout"] == 32 and opts["cwd"] == source.parent
         assert opts["stdin"] == opts["stdout"] == subprocess.DEVNULL
-        (Path(args[3][2:]) / "mix.flac").write_bytes(b"audio")
+        (Path(args[3][2:]) / "mix.flac").write_bytes(audio)
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(fl_render.sys, "platform", "win32")
@@ -39,7 +50,7 @@ def test_render_windows_stages_output_and_handles_spaces(source, monkeypatch):
     r = Registrar()
     project.register(r)
     result = r.tools["project_render"](flp_path=str(source), path=str(out), format="flac", timeout_sec=32)
-    assert result["ok"] and out.read_bytes() == b"audio"
+    assert result["ok"] and out.read_bytes() == audio and not result["audio_signal_verified"]
     assert set(source.parent.iterdir()) == {source, out}
 
 
@@ -54,7 +65,7 @@ def test_render_darwin_normal_exit_and_stay_open_termination(source, monkeypatch
             assert args[1:3] == ["-Rmix", "-Eflac"]
             assert args[4] == str(source)
             assert opts["cwd"] == source.parent
-            (Path(args[3][2:]) / "mix.flac").write_bytes(b"fLaC" + b"\0" * 100)
+            (Path(args[3][2:]) / "mix.flac").write_bytes(_valid_flac_bytes())
             self._rc = 0
 
         def poll(self):
@@ -115,10 +126,55 @@ def test_failed_render_preserves_old_output(source, monkeypatch, failure):
 
     monkeypatch.setattr(fl_render.subprocess, "run", run)
     out = source.with_suffix(".wav")
+    # Exercise the process failure with a free target, then verify an existing
+    # target is still protected without dispatch.
+    assert not fl_render.render(source)["ok"]
+    assert not out.exists()
     out.write_bytes(b"original")
     assert not fl_render.render(source)["ok"]
     assert out.read_bytes() == b"original"
     assert set(source.parent.iterdir()) == {source, out}
+
+
+def test_existing_destination_never_invokes_renderer(source, monkeypatch):
+    target = source.with_suffix(".wav")
+    target.write_bytes(b"keep")
+    monkeypatch.setattr(fl_render.subprocess, "run", lambda *a, **k: pytest.fail("unexpected render"))
+    assert not fl_render.render(source)["ok"]
+    assert target.read_bytes() == b"keep"
+
+
+def test_concurrent_destination_creation_preserves_new_file(source, monkeypatch):
+    target = source.with_suffix(".wav")
+    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+
+    def run(args, **opts):
+        (Path(args[3][2:]) / "mix.wav").write_bytes(_valid_wav_bytes())
+        target.write_bytes(b"created by another process")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(fl_render.subprocess, "run", run)
+    assert not fl_render.render(source)["ok"]
+    assert target.read_bytes() == b"created by another process"
+
+
+def test_invalid_render_is_not_published(source, monkeypatch):
+    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+
+    def run(args, **opts):
+        (Path(args[3][2:]) / "mix.wav").write_bytes(b"not a wave")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(fl_render.subprocess, "run", run)
+    assert not fl_render.render(source)["ok"]
+    assert not source.with_suffix(".wav").exists()
+
+
+def test_truncated_wave_chunk_is_not_complete(tmp_path):
+    wav = tmp_path / "truncated.wav"
+    body = _valid_wav_bytes()
+    wav.write_bytes(body[:40] + struct.pack("<I", 9999999) + body[44:])
+    assert not fl_render._output_looks_complete(wav, "wav")
 
 
 def test_validation_and_unsupported_options(source, monkeypatch):

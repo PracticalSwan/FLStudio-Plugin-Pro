@@ -19,7 +19,8 @@ from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 
-from . import __version__, action_journal, prompts, session_console
+from . import __version__, action_journal, paths, prompts, session_console
+from .bridge_client import workflow_scope
 from .action_journal import ActionJournal
 from .resources import project as r_project
 from .tools import _toolsets, meta
@@ -149,7 +150,7 @@ def build_app() -> MCPServer:
                 return CallToolResult(is_error=True, content=[TextContent(type="text", text=err)])
             token = _PREFLIGHT_BULK_PATTERN.set((pattern, compiled))
             try:
-                async with fl_state_lock:
+                async with fl_state_lock, workflow_scope(paths.bridge_dir()):
                     outcome = await call_next(ctx)
             finally:
                 _PREFLIGHT_BULK_PATTERN.reset(token)
@@ -159,7 +160,7 @@ def build_app() -> MCPServer:
         # MCP 2 runs sync handlers in worker threads. The piano-roll request and
         # state files, selected channel/pattern and FL window focus are shared.
         if ctx.method in {"tools/call", "resources/read"}:
-            async with fl_state_lock:
+            async with fl_state_lock, workflow_scope(paths.bridge_dir()):
                 outcome = await call_next(ctx)
             if isinstance(tool_name, str):
                 _record_call_outcome(journal, tool_name, tool_args, outcome)

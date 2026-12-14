@@ -1216,6 +1216,19 @@ def test_on_project_load_is_reported_in_status_and_heartbeat(monkeypatch):
     assert bridge._LAST_PROJECT_LOAD["state"] == "error"
 
 
+def test_native_save_dispatch_is_not_persistence(monkeypatch):
+    transport = Mock()
+    monkeypatch.setattr(bridge, "transport", transport)
+    monkeypatch.setattr(bridge, "_fpt", lambda name: 42)
+    result = bridge._execute("project.save", {})
+    assert result["ok"] is False and result["status"] == "dispatched"
+    assert result["dispatched"] is True
+    transport.globalTransport.assert_called_once_with(42, 1)
+    result = bridge._execute("project.saveAs", {"path": "requested.flp"})
+    assert result["ok"] is False and result["status"] == "awaiting_user"
+    assert result["requested_path"] == "requested.flp" and "saved_path" not in result
+
+
 def test_project_changed_flag_and_version_gate(monkeypatch):
     monkeypatch.setattr(bridge.general, "getChangedFlag", lambda: 2)
     assert bridge._execute("project.changedFlag", {}) == {"ok": True, "changed": True, "flag": 2}

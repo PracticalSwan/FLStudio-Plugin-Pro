@@ -43,8 +43,19 @@ def test_malformed_response_cannot_pass(payload):
 ])
 def test_valid_object_passes(payload):
     check = Check(Client(payload))
-    run(check.expect, "test")
+    run(check.expect, "test", lambda data: data.get("value", data.get("result")) == 7)
     assert check.results[0][0] == "PASS"
+
+
+@pytest.mark.parametrize("data", [
+    {"message": "success"},
+    {"ok": True, "status": "dispatched"},
+    {"ok": True, "results": [{"ok": True, "result": 1}, {"ok": False, "error": "bad target"}]},
+])
+def test_unverified_or_partial_results_are_not_passes(data):
+    check = Check(Client(response(data)))
+    run(check.expect, "fl_batch" if "results" in data else "test")
+    assert check.results[0][0] != "PASS"
 
 
 def test_predicate_exception_fails_check():

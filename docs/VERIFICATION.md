@@ -1,6 +1,6 @@
 # Verification and acceptance protocol
 
-No tests have been run on product code. This document defines how evidence will be gathered; it does not certify future behavior.
+Batch 01 representative qualification is recorded in [BASELINE.md](BASELINE.md). Batch 02 corrective qualification is in progress. This document defines required evidence; it does not certify untested behavior.
 
 ## Evidence and gate status
 For every required capability or batch check, record revision, FL Studio version/edition/API, OS/client/bridge version, fixture identity, action/input, expected result, observed result, artifact or log location, verdict and limitations. Use PASS, FAIL, BLOCKED, NOT RUN or NOT APPLICABLE with rationale. Never count simulated or static tests as live DAW success. Verify actual output and run relevant earlier regressions. Required skipped or blocked cases prevent batch advancement. No promise of absence of every defect; gate means no known material defects within verified scope.

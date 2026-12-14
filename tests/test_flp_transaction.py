@@ -1117,46 +1117,58 @@ def test_flp_automation_tool_is_annotated_destructive(monkeypatch):
     assert tools["project_flp_add_automation"].title == "Add FLP Automation Clip"
 
 
-def _flaky_lock_open(monkeypatch, failures: int) -> list[str]:
-    """Make the next `failures` creations of a `.lock` file answer "access denied"."""
-    real_open = os.open
-    denied: list[str] = []
-
-    def fake_open(path, flags, *args, **kwargs):
-        if str(path).endswith(".lock") and len(denied) < failures:
-            denied.append(str(path))
-            raise PermissionError(13, "Access is denied", str(path))
-        return real_open(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", fake_open)
-    return denied
-
-
-@pytest.mark.skipif(os.name != "nt", reason="delete-pending lock files are a Windows behaviour")
-def test_store_lock_retries_while_the_lock_is_delete_pending(tmp_path, monkeypatch):
-    mgr = FlpTransactionManager(lock_timeout_sec=5.0)
+def test_old_lock_is_not_removed_using_age_alone(tmp_path):
     root = tmp_path / "store"
-    denied = _flaky_lock_open(monkeypatch, 3)
-    with mgr._store_lock(root):
-        assert (root / ".lock").is_file()
-    assert len(denied) == 3 and not (root / ".lock").exists()
-
-    # A lock that never frees still times out instead of spinning.
-    _flaky_lock_open(monkeypatch, 10**9)
-    started = time.monotonic()
+    root.mkdir()
+    lock = root / ".lock"
+    lock.write_text("owner-not-verified", encoding="utf-8")
+    os.utime(lock, (time.time() - 3600, time.time() - 3600))
+    manager = FlpTransactionManager(lock_timeout_sec=0.05)
     with pytest.raises(TimeoutError, match="locked by another process"):
-        with FlpTransactionManager(lock_timeout_sec=0.2)._store_lock(root):
-            pass
-    assert time.monotonic() - started < 3.0
+        with manager._store_lock(root):
+            pytest.fail("unverified lock was removed")
+    assert lock.read_text(encoding="utf-8") == "owner-not-verified"
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX permission errors are real failures")
-def test_store_lock_surfaces_posix_permission_errors(tmp_path, monkeypatch):
-    denied = _flaky_lock_open(monkeypatch, 10**9)
+def test_store_lock_excludes_other_processes_and_survives_crash(tmp_path):
+    import subprocess
+
+    root = tmp_path / "store"
+    manager = FlpTransactionManager(lock_timeout_sec=0.15)
+    script = (
+        "import os, sys; from pathlib import Path; "
+        "from fl_studio_mcp.flp_transaction import FlpTransactionManager; "
+        "manager = FlpTransactionManager(lock_timeout_sec=0.15)\n"
+        "with manager._store_lock(Path(sys.argv[1])):\n"
+        "    os._exit(0)\n"
+    )
+    with manager._store_lock(root):
+        blocked = subprocess.run([sys.executable, "-c", script, str(root)],
+                                 capture_output=True, text=True, timeout=10)
+        assert blocked.returncode != 0 and "TimeoutError" in blocked.stderr
+    # A crashed holder leaves the stable lock inode, but the kernel releases ownership.
+    crashed = subprocess.run([sys.executable, "-c", script, str(root)],
+                             capture_output=True, text=True, timeout=10)
+    assert crashed.returncode == 0, crashed.stderr
+    lock = root / ".lock.v2"
+    assert lock.is_file()
+    with manager._store_lock(root):
+        assert lock.is_file()
+    assert lock.is_file()
+
+
+def test_store_lock_surfaces_open_permission_errors(tmp_path, monkeypatch):
+    real_open = Path.open
+
+    def denied(path, *args, **kwargs):
+        if path.name == ".lock.v2":
+            raise PermissionError("Access denied")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", denied)
     with pytest.raises(PermissionError):
-        with FlpTransactionManager(lock_timeout_sec=5.0)._store_lock(tmp_path / "store"):
+        with FlpTransactionManager(lock_timeout_sec=0.15)._store_lock(tmp_path / "store"):
             pass
-    assert len(denied) == 1  # no retry loop
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")

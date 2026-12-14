@@ -531,11 +531,18 @@ class ActionJournal:
         if not self.should_record(tool):
             return None
         safe_args = dict(args) if isinstance(args, dict) else {}
-        effective_ok = bool(ok) and not (isinstance(result, dict) and result.get("ok") is False)
+        from .protocol import batch_error
+
+        effective_ok = ok is True
         effective_err = error
-        if not effective_err and isinstance(result, dict) and result.get("ok") is False:
-            err_val = result.get("error")
-            effective_err = str(err_val) if err_val is not None else "Tool returned ok=False"
+        if isinstance(result, dict) and "ok" in result and result["ok"] is not True:
+            effective_ok = False
+            effective_err = effective_err or str(result.get("error") or "Tool status is false or malformed")
+        if tool == "fl_batch":
+            detail = batch_error(result.get("results") if isinstance(result, dict) else None)
+            if detail:
+                effective_ok = False
+                effective_err = effective_err or detail
         strategy, checkpoint, inverse, note = _extract_strategy(tool, safe_args, result, effective_ok)
         with self._lock:
             entry = JournalEntry(

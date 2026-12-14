@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import struct
+import stat
 import subprocess
 import sys
 import tempfile
@@ -65,42 +66,74 @@ def _pid_holds_file_open(pid: int, target: Path) -> bool | None:
 
 
 def _output_looks_complete(path: Path, fmt: str) -> bool:
-    """Verify the rendered file has a plausible complete header/EOS marker for its format."""
+    """Check RIFF chunk boundaries or compressed container metadata, not audibility."""
     try:
-        st = path.stat()
-    except OSError:
-        return False
-    size = st.st_size
-    if size <= 0:
-        return False
-    try:
-        with path.open("rb") as fh:
-            head = fh.read(42)
-            tail_start = max(0, size - 65536)
-            fh.seek(tail_start)
-            tail = fh.read(65536)
-    except OSError:
-        return False
-    if fmt == "wav":
-        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE" or size <= 44:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or _is_link(info):
             return False
-        riff_size = struct.unpack_from("<I", head, 4)[0]
-        return riff_size > 36 and abs((riff_size + 8) - size) <= 8
-    if fmt == "flac":
-        if len(head) < 26 or head[:4] != b"fLaC" or size <= 64:
-            return False
-        # STREAMINFO block starts at byte 4 (4-byte header + 34-byte body); total_samples is low 36 bits of bytes 21..25.
-        if (head[4] & 0x7F) == 0:
-            total_samples = ((head[21] & 0x0F) << 32) | int.from_bytes(head[22:26], "big")
-            return total_samples > 0
-        return True
-    if fmt == "ogg":
-        if head[:4] != b"OggS" or size <= 64:
-            return False
-        idx = tail.rfind(b"OggS")
-        return idx >= 0 and idx + 6 <= len(tail) and bool(tail[idx + 5] & 0x04)
-    # MP3: look for ID3 header or MPEG frame sync (0xFF 0xE0 mask).
-    return size > 128 and (head[:3] == b"ID3" or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0))
+        size = info.st_size
+        if fmt == "wav":
+            with path.open("rb") as fh:
+                head = fh.read(12)
+                if len(head) != 12 or head[:4] != b"RIFF" or head[8:] != b"WAVE":
+                    return False
+                end = struct.unpack_from("<I", head, 4)[0] + 8
+                if end != size:
+                    return False
+                block_align = 0
+                data_size = None
+                for _ in range(4096):
+                    if fh.tell() == end:
+                        return bool(block_align and data_size and data_size % block_align == 0)
+                    header = fh.read(8)
+                    if len(header) != 8:
+                        return False
+                    kind, length = struct.unpack("<4sI", header)
+                    next_chunk = fh.tell() + length + (length & 1)
+                    if next_chunk > end:
+                        return False
+                    if kind == b"fmt ":
+                        if block_align or length < 16:
+                            return False
+                        encoding, channels, rate, byte_rate, align, bits = struct.unpack(
+                            "<HHIIHH", fh.read(16))
+                        if encoding not in (1, 3, 65534) or not channels or not rate or not bits:
+                            return False
+                        if align != channels * ((bits + 7) // 8) or byte_rate != rate * align:
+                            return False
+                        block_align = align
+                    elif kind == b"data":
+                        if data_size is not None:
+                            return False
+                        data_size = length
+                    fh.seek(next_chunk)
+                return False
+        # Compressed formats need a real decoder; the optional audio extra already
+        # includes libsndfile. Header magic or exit code alone is insufficient.
+        import soundfile
+        with soundfile.SoundFile(path) as audio:
+            if audio.format != fmt.upper() or audio.frames <= 0 or audio.samplerate <= 0 or audio.channels <= 0:
+                return False
+            audio.seek(audio.frames - 1)
+            return len(audio.read(1, always_2d=True)) == 1
+    except (OSError, ValueError, RuntimeError, ImportError, struct.error):
+        return False
+
+
+def _is_link(info) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
+
+
+def _destination_parent_identity(target: Path) -> tuple[int, int]:
+    # Reject linked ancestors instead of silently resolving to a different file.
+    for parent in reversed(target.parents):
+        info = parent.lstat()
+        if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Render destination has a linked or non-directory ancestor")
+    info = target.parent.lstat()
+    return info.st_dev, info.st_ino
+
 
 
 def _run_darwin_render(
@@ -186,7 +219,7 @@ def render(flp_path, output_path=None, format="wav", mode="song", split_mixer_tr
                 "hint": "Use FL's export dialog for pattern-only audio or separate mixer stems."}
     if format not in {"wav", "mp3", "flac", "ogg"} or not math.isfinite(timeout_sec) or timeout_sec <= 0:
         raise ValueError("Choose wav, mp3, flac or ogg and a positive finite timeout_sec")
-    target = Path(output_path).expanduser().resolve() if output_path else project.with_suffix("." + format)
+    target = Path(os.path.abspath(Path(output_path).expanduser())) if output_path else project.with_suffix("." + format)
     if target.suffix.lower() != "." + format:
         raise ValueError("output_path extension must match format")
     binary = executable()
@@ -196,7 +229,13 @@ def render(flp_path, output_path=None, format="wav", mode="song", split_mixer_tr
     if fl_instance_count():
         return {"ok": False, "error": "FL Studio is already running",
                 "hint": "Save and close the interactive instance before rendering. FL can exit 0 without exporting."}
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        parent_identity = _destination_parent_identity(target)
+        if os.path.lexists(target):
+            return {"ok": False, "error": "Render destination already exists; choose a new output_path"}
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": f"Unsafe render destination: {exc}",
+                "hint": "Choose a new filename in an existing regular directory."}
     flag = "-" if sys.platform == "darwin" else "/"
     # A unique empty destination prevents confusing stale or partial audio with success.
     note: str | None = None
@@ -216,12 +255,20 @@ def render(flp_path, output_path=None, format="wav", mode="song", split_mixer_tr
             return {"ok": False, "error": "Render timed out", "hint": "Check missing plugins or increase timeout_sec."}
         except OSError as exc:
             return {"ok": False, "error": str(exc), "hint": "Check executable path and permissions."}
-        if returncode or not rendered.is_file() or not rendered.stat().st_size:
-            return {"ok": False, "error": "FL did not complete the requested export", "exit_code": returncode,
-                    "hint": "Check FL licensing, project media, plugins and render settings."}
-        os.replace(rendered, target)
+        if returncode or not _output_looks_complete(rendered, format):
+            return {"ok": False, "error": "FL did not complete a structurally valid export", "exit_code": returncode,
+                    "hint": "Check media, plugins, render settings and the audio extra for compressed formats."}
+        try:
+            if _destination_parent_identity(target) != parent_identity:
+                raise ValueError("Render destination directory changed")
+            # The staging file is on the same volume. Link creation is atomic and
+            # fails if anyone created the destination during render. Never replace.
+            os.link(rendered, target)
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": f"Render not published: {exc}",
+                    "hint": "Choose a new destination on a filesystem supporting hard links."}
     out = {"ok": True, "output_path": str(target), "bytes": target.stat().st_size, "format": format,
-           "exit_code": returncode}
+           "exit_code": returncode, "audio_signal_verified": False}
     if note:
         out["note"] = note
     return out

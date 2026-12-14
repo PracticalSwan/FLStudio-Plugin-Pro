@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import errno
-import json
 import logging
 import math
 import os
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from functools import cached_property
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from . import paths
+from anyio import CancelScope, to_thread
+from anyio.lowlevel import checkpoint
+
+from . import __version__, paths
 from .file_bridge import guard_piano_roll_actions
 from .midi_wake import CoreMidiVirtualSource, find_wake_sender
 from .protocol import (
@@ -24,10 +27,14 @@ from .protocol import (
     HEARTBEAT_NAME,
     LOCK_NAME,
     MAX_BATCH_ACTIONS,
+    MAX_COMMAND_BYTES,
     PROTOCOL,
     RESPONSE_NAME,
     RPCError,
+    decode_object,
     encode_command,
+    valid_identity,
+    valid_response_record,
 )
 
 log = logging.getLogger("fl_studio_mcp.bridge")
@@ -45,14 +52,21 @@ UNAVAILABLE = (
 )
 
 _request_lock = threading.Lock()
+_workflow_identity: ContextVar[dict | None] = ContextVar("flmcp_workflow_identity", default=None)
 
 
 def _read_object(path: Path) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_bytes().decode("utf-8"))
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if not 0 < size <= MAX_COMMAND_BYTES:
+                return {}
+            raw = stream.read(size + 1)
+        if len(raw) != size:
+            return {}
+        return decode_object(raw)
     except (OSError, ValueError, RecursionError):
         return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _explain(error: str) -> str:
@@ -81,6 +95,7 @@ def _process_lock(path: Path, deadline: float) -> Iterator[None]:
     # Never delete the lock file: waiters must lock the same file even if a
     # holder exits. Windows permits byte-range locking past end of file.
     with path.open("a+b") as lock_file:
+        lock_file.seek(0)
         fd = lock_file.fileno()
         if os.name == "nt":
             import msvcrt
@@ -113,6 +128,26 @@ def _process_lock(path: Path, deadline: float) -> Iterator[None]:
             yield
         finally:
             release()
+
+
+@asynccontextmanager
+async def workflow_scope(directory: Path, timeout: float = 30.0):
+    """Serialize a whole MCP call, including its read/modify/readback sequence."""
+    if not directory.is_dir():
+        # Offline-only clients need not create FL's user-data directory.
+        yield
+        return
+    lock = _process_lock(directory / "mcp_workflow.lock", time.monotonic() + timeout)
+    with CancelScope(shield=True):
+        await to_thread.run_sync(lock.__enter__)
+    marker = _workflow_identity.set({})
+    try:
+        await checkpoint()  # Do not dispatch if cancellation occurred while waiting.
+        yield
+    finally:
+        _workflow_identity.reset(marker)
+        with CancelScope(shield=True):
+            await to_thread.run_sync(lock.__exit__, None, None, None)
 
 
 def _try_wake(sender: Callable[[], bool] | None) -> None:
@@ -165,7 +200,12 @@ class BridgeClient:
         ts = heartbeat.get("ts")
         now = time.time()
         if (
-            heartbeat.get("protocol") == PROTOCOL
+            type(heartbeat.get("protocol")) is int
+            and heartbeat["protocol"] == PROTOCOL
+            and heartbeat.get("bridge_version") == __version__
+            and valid_identity(heartbeat.get("identity"))
+            and heartbeat.get("project_state") in {"ready", "loading", "error"}
+            and type(heartbeat.get("pid")) is int and heartbeat["pid"] > 0
             and type(ts) in (int, float)
             and ts > 0
             and now - HEARTBEAT_MAX_AGE <= ts <= now + HEARTBEAT_MAX_AGE
@@ -211,7 +251,7 @@ class BridgeClient:
         return self._last_id
 
     def _write_command(self, body: bytes, deadline: float) -> None:
-        deadline = min(deadline, time.monotonic() + 0.25)
+        deadline = min(deadline, time.monotonic() + 1.5)
         temporary = None
         try:
             with NamedTemporaryFile(dir=self.bridge_dir, prefix="mcp_command.", suffix=".tmp",
@@ -234,7 +274,8 @@ class BridgeClient:
                 except OSError:
                     log.debug("could not remove bridge temporary file", exc_info=True)
 
-    def _wait_for_response(self, action: str, request_id: int, deadline: float) -> dict[str, Any]:
+    def _wait_for_response(self, action: str, request_id: int, deadline: float,
+                           identity: dict[str, Any]) -> dict[str, Any]:
         sender = self._wake_sender
         next_wake = 0.0
         next_health_check = time.monotonic() + 0.25
@@ -245,11 +286,20 @@ class BridgeClient:
                 next_wake = now + WAKE_RETRY_INTERVAL
             response = _read_object(self.response_file)
             response_id = response.get("id")
-            if type(response_id) is int and response_id == request_id and type(response.get("ok")) is bool:
+            if type(response_id) is int and response_id == request_id:
+                if type(response.get("protocol")) is not int or response["protocol"] != PROTOCOL:
+                    raise RPCError(action, "invalid response protocol; execution status unknown")
+                observed = response.get("identity")
+                if not valid_identity(observed) or observed != identity:
+                    raise RPCError(action, "controller/project identity changed; execution status unknown")
+                if type(response.get("ok")) is not bool:
+                    raise RPCError(action, "invalid response status; execution status unknown")
                 return response
             if now >= next_health_check:
                 try:
-                    self._require_heartbeat(action, deadline)
+                    current = self._require_heartbeat(action, deadline)
+                    if current["identity"] != identity:
+                        raise RPCError(action, "controller/project identity changed")
                 except RPCError as error:
                     raise RPCError(action, f"{error.message}; execution status unknown") from error
                 next_health_check = now + 0.25
@@ -320,34 +370,46 @@ class BridgeClient:
                 heartbeat = self._require_heartbeat(action, deadline)
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
+                identity = heartbeat["identity"]
+                pinned = _workflow_identity.get()
+                # Load status is a read-only reconciliation operation after an
+                # intentional reopen; it does not authorize new project edits.
+                if pinned is not None and action != "project.loadStatus":
+                    previous = pinned.setdefault("identity", identity)
+                    if previous != identity:
+                        raise RPCError(action, "controller/project identity changed within workflow")
+                if heartbeat["project_state"] != "ready" and action not in {"meta.ping", "project.loadStatus"}:
+                    raise RPCError(action, "project is loading or failed to load")
                 request_id = self._next_id(heartbeat)
-                self._write_command(encode_command(request_id, payload), deadline)
+                self._write_command(encode_command(request_id, payload, identity=identity), deadline)
                 try:
-                    response = self._wait_for_response(action, request_id, deadline)
+                    response = self._wait_for_response(action, request_id, deadline, identity)
                 except RPCError:
                     # Replace any unread command with a no-op while preserving the ID.
                     # A handler that already started may still finish.
                     try:
-                        self._write_command(encode_command(request_id, {"batch": []}),
+                        self._write_command(encode_command(request_id, {"batch": []}, identity=identity),
                                             time.monotonic() + 0.05)
                     except OSError:
                         log.warning("could not clear timed-out bridge command %s", request_id)
                     raise
                 if not response["ok"]:
-                    raise RPCError(action, _explain(str(response.get("error") or "unknown error")))
+                    if not valid_response_record(response):
+                        raise RPCError(action, "malformed error response; execution status unknown")
+                    raise RPCError(action, _explain(response["error"]))
 
                 if "batch" in payload:
                     records = response.get("results")
                     if (
                         not isinstance(records, list)
                         or len(records) != len(payload["batch"])
-                        or any(not isinstance(item, dict) for item in records)
+                        or any(not valid_response_record(item) for item in records)
                     ):
                         raise RPCError(action, "invalid batch response")
-                    results = [item.get("result") for item in records if item.get("ok")]
+                    results = [item["result"] for item in records if item["ok"] is True]
                 else:
-                    if "result" not in response:
-                        raise RPCError(action, "missing result in response")
+                    if not valid_response_record(response):
+                        raise RPCError(action, "invalid response; execution status unknown")
                     results = [response["result"]]
 
                 idle_calls = heartbeat.get("idle_calls")

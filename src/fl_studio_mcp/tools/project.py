@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 
 from pydantic import Field
@@ -507,12 +509,45 @@ def register(tools: ToolRegistrar) -> None:
     def project_save() -> dict[str, Any]:
         """Trigger FL Studio's Save command for the currently open project file.
 
-        Overwrites the current `.flp` on disk (if the project is untitled, FL Studio opens
-        a Save As dialog that pauses the bridge until the user responds). Use
-        `project_save_as` to prompt for a new filename, or `mix_checkpoint_save` for a
-        reversible in-session mixer snapshot.
+        Saves the uniquely identified current `.flp` and verifies disk persistence.
+        Use `project_save_as` for untitled or ambiguous projects. Never treat command
+        dispatch alone as proof of saving.
         """
-        return get_client().call("project.save")
+        from .. import fl_windows, flp_parser
+
+        client = get_client()
+        client.call("meta.ping")  # Pin the controller/project before resolving the filename.
+        target = flp_transaction.resolve_live_project_path(window_title=fl_windows.fl_main_window_title() or "")
+        if target.get("ok") is not True:
+            return {"ok": False, "status": "unverified", "error": "Cannot establish saved project path",
+                    "hint": "Use FL Studio Save As for untitled or ambiguous projects.", "target": target}
+        path = Path(target["path"])
+        before = flp_transaction._sha256_file(path)
+        flags = client.call("project.changedFlag")
+        if type(flags.get("flag")) is not int or flags["flag"] not in (0, 1, 2):
+            return {"ok": False, "status": "unverified", "error": "Project change flag unavailable"}
+        if flags["flag"] == 0 and flp_parser.inspect_flp(path).get("ok") is True:
+            return {"ok": True, "status": "already_saved", "path": str(path), "sha256": before}
+        try:
+            result = client.call("project.save")
+            if result.get("dispatched") is not True:
+                return result
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                current = flp_transaction.resolve_live_project_path(window_title=fl_windows.fl_main_window_title() or "")
+                if current.get("ok") is not True or Path(current["path"]) != path:
+                    break
+                flag = client.call("project.changedFlag")
+                after = flp_transaction._sha256_file(path)
+                if (type(flag.get("flag")) is int and flag["flag"] == 0
+                        and after != before and flp_parser.inspect_flp(path).get("ok") is True):
+                    return {"ok": True, "status": "saved", "path": str(path),
+                            "sha256": after, "verified": True}
+                time.sleep(0.1)
+        except (OSError, RPCError):
+            pass
+        return {"ok": False, "status": "unknown", "error": "Save persistence not established",
+                "hint": "Inspect FL Studio and the project file before retrying."}
 
     @tools.write("Save Project As", destructive=True)
     def project_save_as(
@@ -592,7 +627,7 @@ def register(tools: ToolRegistrar) -> None:
         ] = "song",
         output_path: Annotated[
             str | None,
-            Field(description="Optional destination audio file path; omit to write a sibling file next to `flp_path` using the chosen `format` extension."),
+            Field(description="Optional new destination audio file path in an existing directory; omit to use a sibling file. Existing destinations are never overwritten."),
         ] = None,
         split_mixer_tracks: Annotated[
             bool,
@@ -613,6 +648,8 @@ def register(tools: ToolRegistrar) -> None:
         Interactive FL Studio must be closed first (otherwise FL exits silently without
         writing audio—this tool detects a running FL process and reports it clearly). Forced
         pattern-only bounces and split mixer stems require FL Studio's GUI Export dialog.
+        Export success validates the container, not audible content. Choose a new destination;
+        replacing existing audio is not supported. Compressed formats require the audio extra.
         """
         from ..fl_render import render
         if path and flp_path is None and path.lower().endswith(".flp"):

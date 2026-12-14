@@ -718,40 +718,23 @@ class FlpTransactionManager:
 
     @contextlib.contextmanager
     def _store_lock(self, root: Path) -> Iterator[None]:
+        from .bridge_client import _process_lock
+
         root.mkdir(parents=True, exist_ok=True)
-        lock = root / ".lock"
-        token = f"{os.getpid()}:{uuid.uuid4().hex}"
+        legacy = root / ".lock"
+        lock = root / ".lock.v2"
         deadline = time.monotonic() + self._lock_timeout
-        while True:
-            try:
-                fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                break
-            except (FileExistsError, PermissionError) as exc:
-                # Windows answers "access denied" while a just-unlinked lock is still delete-pending.
-                if isinstance(exc, PermissionError) and not isinstance(exc, FileExistsError) and os.name != "nt":
-                    raise
-                try:
-                    st = lock.stat()
-                    if time.time() - st.st_mtime > 120:
-                        # Re-verify mtime hasn't moved before clearing a stale lock.
-                        if lock.stat().st_mtime == st.st_mtime:
-                            lock.unlink(missing_ok=True)
-                            continue
-                except OSError:
-                    pass
-                if time.monotonic() > deadline:
-                    raise TimeoutError(f"Version store is locked by another process: {lock}") from None
-                time.sleep(0.05)
+        # Old clients used an exclusive-create marker. Never assume a marker's
+        # age proves its owner is gone. All writers must be upgraded together.
         try:
-            try:
-                os.write(fd, f"{token}\n".encode())
-            finally:
-                os.close(fd)
-            yield
-        finally:
-            with contextlib.suppress(OSError):
-                if lock.is_file() and lock.read_text(encoding="utf-8", errors="ignore").strip() == token:
-                    lock.unlink()
+            with _process_lock(lock, deadline):
+                while os.path.lexists(legacy):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("Unverified legacy version-store lock")
+                    time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+                yield
+        except TimeoutError as exc:
+            raise TimeoutError(f"Version store is locked by another process: {lock}") from exc
 
     @staticmethod
     def _safe_archived_path(root: Path, filename: Any) -> Path:

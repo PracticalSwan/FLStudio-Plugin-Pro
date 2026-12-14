@@ -296,16 +296,22 @@ def register(
         write batches. Actions are validated before dispatch; execution is not transactional,
         so earlier writes stay applied if a later action fails—inspect every item in `results`.
         """
-        from ..protocol import MAX_BATCH_ACTIONS
+        from ..protocol import MAX_BATCH_ACTIONS, batch_error
         if not 1 <= len(actions) <= MAX_BATCH_ACTIONS:
             raise ValueError("Expected 1–32 actions")
         batch = []
         for item in actions:
+            if not isinstance(item, dict):
+                raise ValueError("Each batch item must be an object")
             action, params = item.get("action"), item.get("params", {})
             if not isinstance(action, str) or not action or not isinstance(params, dict):
                 raise ValueError("Each item requires an action name and an optional params object")
             batch.append((action, params))
-        return {"results": get_client().call_batch(batch)}
+        records = get_client().call_batch(batch)
+        detail = batch_error(records)
+        if detail:
+            return {"ok": False, "error": detail, "results": records}
+        return {"ok": True, "results": records}
 
     @tools.read("Inspect FL Studio Scripting API")
     def fl_introspect(
