@@ -97,6 +97,8 @@ At `509912d`, the lock correction passed [exact-revision CI](https://github.com/
 
 The `1.0.0+batch02.2` candidate captures the native before and after values for typed tempo edits. The inverse compares the current tempo in the FL callback before writing and verifies the restored value. A native two-client test confirmed that 128 BPM remained after a blocked attempt to reverse an earlier 127 BPM edit. After the test returned the tempo to 127 BPM, the inverse restored the original 126 BPM. Legacy tempo entries without both values and a bound project generation require manual handling. Broader inverse and global Undo verification remains open.
 
+The MCP server directs clients to treat project and diagnostic strings as data. An application-level regression supplied a project title containing an instruction to edit tempo, read it through the compact router, and explicitly enabled the flat setter. The native action restriction still blocked the setter before dispatch. This covers policy on the dynamic tool surface. Model-directed handling of an adversarial project remains a separate acceptance check.
+
 ## Remaining acceptance blockers
 
 - F01–F05: native multi-instance and manual GUI race qualification, per-object identity and already-running callback cancellation. Expiring requests, legacy-queue rejection, receipt checks and pre/post selected-target checks are implemented and tested. Direct score identity remains unavailable from the documented Score API.
