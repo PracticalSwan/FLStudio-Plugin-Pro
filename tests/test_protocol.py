@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fl_studio_mcp import __version__, bridge_client, midi_wake, paths, protocol
+from fl_studio_mcp import __version__, bridge_client, fl_windows, midi_wake, paths, protocol
 from fl_studio_mcp.bridge_client import BridgeClient, RPCError
 
 DEVICE_SCRIPT = Path(__file__).resolve().parents[1] / "fl_bridge" / "device_FLStudioMCP.py"
@@ -54,6 +54,9 @@ def controller(monkeypatch, tmp_path):
     monkeypatch.setitem(device._HANDLERS, "test.echo", lambda params: params)
     monkeypatch.setenv("FLMCP_BRIDGE_DIR", str(device.SCRIPT_DIR))
     monkeypatch.setattr(bridge_client, "find_wake_sender", lambda: None)
+    # This fake controller has no native window. Keep real DAW windows out of
+    # its transport tests; explicit window identity tests supply their own list.
+    monkeypatch.setattr(fl_windows, "_windows", lambda *_args, **_kwargs: [])
     yield device
     device.OnDeInit()
 

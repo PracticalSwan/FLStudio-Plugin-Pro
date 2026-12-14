@@ -1,11 +1,10 @@
-"""Piano roll tools — file-based bridge (NO MIDI required).
+"""Piano Roll tools using a file callback and MIDI-bound score writes.
 
 Pipeline:
   1. MCP tool stages one or more actions into `fLMCP_request.json` in FL's
      Piano roll scripts folder.
   2. On Windows the server runs the pyscript from the open piano roll's Tools
-     menu with posted window messages (`fl_windows.run_piano_roll_script`),
-     falling back to Ctrl+Alt+Y ("Run last script again").
+     menu with posted window messages (`fl_windows.run_piano_roll_script`).
   3. FL fires `ComposeWithLLM.pyscript` which drains the request queue via
      `flpianoroll` and writes `fLMCP_state.json`.
   4. MCP tool reads state file and returns it.
@@ -16,9 +15,8 @@ try to spawn any threads.
 
 Requirements on user side:
   * `ComposeWithLLM.pyscript` must be installed (`flmcp install` does it).
-  * A piano roll must be open. Tools given a `channel` open that channel's
-    piano roll through the controller bridge first.
-  * macOS can repeat the last script in frontmost FL with Accessibility permission.
+  * Writes need a live MIDI controller and an explicit channel or pattern.
+  * macOS can repeat the last script for read-only export with Accessibility permission.
 """
 
 from __future__ import annotations
@@ -35,8 +33,8 @@ from ..protocol import RPCError
 from ._meta import ToolRegistrar
 
 _PRChannelDesc = (
-    "Optional 0-based global Channel Rack index. An explicit channel or pattern must open "
-    "successfully before the tool proceeds. Omit both to use the open Piano Roll."
+    "Optional 0-based global Channel Rack index. Writes require a channel or pattern. "
+    "Read-only export can use the open Piano Roll when both are omitted."
 )
 _PRPatternDesc = (
     "Optional 1-based pattern index to select before opening the Piano Roll. "
@@ -425,9 +423,9 @@ def register(tools: ToolRegistrar) -> None:
         result = stage_and_run([{"action": "set_timeline_selection", "start_bars": start_bars,
                                  "end_bars": end_bars}],
                                channel=channel, pattern=pattern, require_target=True)
+        selection = (result.get("state") or {}).get("timeline_selection")
         if not result["ok"]:
-            return result
-        selection = result["state"].get("timeline_selection")
+            return {**result, "hint": selection["hint"]} if selection and selection.get("hint") else result
         if selection is None:
             selection = {"ok": False, "error": "The installed piano-roll script did not report a selection.",
                          "hint": "Run flmcp install to update ComposeWithLLM.pyscript, then retry."}

@@ -1,14 +1,4 @@
-"""
-File-based bridge for piano roll operations.
-
-Works without loopMIDI / any MIDI device — the MCP server writes a request
-file that the `ComposeWithLLM.pyscript` (piano roll pyscript) picks up when
-it runs. On Windows the server runs the pyscript from the piano roll's Tools
-menu with targeted window messages (`fl_windows.run_piano_roll_script`). The pyscript then
-writes a state file we read back.
-
-This complements `bridge_client.py` (commands to the MIDI controller script).
-"""
+"""Run Piano Roll callbacks and coordinate score writes with the MIDI bridge."""
 
 from __future__ import annotations
 
@@ -45,6 +35,7 @@ def _path(name: str) -> Path:
     return globals()[name] if name in globals() else __getattr__(name)
 
 SCRIPT_NAME = "ComposeWithLLM"
+MUTATION_PROTOCOL = 1
 _PENDING_HINT = "Inspect the original Piano Roll and clear the request queue before retrying."
 _LOCKED_QUEUE = ContextVar("piano_roll_locked_queue", default=None)
 _TARGET_ACTIONS = {
@@ -81,6 +72,7 @@ def _write_json(path: Path, data: Any) -> None:
             temporary = Path(stream.name)
             json.dump(data, stream, ensure_ascii=False, indent=2)
         os.replace(temporary, path)
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -110,6 +102,31 @@ def _queue_lock(request_path, timeout=15):
 
 def _has_pending_request(path):
     return path.exists() and _read_json(path) != []
+
+
+@contextmanager
+def piano_roll_recovery_guard(timeout):
+    """Keep operator recovery outside the command lock while waiting for a callback."""
+    request_path = _path("REQUEST_FILE")
+    if request_path.parent.is_dir():
+        with _queue_lock(request_path, timeout):
+            yield
+    else:
+        yield
+
+
+def neutralize_piano_roll_request(request_id, identity):
+    """Clear only the exact queued lease during operator recovery."""
+    request_path = _path("REQUEST_FILE")
+    if not request_path.exists():
+        return
+    request = _read_json(request_path)
+    if request == []:
+        return
+    if (not isinstance(request, dict) or request.get("request_id") != request_id
+            or request.get("identity") != identity):
+        raise ValueError("Cannot recover while a different or unreadable Piano Roll request is queued")
+    _write_json(request_path, [])
 
 
 @contextmanager
@@ -210,14 +227,12 @@ def open_piano_roll(channel: int | None = None, pattern: int | None = None) -> d
 
 def stage_and_run(actions: list[dict], wait_sec: float = 3.0,
                   channel: int | None = None, pattern: int | None = None, *,
-                  require_target: bool = False) -> dict:
+                  require_target: bool = False, current_score: bool = False) -> dict:
     """Queue one or more piano-roll actions, run the pyscript, wait for state.
 
-    Explicit channel or pattern selection must succeed before queueing.
-    The require_target keyword remains accepted for existing callers.
-
-    Requests expire and are consumed once. Failed or uncertain triggers clear
-    the queue; a callback already in progress may still finish.
+    Score writes require an explicit selection and a live controller. The
+    local GUI can opt into writing to the current selection. Read-only export
+    can still run without MIDI. The require_target keyword remains accepted.
     """
     if not is_installed():
         return {
@@ -229,14 +244,33 @@ def stage_and_run(actions: list[dict], wait_sec: float = 3.0,
             ),
         }
 
+    if not actions or any(not isinstance(action, dict) or not isinstance(action.get("action"), str)
+                          for action in actions):
+        return {"ok": False, "error": "Expected Piano Roll actions", "staged_actions": 0}
+    mutating = any(action["action"] != "export_only" for action in actions)
+    if mutating and channel is None and pattern is None and not current_score:
+        return {"ok": False, "error": "Specify a channel or pattern for a Piano Roll write", "staged_actions": 0}
+
     request_path = _path("REQUEST_FILE")
     with _queue_lock(request_path, wait_sec + 15):
-        return _stage_locked(actions, wait_sec, channel, pattern, request_path)
+        return _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating)
 
 
-def _stage_locked(actions, wait_sec, channel, pattern, request_path):
+def _matching_piano_roll_script() -> bool:
+    from .cli import bundled_bridge_dir
+
+    try:
+        script_name = f"{SCRIPT_NAME}.pyscript"
+        return (_path("PR_DIR").joinpath(script_name).read_bytes() ==
+                (bundled_bridge_dir() / "piano_roll" / script_name).read_bytes())
+    except OSError:
+        return False
+
+
+def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
     from . import fl_windows
-    from .bridge_client import current_workflow_identity
+    from .bridge_client import current_workflow_identity, get_client
+    from .protocol import RPCError, valid_identity
 
     # A legacy queue may have no target metadata. Keep it tied to its original
     # score by refusing any new selection, append or script trigger while it exists.
@@ -244,74 +278,152 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path):
         return {"ok": False, "error": "A Piano Roll request is still queued.", "staged_actions": 0,
                 "hint": _PENDING_HINT}
 
+    client = None
+    identity = current_workflow_identity()
+    pid = None
+    if mutating:
+        if not fl_windows.supports_bound_piano_roll_trigger():
+            return {"ok": False, "error": "Process-bound Piano Roll editing is unavailable on this platform",
+                    "staged_actions": 0}
+        if not _matching_piano_roll_script():
+            return {"ok": False, "error": "Install the matching Piano Roll script before editing", "staged_actions": 0}
+        try:
+            client = get_client()
+            ping = client.call("meta.ping")
+            live_identity = ping.get("identity")
+            pid = ping.get("pid")
+            if (not valid_identity(live_identity) or type(pid) is not int or pid <= 0
+                    or live_identity["controller"].partition(":")[0] != str(pid)
+                    or (identity is not None and identity != live_identity)):
+                raise ValueError("Controller identity did not match the Piano Roll process")
+            identity = live_identity
+            if channel is None or pattern is None:
+                selected = client.call("project.metadata")
+                channel = selected.get("selected_channel") if channel is None else channel
+                pattern = selected.get("selected_pattern") if pattern is None else pattern
+            if type(channel) is not int or channel < 0 or type(pattern) is not int or pattern < 1:
+                raise ValueError("A valid channel and pattern could not be established")
+        except (OSError, RPCError, ValueError, TypeError, AttributeError) as exc:
+            return {"ok": False, "error": str(exc), "staged_actions": 0}
+
     open_status = open_piano_roll(channel, pattern) if channel is not None or pattern is not None else None
     if open_status is not None and not open_status["opened"]:
         return {"ok": False, "error": open_status["reason"], "staged_actions": 0}
 
-    request_id = uuid4().hex
-    clear_state()
-    identity = current_workflow_identity()
+    identity = identity or current_workflow_identity()
     target = None
     if identity is not None and open_status is not None:
-        from .bridge_client import get_client
-
-        client = get_client()
-        ping = client.call("meta.ping")
-        target = client.call("project.metadata")
-        if (ping.get("identity") != identity
-                or target.get("selected_channel") != open_status["channel"]
-                or (pattern is not None and target.get("selected_pattern") != pattern)):
+        client = client or get_client()
+        try:
+            observed = client.call("project.metadata")
+            target = {"channel": observed.get("selected_channel"), "pattern": observed.get("selected_pattern")}
+            if (client.call("meta.ping").get("identity") != identity
+                    or type(target["channel"]) is not int or type(target["pattern"]) is not int
+                    or target["channel"] != open_status["channel"]
+                    or (channel is not None and target["channel"] != channel)
+                    or (pattern is not None and target["pattern"] != pattern)):
+                raise ValueError("Piano Roll target selection or project changed")
+        except (OSError, RPCError, ValueError, TypeError, AttributeError):
             return {"ok": False, "status": "unverified", "staged_actions": 0,
                     "error": "Piano Roll target selection was not verified before dispatch"}
-    request = {"request_id": request_id, "expires_at": time.time() + min(15.0, max(1.0, wait_sec + 6.0)),
-               "actions": actions}
+
+    reservation = None
+    if mutating:
+        try:
+            reservation = client.reserve_piano_roll(identity, target)
+        except (OSError, RPCError) as exc:
+            return {"ok": False, "error": str(exc), "staged_actions": 0}
+
+    request_id = reservation["request_id"] if reservation is not None else uuid4().hex
+    request = {"request_id": request_id, "actions": actions}
     if identity is not None:
         request["identity"] = identity
-    _write_json(request_path, request)
+    if reservation is not None:
+        request.update(mutation_protocol=MUTATION_PROTOCOL, target=target)
+
+    published = False
+    publishing = False
+
+    def publish():
+        nonlocal published, publishing
+        # Keep an edit off the queue until the expected native menu is ready
+        # to launch. Expiry limits the window for a late manual trigger.
+        request["expires_at"] = time.time() + (2 if mutating else min(15.0, max(1.0, wait_sec + 6.0)))
+        publishing = True
+        try:
+            _write_json(request_path, request)
+        except (OSError, TypeError, ValueError):
+            publishing = False
+            raise
+        published = True
 
     state = None
     trigger = None
     run = {}
     try:
-        run = fl_windows.run_piano_roll_script(SCRIPT_NAME, _path("PR_DIR"))
-        if run["ok"]:
+        trigger_args = {"expected_pid": pid, "publish": publish} if mutating else {}
+        if not mutating:
+            publish()
+        run = fl_windows.run_piano_roll_script(SCRIPT_NAME, _path("PR_DIR"), **trigger_args)
+        if run["ok"] and published:
             trigger = run.get("trigger", "tools_menu")
             state = wait_for_state(wait_sec, expected_request_id=request_id)
-        if not _valid_receipt(state, request_id, len(actions)):
+        if not _valid_receipt(state, request_id, len(actions)) or _has_pending_request(request_path):
             state = None
         if state is not None and target is not None:
             try:
                 ping = client.call("meta.ping")
                 observed = client.call("project.metadata")
                 if (ping.get("identity") != identity
-                        or observed.get("selected_channel") != target.get("selected_channel")
-                        or observed.get("selected_pattern") != target.get("selected_pattern")):
+                        or observed.get("selected_channel") != target["channel"]
+                        or observed.get("selected_pattern") != target["pattern"]
+                        or client.call("meta.ping").get("identity") != identity):
                     state = None
             except Exception:
                 state = None
+        if reservation is not None and state is not None and (
+                type(state.get("mutation_protocol")) is not int or state["mutation_protocol"] != MUTATION_PROTOCOL
+                or state.get("target") != target
+                or state.get("identity") != identity or state.get("pid") != pid):
+            state = None
     finally:
         if state is None:
-            _write_json(request_path, [])
+            try:
+                if publishing:
+                    neutralize_piano_roll_request(request_id, identity)
+            finally:
+                if reservation is not None:
+                    client.finish_piano_roll(reservation, "unknown" if publishing else "rejected")
+
+    outcome = "unknown" if published else "rejected"
+    if state is not None:
+        if not state["errors"]:
+            outcome = "completed"
+        elif state.get("rejected_before_execution") is True and state["completed_actions"] == 0:
+            outcome = "rejected"
+        elif state["completed_actions"]:
+            outcome = "partial"
+        if reservation is not None:
+            client.finish_piano_roll(reservation, "acknowledged" if outcome == "completed" else outcome)
 
     result = {
         "ok": state is not None and not state.get("errors"),
         "request_id": request_id,
         "trigger": trigger,
         "hotkey_sent": trigger == "hotkey",
-        "staged_actions": len(actions),
+        "staged_actions": len(actions) if published else 0,
         "state": state,
         "score_identity_verified": False,
         "target_selection_verified": state is not None and target is not None,
         "note": None,
-        "status": "unknown" if state is None else "partial" if state.get("errors") else "completed",
+        "status": outcome,
     }
     if state and state.get("errors"):
         result["error"] = state["errors"][0]["error"]
     if trigger is None:
-        result["note"] = (
-            f"Could not run {SCRIPT_NAME} ({run.get('reason', 'unknown trigger outcome')}). "
-            "The queue was emptied. Inspect the original Piano Roll before retrying."
-        )
+        result["note"] = f"Could not run {SCRIPT_NAME} ({run.get('reason', 'unknown trigger outcome')})."
+        if published:
+            result["note"] += " Inspect the original Piano Roll before retrying."
     elif state is None:
         result["note"] = (
             f"No state received from {SCRIPT_NAME} within {wait_sec:g} s. The queue was emptied. "

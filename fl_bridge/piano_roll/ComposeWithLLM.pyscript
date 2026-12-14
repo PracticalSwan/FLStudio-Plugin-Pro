@@ -36,6 +36,7 @@ def _script_dir():
 
 REQUEST = os.path.join(_script_dir(), "fLMCP_request.json")
 STATE = os.path.join(_script_dir(), "fLMCP_state.json")
+MUTATION_PROTOCOL = 1
 
 
 def _time_signature():
@@ -101,6 +102,8 @@ def _export_state(action_state=None):
 def _clear():
     for i in range(flp.score.noteCount - 1, -1, -1):
         flp.score.deleteNote(i)
+    if flp.score.noteCount != 0:
+        raise RuntimeError("Piano Roll clear did not produce an empty score")
 
 
 def _build_notes(req):
@@ -119,8 +122,11 @@ def _build_notes(req):
 
 def _add_notes(req):
     notes = _build_notes(req)
+    expected_count = flp.score.noteCount + len(notes)
     for note in notes:
         flp.score.addNote(note)
+    if flp.score.noteCount != expected_count:
+        raise RuntimeError("Piano Roll note count did not increase by the requested amount")
     return len(notes)
 
 
@@ -135,6 +141,8 @@ def _import_notes(req):
             _clear()
         for note in notes:
             score.addNote(note)
+        if score.noteCount != (0 if clear_first else before_count) + len(notes):
+            raise RuntimeError("Piano Roll import produced an unexpected note count")
     except Exception as exc:
         try:
             if clear_first:
@@ -268,16 +276,18 @@ def _edit_notes(req):
 
 
 def _set_timeline_selection(req):
-    if not hasattr(flp.score, "setTimelineSelection"):
+    if not all(hasattr(flp.score, method) for method in ("setTimelineSelection", "getTimelineSelection")):
         return {"ok": False, "error": "Piano Roll timeline selection is not supported by this FL Studio version.",
+                "rejected_before_execution": True,
                 "hint": "Select the range in the Piano Roll or upgrade to a build with score.setTimelineSelection."}
     bar = flp.score.PPQ * _quarters_per_bar()
     start = round(float(req["start_bars"]) * bar)
     end = round(float(req["end_bars"]) * bar)
     try:
         flp.score.setTimelineSelection(start, end)
-        if hasattr(flp.score, "getTimelineSelection"):
-            start, end = flp.score.getTimelineSelection()
+        observed_start, observed_end = flp.score.getTimelineSelection()
+        if (observed_start, observed_end) != (start, end):
+            raise RuntimeError("Piano Roll timeline selection did not match the requested ticks")
     except Exception as exc:
         return {"ok": False, "error": str(exc),
                 "hint": "Check the selected Piano Roll and timeline range, then retry."}
@@ -317,6 +327,7 @@ def _dispatch(req):
 def _process_queue():
     request_id = None
     content = None
+    binding = {}
     try:
         with open(REQUEST, "r+", encoding="utf-8") as f:
             envelope = json.load(f)
@@ -339,12 +350,22 @@ def _process_queue():
             raise ValueError("Piano Roll request expired or invalid expiry")
         if any(not isinstance(item, dict) for item in content):
             raise ValueError("Invalid Piano Roll action")
-        # FL's embedded Piano Roll interpreter cannot read the Hardware
-        # directory. The host verifies controller generation and selection
-        # before and after dispatch. Within the script, bind the lease to
-        # the same native FL process when the host supplies its identity.
+        if any(item.get("action") != "export_only" for item in content):
+            target = envelope.get("target")
+            if (type(envelope.get("mutation_protocol")) is not int
+                    or envelope["mutation_protocol"] != MUTATION_PROTOCOL or identity is None
+                    or not isinstance(target, dict) or set(target) != {"channel", "pattern"}
+                    or type(target["channel"]) is not int or target["channel"] < 0
+                    or type(target["pattern"]) is not int or target["pattern"] < 1):
+                raise ValueError("Piano Roll mutations require a bound controller and score selection")
+            binding = {"mutation_protocol": MUTATION_PROTOCOL, "target": target,
+                       "identity": identity, "pid": os.getpid()}
+        # The documented Score API does not expose channel or pattern identity.
+        # Validate the process here. The controller checks the selection around execution.
         if identity is not None:
-            if not isinstance(identity, dict) or not isinstance(identity.get("controller"), str):
+            if (not isinstance(identity, dict) or set(identity) != {"controller", "project"}
+                    or not isinstance(identity.get("controller"), str)
+                    or type(identity["project"]) is not int or identity["project"] < 0):
                 raise ValueError("Invalid Piano Roll controller identity")
             expected_pid = int(identity["controller"].split(":", 1)[0])
             if expected_pid != os.getpid():
@@ -352,11 +373,11 @@ def _process_queue():
     except Exception as exc:
         if isinstance(request_id, str) and isinstance(content, list) and content:
             return {"request_id": request_id, "applied_count": 0, "action_count": len(content),
-                    "completed_actions": 0, "errors": [{"index": 0, "action": None,
-                    "error": str(exc)}]}
+                    "completed_actions": 0, "rejected_before_execution": True,
+                    "errors": [{"index": 0, "action": None, "error": str(exc)}], **binding}
         return
     action_state = {"applied_count": 0, "errors": [], "action_count": len(content),
-                    "completed_actions": 0}
+                    "completed_actions": 0, **binding}
     if request_id is not None:
         action_state["request_id"] = request_id
     for index, req in enumerate(content):
@@ -366,6 +387,11 @@ def _process_queue():
             result = _dispatch(req)
             if result:
                 action_state.update(result)
+                selection = result.get("timeline_selection")
+                if selection is not None and selection.get("ok") is not True:
+                    if index == 0 and selection.get("rejected_before_execution") is True:
+                        action_state["rejected_before_execution"] = True
+                    raise RuntimeError(selection["error"])
             action_state["completed_actions"] += 1
         except Exception as exc:
             action_state["errors"].append({"index": index,

@@ -303,14 +303,14 @@ def _send_to_fl():
     dpg.set_value("status_label", "sending to FL…")
 
     def _run():
-        r = stage_and_run(actions, wait_sec=8.0)
+        r = stage_and_run(actions, wait_sec=8.0, current_score=True)
         if r.get("ok"):
             dpg.set_value("status_label",
                           f"✅ {len(pr)} notes written. "
                           f"FL state: {r.get('state', {}).get('noteCount')} total.")
         else:
             dpg.set_value("status_label",
-                          f"⚠ {r.get('note', 'no state file')} — click FL window + retry")
+                          f"⚠ {r.get('note') or r.get('error', 'no state file')}")
 
     threading.Thread(target=_run, daemon=True).start()
 

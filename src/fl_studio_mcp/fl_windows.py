@@ -536,13 +536,20 @@ end run
     return {"ok": True, "trigger": trigger}
 
 
-def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
+def supports_bound_piano_roll_trigger() -> bool:
+    return sys.platform == "win32" and _user32() is not None
+
+
+def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
+                          *, expected_pid: int | None = None, publish=None) -> dict:
     """Run a piano-roll script from the open piano roll's Tools menu.
 
     Returns {"ok": True, "steps": n} once Enter was posted on the script's menu
     item, or {"ok": False, "reason": ...}. It doesn't wait for the script to run.
     """
     if sys.platform == "darwin":
+        if expected_pid is not None:
+            return {"ok": False, "reason": "Process-bound Piano Roll trigger unavailable"}
         return _mac_piano_roll_script(script)
     user32 = _user32()
     if user32 is None:
@@ -554,6 +561,8 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
             return {"ok": False, "reason": "FL Studio's window was not found"}
         if len(mains) != 1:
             return {"ok": False, "ambiguous": True, "reason": "Multiple FL Studio main windows"}
+        if expected_pid is not None and mains[0][1] != expected_pid:
+            return {"ok": False, "reason": "Piano Roll window PID does not match the controller"}
         pids = {pid for _, pid in mains}
         deadline = time.monotonic() + wait
         form = _find_piano_roll(user32, [hwnd for hwnd, _ in mains])
@@ -562,6 +571,11 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
             form = _find_piano_roll(user32, [hwnd for hwnd, _ in mains])
         if form is None:
             return {"ok": False, "reason": "no piano roll is open"}
+        form_snapshot = None
+        if expected_pid is not None:
+            form_snapshot = [entry for entry in _windows(user32, mains[0][0]) if entry[0] == form]
+            if len(form_snapshot) != 1 or form_snapshot[0][3] != expected_pid:
+                return {"ok": False, "reason": "Could not bind the Piano Roll form to the controller"}
 
         from .paths import fl_install_dir, user_data_dir
         exe_dir = _process_dir(mains[0][1]) or fl_install_dir()
@@ -588,7 +602,17 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
         x, y = round(TOOLS_ICON[0] * scale), round(TOOLS_ICON[1] * scale)
         lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
 
-        for menu in _popup_menus(user32, pids):  # a menu left open would take the keys
+        existing_menus = _popup_menus(user32, pids)
+        if expected_pid is not None:
+            # A preceding script can publish its receipt before FL finishes
+            # closing its menu. Let native cleanup complete without sending Escape.
+            menu_clear_deadline = time.monotonic() + 0.75
+            while existing_menus and time.monotonic() < menu_clear_deadline:
+                time.sleep(0.02)
+                existing_menus = _popup_menus(user32, pids)
+            if existing_menus:
+                return {"ok": False, "reason": "Another FL Studio menu is already open"}
+        for menu in existing_menus:  # a menu left open would take the keys
             _post_keys(user32, menu, [VK_ESCAPE])
         before = _popup_menus(user32, pids)
         user32.PostMessageW(caption, WM_MOUSEMOVE, 0, lparam)
@@ -598,11 +622,22 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
         menu_deadline = time.monotonic() + 1.0
         while menu is None and time.monotonic() < menu_deadline:
             opened = _popup_menus(user32, pids) - before
+            if expected_pid is not None and len(opened) > 1:
+                return {"ok": False, "reason": "Multiple FL Studio menus opened"}
             menu = next(iter(opened)) if opened else None
             if menu is None:
                 time.sleep(0.02)
         if menu is None:
             return {"ok": False, "reason": "the piano roll's Tools menu did not open"}
+        if expected_pid is not None:
+            current_mains = [(hwnd, pid) for hwnd, cls, _, pid in _windows(user32) if cls == MAIN_FORM_CLASS]
+            current_form = [entry for entry in _windows(user32, mains[0][0]) if entry[0] == form]
+            if (current_mains != mains or current_form != form_snapshot
+                    or _find_piano_roll(user32, [mains[0][0]]) != form
+                    or menu not in _popup_menus(user32, {expected_pid})):
+                return {"ok": False, "reason": "Piano Roll process or window changed before dispatch"}
+        if publish is not None:
+            publish()
         _post_keys(user32, menu, [VK_UP] * steps + [VK_RETURN])
         return {"ok": True, "steps": steps}
     except Exception as exc:

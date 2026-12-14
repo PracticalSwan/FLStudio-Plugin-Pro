@@ -68,6 +68,8 @@ _RECOVERY_READS = frozenset({
     "ui.focusedWindow",
 })
 _UNRESOLVED_STATES = ("unknown", "partial")
+_BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
+_PIANO_ROLL_ACTION = "pianoroll.callback"
 _OPERATION_STATES = ("pending", "dispatched", "acknowledged", "failed", "rejected", "reconciled",
                      "operator_acknowledged", "abandoned", *_UNRESOLVED_STATES)
 
@@ -388,6 +390,13 @@ class BridgeClient:
         if (record["action"] == "transport.setTempo" and record["batch_count"] == -1
                 and type(expected) is int and 10000 <= expected <= 522000):
             result["expected_tempo_milli"] = expected
+        if record["action"] == _PIANO_ROLL_ACTION:
+            target = record.get("target")
+            if (not isinstance(target, dict) or set(target) != {"channel", "pattern"}
+                    or type(target["channel"]) is not int or target["channel"] < 0
+                    or type(target["pattern"]) is not int or target["pattern"] < 1):
+                return {"status": "invalid", "error": "Unreadable Piano Roll mutation target"}
+            result["target"] = target
         proof_id = record.get("readback_request_id")
         proof_identity = record.get("disposition_identity")
         if (isinstance(proof_id, str) and re.fullmatch(r"[1-9][0-9]{0,31}", proof_id)
@@ -401,12 +410,46 @@ class BridgeClient:
                          deadline, durable=True)
         record.update(updated)
 
+    @contextmanager
+    def _operation_lock(self, action, deadline):
+        if not _request_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+            raise RPCError(action, "Timed out waiting for the bridge lock")
+        try:
+            with _process_lock(self.bridge_dir / LOCK_NAME, deadline):
+                yield
+        finally:
+            _request_lock.release()
+
+    def reserve_piano_roll(self, identity, target) -> dict[str, Any]:
+        """Reserve the shared mutation slot before publishing a GUI callback."""
+        deadline = time.monotonic() + self.timeout
+        with self._operation_lock(_PIANO_ROLL_ACTION, deadline):
+            previous = self._prepare_recovery(deadline)
+            if previous["status"] in _BLOCKING_STATES:
+                raise RPCError(_PIANO_ROLL_ACTION, "Unresolved mutation request " + previous["request_id"])
+            heartbeat = self._require_heartbeat(_PIANO_ROLL_ACTION, deadline)
+            if heartbeat["identity"] != identity or heartbeat["project_state"] != "ready":
+                raise RPCError(_PIANO_ROLL_ACTION, "Controller/project changed before score dispatch")
+            request_id = self._next_id(heartbeat, after=int(previous.get("request_id", "0")))
+            record = {"protocol": PROTOCOL, "request_id": str(request_id), "identity": identity,
+                      "action": _PIANO_ROLL_ACTION, "batch_count": -1, "target": target}
+            self._persist_operation(record, "pending", deadline)
+            return record
+
+    def finish_piano_roll(self, record, status) -> None:
+        """Record the outcome only while this callback owns the shared slot."""
+        deadline = time.monotonic() + self.timeout
+        with self._operation_lock(_PIANO_ROLL_ACTION, deadline):
+            if record.get("status") != "pending" or self.recovery_status() != record:
+                raise RPCError(_PIANO_ROLL_ACTION, "Piano Roll recovery reservation changed")
+            self._persist_operation(record, status, deadline)
+
     def _prepare_recovery(self, deadline):
         """Under the command lock, neutralize an abandoned unconsumed request."""
         record = self.recovery_status()
         if record["status"] == "invalid":
             raise RPCError("recovery", record["error"])
-        if record["status"] not in ("pending", *_UNRESOLVED_STATES):
+        if record["status"] not in _BLOCKING_STATES or record["action"] == _PIANO_ROLL_ACTION:
             return record
         rid = int(record["request_id"])
         identity = record["identity"]
@@ -440,13 +483,21 @@ class BridgeClient:
         """Verify a native postcondition, or record a local operator's disposition."""
         if operator_disposition not in (None, "operator_acknowledged", "abandoned"):
             raise ValueError("Invalid operator disposition")
+        if operator_disposition is not None:
+            from .file_bridge import piano_roll_recovery_guard
+
+            with piano_roll_recovery_guard(self.timeout):
+                return self._acknowledge_recovery(request_id, operator_disposition)
+        return self._acknowledge_recovery(request_id, None)
+
+    def _acknowledge_recovery(self, request_id, operator_disposition):
         deadline = time.monotonic() + self.timeout
         if not _request_lock.acquire(timeout=self.timeout):
             raise RPCError("recovery", "Timed out waiting for the bridge lock")
         try:
             with _process_lock(self.bridge_dir / LOCK_NAME, deadline):
                 record = self._prepare_recovery(deadline)
-                if record["status"] not in _UNRESOLVED_STATES or record["request_id"] != request_id:
+                if record["status"] not in _BLOCKING_STATES or record["request_id"] != request_id:
                     raise ValueError("Request ID does not match the unresolved mutation receipt")
                 heartbeat = self._require_heartbeat("recovery", deadline)
                 identity = heartbeat["identity"]
@@ -460,7 +511,12 @@ class BridgeClient:
                 expected = record.get("expected_tempo_milli")
                 if operator_disposition is None and expected is None:
                     raise RPCError("recovery", "No automatic readback for this request; use local operator recovery after inspecting native state")
-                action = "transport.status" if operator_disposition is None else "meta.ping"
+                piano_roll = record["action"] == _PIANO_ROLL_ACTION
+                if piano_roll:
+                    from .file_bridge import neutralize_piano_roll_request
+
+                    neutralize_piano_roll_request(request_id, record["identity"])
+                action = "transport.status" if operator_disposition is None or piano_roll else "meta.ping"
                 _check_action_policy(((action, {}),))
                 probe_id = self._next_id(heartbeat, after=int(request_id))
                 self._write_command(encode_command(probe_id, {"action": action}, identity=identity), deadline)
@@ -469,7 +525,9 @@ class BridgeClient:
                 if (not valid_response_record(response) or not response["ok"] or not isinstance(result, dict)
                         or (operator_disposition is None and (_tempo_milli(result.get("bpm")) != expected
                             or result.get("ok", True) is not True or incomplete_status(result) is not None))
-                        or (operator_disposition is not None and result.get("ok") is not True)):
+                        or (piano_roll and (result.get("is_playing") is not False
+                                          or result.get("is_recording") is not False))
+                        or (action == "meta.ping" and result.get("ok") is not True)):
                     raise RPCError("recovery", "Fresh native readback did not verify the required state")
                 if self._require_heartbeat("recovery", deadline)["identity"] != identity:
                     raise RPCError("recovery", "Controller/project generation changed during readback")
@@ -576,7 +634,7 @@ class BridgeClient:
                 recovery = self._prepare_recovery(deadline)
                 actions = [item["action"] for item in payload["batch"]] if "batch" in payload else [action]
                 tracked = any(name not in _RECOVERY_READS for name in actions)
-                if tracked and recovery["status"] in _UNRESOLVED_STATES:
+                if tracked and recovery["status"] in _BLOCKING_STATES:
                     raise RPCError(action, "Unresolved mutation request " + recovery["request_id"]
                                    + "; reconcile with independent readback before another edit")
                 heartbeat = self._require_heartbeat(action, deadline)
