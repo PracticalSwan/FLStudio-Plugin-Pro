@@ -22,7 +22,6 @@ Supported actions:
 
 import flpianoroll as flp
 import json
-import math
 import os
 import random
 import time
@@ -335,8 +334,8 @@ def _process_queue():
         content = envelope.get("actions")
         if not isinstance(request_id, str) or not request_id or not isinstance(content, list) or not content:
             return
-        if (type(expiry) not in (int, float) or not math.isfinite(expiry)
-                or not time.time() <= expiry <= time.time() + 15.0):
+        now = time.time()
+        if type(expiry) not in (int, float) or not now <= expiry <= now + 15.0:
             raise ValueError("Piano Roll request expired or invalid expiry")
         if any(not isinstance(item, dict) for item in content):
             raise ValueError("Invalid Piano Roll action")

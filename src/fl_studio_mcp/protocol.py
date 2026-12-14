@@ -99,6 +99,21 @@ def incomplete_status(value: Any, *, batch: bool = False) -> str | None:
     return None
 
 
+BATCH_ITEM_OUTCOMES = ("returned", "rejected", "error", "malformed", "pending", "partial", "unknown")
+
+
+def batch_item_outcome(record: Any) -> str:
+    """Summarize a native item without retaining payload values or error text."""
+    if not valid_response_record(record):
+        return "malformed"
+    if not record["ok"]:
+        state = record.get("status")
+        return state if state in ("rejected", "unknown") else "error"
+    result = record["result"]
+    return incomplete_status(result) or (
+        "error" if isinstance(result, dict) and result.get("ok", True) is not True else "returned")
+
+
 def valid_identity(value: Any) -> bool:
     return (isinstance(value, dict) and set(value) == {"controller", "project"}
             and isinstance(value["controller"], str) and 0 < len(value["controller"]) <= 128

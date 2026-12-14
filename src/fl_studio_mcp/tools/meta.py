@@ -250,7 +250,7 @@ def register(
     def fl_reconnect(
         acknowledge_request_id: Annotated[
             str | None,
-            Field(description="Exact unresolved mutation request ID as a string. Set only after independently reading back and reconciling the intended native operation; never replay an uncertain edit."),
+            Field(description="Exact unresolved mutation request ID for operation-specific native verification. Automatic verification currently supports tempo changes."),
         ] = None,
     ) -> dict[str, Any]:
         """Reset the controller bridge client connection and return the refreshed health status.
@@ -259,8 +259,8 @@ def register(
         timeout; prefer `fl_ping` for a read-only connectivity check without resetting handles.
         Rediscovers external MIDI destinations, keeps the macOS virtual input connected, and re-pings FL Studio.
         Returns `online=False` with a setup hint if FL Studio is still unreachable.
-        Acknowledge an unresolved request only after checking the actual native state.
-        This clears the recovery block; it does not certify the prior operation succeeded.
+        An unresolved tempo write requires a fresh readback of the intended BPM in the
+        original controller and project generation. Other requests require local operator recovery.
         """
         client = get_client()
         client.reconnect()
@@ -321,7 +321,8 @@ def register(
         write batches. Actions are validated before dispatch; execution is not transactional,
         so earlier writes stay applied if a later action fails—inspect every item in `results`.
         """
-        from ..protocol import MAX_BATCH_ACTIONS, batch_error, incomplete_status
+        from ..bridge_client import native_batch_status
+        from ..protocol import MAX_BATCH_ACTIONS, batch_error
         if not 1 <= len(actions) <= MAX_BATCH_ACTIONS:
             raise ValueError("Expected 1–32 actions")
         batch = []
@@ -335,10 +336,10 @@ def register(
             batch.append((action, params))
         records = get_client().call_batch(batch)
         detail = batch_error(records)
+        result = {"ok": detail is None, "results": records}
         if detail:
-            return {"ok": False, "error": detail, "results": records}
-        result = {"ok": True, "results": records}
-        status = incomplete_status(result, batch=True)
+            result["error"] = detail
+        status = native_batch_status([name for name, _ in batch], records)
         if status is not None:
             result["status"] = status
         return result

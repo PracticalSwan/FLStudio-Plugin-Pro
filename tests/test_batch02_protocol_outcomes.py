@@ -93,3 +93,24 @@ def test_journal_pending_dispatch_is_not_completion_or_rollbackable(tool, result
 def test_batch_journal_rejects_incomplete_success(result):
     entry = ActionJournal(persist=False).record("fl_batch", {}, result=result)
     assert entry is not None and not entry.ok and entry.error
+
+
+@pytest.mark.parametrize("first_action, expected", [
+    ("transport.setTempo", "partial"),
+    ("transport.status", "failed"),
+])
+def test_journal_preserves_writes_before_failed_read(first_action, expected, tmp_path):
+    journal = ActionJournal(persist_path=tmp_path / "journal.json")
+    first = journal.record("pattern_rename", {}, result={"ok": True})
+    rows = [{"ok": True, "result": {"bpm": 126}}, {"ok": False, "error": "read failed"}]
+    entry = journal.record("fl_batch", {"actions": [
+        {"action": first_action}, {"action": "transport.status"},
+    ]}, result={"ok": False, "results": rows})
+    assert entry.status == expected
+    reloaded = ActionJournal(persist_path=tmp_path / "journal.json")
+    assert reloaded.history()["entries"][0]["batch_outcomes"] == ["returned", "error"]
+    plan = journal.rollback(steps=2, dry_run=True, skip_blocked=True,
+                            allow_global_undo=True)["plan"]
+    assert plan[0]["id"] == (entry.id if expected == "partial" else first.id)
+    if expected == "partial":
+        assert not plan[0]["actionable"]

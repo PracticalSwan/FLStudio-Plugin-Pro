@@ -75,6 +75,15 @@ def test_matching_request_id_does_not_prove_completion(tmp_path, monkeypatch, re
     assert file_bridge.wait_for_state(0.02, expected_request_id="current") is None
 
 
+@pytest.mark.parametrize("time_quarters", [10**500, float("inf"), float("nan"), -1])
+def test_receipt_rejects_out_of_range_note_time(time_quarters):
+    receipt = {"request_id": "current", "noteCount": 1, "notes": [{
+        "midi": 60, "time_quarters": time_quarters, "duration_quarters": 1,
+        "time_bars": 0, "duration_bars": 0.25,
+    }], "errors": [], "action_count": 1, "completed_actions": 1, "ppq": 96, "applied_count": 0}
+    assert not file_bridge._valid_receipt(receipt, "current", 1)
+
+
 def test_stage_rejects_incomplete_matching_receipt(monkeypatch, tmp_path):
     result, _ = _staged(monkeypatch, tmp_path, menu_ok=True, hotkey=False, state={"noteCount": 0})
     assert not result["ok"]

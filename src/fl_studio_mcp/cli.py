@@ -813,6 +813,23 @@ def cmd_config(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_recover(a: argparse.Namespace) -> int:
+    from .bridge_client import BridgeClient
+    from .protocol import RPCError
+
+    with closing(BridgeClient()) as client:
+        if a.request_id is None:
+            print(json.dumps(client.recovery_status(), indent=2))
+            return 0
+        try:
+            result = client.acknowledge_recovery(a.request_id, operator_disposition=a.disposition)
+        except (OSError, RPCError, ValueError) as error:
+            _warn(str(error))
+            return 1
+        print(json.dumps(result, indent=2))
+        return 0
+
+
 def cmd_uninstall(a: argparse.Namespace) -> int:
     for p in (paths.bridge_dir() / BRIDGE_SCRIPT, paths.piano_roll_dir() / PIANO_ROLL_SCRIPT):
         if p.exists():
@@ -864,11 +881,22 @@ def main(argv: list[str] | None = None) -> int | None:
     p.add_argument("--command", choices=["auto", "python", "uvx"], default="auto")
     p.set_defaults(func=cmd_config)
 
+    p = sub.add_parser("recover", help="inspect or explicitly dispose of an unresolved native operation")
+    disposition = p.add_mutually_exclusive_group()
+    disposition.add_argument("--acknowledge-inspected", dest="request_id", metavar="REQUEST_ID",
+                             help="acknowledge after inspecting the original native state and confirming it is idle")
+    disposition.add_argument("--abandon-changed-target", dest="abandon_id", metavar="REQUEST_ID",
+                             help="record abandonment after confirming the original generation cannot be recovered")
+    p.set_defaults(func=cmd_recover)
+
     p = sub.add_parser("uninstall", help="remove FL scripts and client registrations")
     p.add_argument("--keep-clients", action="store_true")
     p.set_defaults(func=cmd_uninstall)
 
     a = parser.parse_args(argv)
+    if a.cmd == "recover":
+        a.disposition = "abandoned" if a.abandon_id is not None else "operator_acknowledged"
+        a.request_id = a.abandon_id if a.abandon_id is not None else a.request_id
     if a.cmd == "doctor" and a.install_loopmidi and not a.fix:
         parser.error("--install-loopmidi requires doctor --fix")
     return a.func(a)

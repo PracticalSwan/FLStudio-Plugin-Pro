@@ -144,10 +144,13 @@ def test_batch_order_and_per_action_errors(idle, monkeypatch):
     assert client.call_batch([("test.mark", {"value": 1}), ("unknown", {}),
                               ("test.mark", {"value": 2})]) == [
         {"ok": True, "result": 1},
-        {"ok": False, "error": "ValueError: unknown action: unknown"},
+        {"ok": False, "status": "rejected", "error": "ValueError: unknown action: unknown"},
         {"ok": True, "result": 2},
     ]
     assert seen == [1, 2]
+    assert client.recovery_status()["status"] == "partial"
+    with pytest.raises(RPCError, match="reconcil"):
+        BridgeClient().call("test.mark", value=3)
     with pytest.raises(RPCError, match="at most 32"):
         client.call_batch([("test.mark", {"value": 3})] * 33)
 
@@ -197,9 +200,11 @@ def test_controller_rejects_unbound_command(controller, monkeypatch):
 
 
 def test_single_error_has_traceback(idle):
+    client = BridgeClient()
     with pytest.raises(RPCError, match="unknown action: unknown"):
-        BridgeClient().call("unknown")
-    assert "ValueError" in _read(idle.RESPONSE_FILE)["traceback"]
+        client.call("unknown")
+    assert "unknown action: unknown" in _read(idle.RESPONSE_FILE)["traceback"]
+    assert client.recovery_status()["status"] == "rejected"
 
 
 def test_ids_advance_after_clock_rollback_and_client_restart(idle, monkeypatch):
@@ -391,7 +396,9 @@ def test_unknown_mutation_blocks_replay_across_clients(controller, monkeypatch):
     assert second.recovery_status()["request_id"] == request_id
     with pytest.raises(ValueError, match="Request ID"):
         second.acknowledge_recovery("1")
-    second.acknowledge_recovery(request_id)
+    with pytest.raises(RPCError, match="No automatic readback"):
+        second.acknowledge_recovery(request_id)
+    assert second.acknowledge_recovery(request_id, operator_disposition="operator_acknowledged")["status"] == "operator_acknowledged"
     assert second.call("test.mark", n=2) == {"n": 2}
     assert seen == [2]
 
@@ -413,7 +420,7 @@ def test_abandoned_pending_request_is_neutralized_before_wake(controller, monkey
     assert second.ping()["ok"]
     assert seen == []
     assert second.recovery_status()["status"] == "unknown"
-    second.acknowledge_recovery(str(rid))
+    second.acknowledge_recovery(str(rid), operator_disposition="operator_acknowledged")
     assert second.call("test.mark", value=2) == {"value": 2}
     assert seen == [{"value": 2}]
 
@@ -428,25 +435,29 @@ def test_applied_mutation_with_lost_response_cannot_be_replayed(controller, monk
             raise PermissionError("response temporarily locked")
         return open(path, *args, **kwargs)
 
-    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p) or p)
+    monkeypatch.setitem(controller._HANDLERS, "transport.setTempo", lambda p: seen.append(p) or p)
+    monkeypatch.setitem(controller._HANDLERS, "transport.status", lambda _: seen[-1])
     monkeypatch.setattr(controller, "open", open_response, raising=False)
     first = BridgeClient(timeout=0.1)
     first._wake_sender = lambda: controller.OnIdle() or True
     with pytest.raises(RPCError, match="execution status unknown"):
-        first.call("test.mark", value=1)
-    assert seen == [{"value": 1}]
+        first.call("transport.setTempo", bpm=127)
+    assert seen == [{"bpm": 127}]
     rid = first.recovery_status()["request_id"]
     second = BridgeClient(timeout=0.5)
     second._wake_sender = lambda: controller.OnIdle() or True
     with pytest.raises(RPCError, match="reconcil"):
-        second.call("test.mark", value=1)
-    with pytest.raises(RPCError, match="readback"):
+        second.call("transport.setTempo", bpm=127)
+    with pytest.raises(RPCError, match="no response"):
         second.acknowledge_recovery(rid)
     unavailable["on"] = False
     assert second.ping()["ok"]
-    assert seen == [{"value": 1}]
-    second.acknowledge_recovery(rid)
+    assert seen == [{"bpm": 127}]
+    result = second.acknowledge_recovery(rid)
+    assert int(result["readback_request_id"]) > int(rid)
     assert second.recovery_status()["status"] == "reconciled"
+    with pytest.raises(ValueError, match="Request ID"):
+        second.acknowledge_recovery(rid)
 
 
 def test_invalid_recovery_record_refuses_new_dispatch(controller):
@@ -466,6 +477,81 @@ def test_receipt_never_contains_raw_parameter_values(idle):
     assert client.call("test.echo", value=private_value) == {"value": private_value}
     assert client.recovery_status()["status"] == "acknowledged"
     assert private_value not in client.operation_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("change", ["target", "bpm", "missing", "stale"])
+def test_tempo_recovery_requires_fresh_matching_native_readback(idle, monkeypatch, change):
+    client = BridgeClient(timeout=0.2)
+    identity = idle._identity()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": identity,
+              "action": "transport.setTempo", "batch_count": -1, "expected_tempo_milli": 127000}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    monkeypatch.setitem(idle._HANDLERS, "transport.status", lambda _: {"bpm": 127})
+    assert client.call("transport.status") == {"bpm": 127}
+    assert client.ping()["ok"]
+    if change == "target":
+        idle.OnInit()
+        assert client.call("transport.status") == {"bpm": 127}
+    elif change == "bpm":
+        monkeypatch.setitem(idle._HANDLERS, "transport.status", lambda _: {"bpm": 126})
+    elif change == "missing":
+        monkeypatch.setitem(idle._HANDLERS, "transport.status", lambda _: {"is_playing": False})
+    else:
+        monkeypatch.setattr(idle, "_poll_command", lambda: None)
+    with pytest.raises(RPCError):
+        client.acknowledge_recovery("100")
+    assert client.recovery_status()["status"] == "unknown"
+
+
+def test_operator_abandonment_does_not_verify_old_project(idle, monkeypatch):
+    from fl_studio_mcp import cli
+
+    client = BridgeClient()
+    identity = idle._identity()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": identity,
+              "action": "patterns.clear", "batch_count": -1}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    assert cli.main(["recover", "--abandon-changed-target", "100"]) == 1
+    idle.OnProjectLoad(0)
+    idle.OnProjectLoad(100)
+    assert cli.main(["recover", "--acknowledge-inspected", "100"]) == 1
+    assert cli.main(["recover", "--abandon-changed-target", "100"]) == 0
+    result = client.recovery_status()
+    assert result["status"] == "abandoned" and result["identity"] == identity
+    assert result["disposition_identity"] == idle._identity() != identity
+
+
+def test_interrupted_recovery_acknowledgement_remains_unresolved(idle, monkeypatch):
+    client = BridgeClient()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": idle._identity(),
+              "action": "transport.setTempo", "batch_count": -1, "expected_tempo_milli": 127000}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    monkeypatch.setitem(idle._HANDLERS, "transport.status", lambda _: {"bpm": 127})
+
+    def interrupted(*_args):
+        raise OSError("recovery persistence interrupted")
+
+    monkeypatch.setattr(client, "_persist_operation", interrupted)
+    with pytest.raises(OSError, match="persistence interrupted"):
+        client.acknowledge_recovery("100")
+    assert BridgeClient().recovery_status()["status"] == "unknown"
+
+
+def test_native_exception_after_mutation_prevents_replay(idle, monkeypatch):
+    seen = []
+
+    def write_then_fail(params):
+        seen.append(params["n"])
+        raise ValueError("native setter raised after writing")
+
+    monkeypatch.setitem(idle._HANDLERS, "test.partial", write_then_fail)
+    with pytest.raises(RPCError, match="execution status unknown"):
+        BridgeClient().call("test.partial", n=1)
+    second = BridgeClient()
+    assert second.recovery_status()["status"] == "unknown"
+    with pytest.raises(RPCError, match="reconcil"):
+        second.call("test.partial", n=1)
+    assert seen == [1]
 
 
 def test_live_wake_only_controller_recovers_stale_heartbeat(wake_only):

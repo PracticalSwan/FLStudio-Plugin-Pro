@@ -305,18 +305,24 @@ def _write_heartbeat(*, force=False, stopped=False):
         _log("heartbeat write failed: %s" % e)
 
 
+class _RejectedBeforeDispatch(ValueError):
+    """Validation stopped the request before touching native state."""
+
+
 def _action_response(request, *, include_traceback=True):
     try:
         if not isinstance(request, dict):
-            raise ValueError("action must be an object")
+            raise _RejectedBeforeDispatch("action must be an object")
         action = request.get("action")
         params = request.get("params", {})
         if not isinstance(action, str) or not isinstance(params, dict):
-            raise ValueError("expected a string action and an object params")
+            raise _RejectedBeforeDispatch("expected a string action and an object params")
         return {"ok": True, "result": _execute(action, params)}
     except Exception as e:
         _log("action failed: %s" % e)
-        response = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+        rejected = isinstance(e, _RejectedBeforeDispatch)
+        response = {"ok": False, "error": "%s: %s" % ("ValueError" if rejected else type(e).__name__, e),
+                    "status": "rejected" if rejected else "unknown"}
         if include_traceback:
             response["traceback"] = traceback.format_exc(limit=3)
         return response
@@ -337,22 +343,23 @@ def _poll_command():
     start = time.monotonic()
     expected = _identity()
     if type(request.get("protocol")) is not int or request["protocol"] != PROTOCOL:
-        response = {"ok": False, "error": "expected protocol %d" % PROTOCOL}
+        response = {"ok": False, "status": "rejected", "error": "expected protocol %d" % PROTOCOL}
     elif type(identity.get("project")) is not int or identity != expected:
-        response = {"ok": False, "error": "project identity changed before dispatch"}
+        response = {"ok": False, "status": "rejected", "error": "project identity changed before dispatch"}
     elif _project_state != "ready" and request.get("action") not in ("meta.ping", "project.loadStatus"):
-        response = {"ok": False, "error": "project is loading or failed to load"}
+        response = {"ok": False, "status": "rejected", "error": "project is loading or failed to load"}
     elif "batch" in request:
         batch = request["batch"]
         if (not isinstance(batch, list) or len(batch) > MAX_BATCH_ACTIONS
                 or "action" in request or "params" in request
                 or any(not _valid_action(item) for item in batch)):
-            response = {"ok": False, "error": "malformed batch; expected at most %d valid actions" % MAX_BATCH_ACTIONS}
+            response = {"ok": False, "status": "rejected",
+                        "error": "malformed batch; expected at most %d valid actions" % MAX_BATCH_ACTIONS}
         else:
             records = []
             for item in batch:
                 if _identity() != expected or _project_state != "ready":
-                    records.append({"ok": False, "error": "project changed during batch"})
+                    records.append({"ok": False, "status": "rejected", "error": "project changed during batch"})
                 else:
                     records.append(_action_response(item, include_traceback=False))
             response = {"ok": True, "results": records}
@@ -408,10 +415,10 @@ def _run_bridge_tick():
 def _execute(action, params):
     """Dispatch action -> result dict. Raises on error."""
     if isinstance(action, str) and action.startswith("pianoroll."):
-        raise ValueError("Legacy Piano Roll staging disabled; use the typed Piano Roll workflow")
+        raise _RejectedBeforeDispatch("Legacy Piano Roll staging disabled; use the typed Piano Roll workflow")
     h = _HANDLERS.get(action)
     if h is None:
-        raise ValueError("unknown action: %s" % action)
+        raise _RejectedBeforeDispatch("unknown action: %s" % action)
     return h(params or {})
 
 
@@ -576,10 +583,14 @@ def h_transport_set_playback_speed(p):
 
 
 def h_transport_set_tempo(p):
-    bpm = float(p.get("bpm", 140.0))
+    try:
+        bpm = float(p.get("bpm", 140.0))
+        native_tempo = int(round(bpm * 1000))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _RejectedBeforeDispatch("Expected a finite numeric tempo") from exc
     general.processRECEvent(
         midi.REC_Tempo,
-        int(round(bpm * 1000)),
+        native_tempo,
         midi.REC_Control | midi.REC_UpdateControl,
     )
     return {"bpm": mixer.getCurrentTempo() / 1000.0}

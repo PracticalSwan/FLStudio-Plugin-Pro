@@ -153,19 +153,27 @@ def _valid_receipt(state, request_id, action_count=None):
             type(completed) is not int or not 0 <= completed <= count):
         return False
     notes, errors = state.get("notes"), state.get("errors")
-    if (type(state.get("ppq")) is not int or state["ppq"] <= 0 or
+    ppq = state.get("ppq")
+    if (type(ppq) is not int or not 1 <= ppq <= 32767 or
             type(state.get("noteCount")) is not int or not isinstance(notes, list) or
             state["noteCount"] != len(notes) or
             not isinstance(errors, list) or
             type(state.get("applied_count")) is not int or state["applied_count"] < 0):
         return False
+    bar_size = state.get("quarters_per_bar")
+    if "quarters_per_bar" in state and (type(bar_size) not in (int, float) or not 0 < bar_size <= 128):
+        return False
     for note in notes:
         if (not isinstance(note, dict) or type(note.get("midi")) is not int or
                 not 0 <= note["midi"] <= 127):
             return False
-        for key in ("time_quarters", "duration_quarters", "time_bars", "duration_bars"):
-            value = note.get(key)
-            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        for key in ("time", "duration"):
+            quarters, bars = note.get(key + "_quarters"), note.get(key + "_bars")
+            # Compare in the original numeric type before float arithmetic.
+            if (type(quarters) not in (int, float) or not 0 <= quarters <= (2**31 - 1) / ppq
+                    or type(bars) not in (int, float) or not 0 <= bars <= 2**31 - 1):
+                return False
+            if bar_size is not None and not math.isclose(bars * bar_size, quarters, abs_tol=1e-9):
                 return False
     if not errors:
         return completed == count

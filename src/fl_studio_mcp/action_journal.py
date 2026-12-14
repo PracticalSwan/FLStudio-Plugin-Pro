@@ -31,8 +31,8 @@ from threading import Lock
 from typing import Any
 
 from . import mix_session
-from .bridge_client import _process_lock, current_workflow_identity, get_client
-from .protocol import valid_identity
+from .bridge_client import _process_lock, current_workflow_identity, get_client, native_batch_status
+from .protocol import BATCH_ITEM_OUTCOMES, MAX_BATCH_ACTIONS, batch_item_outcome, valid_identity
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +149,7 @@ class JournalEntry:
     from_prior_session: bool = False
     status: str = "completed"
     identity: dict[str, Any] | None = None
+    batch_outcomes: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -171,6 +172,8 @@ class JournalEntry:
             out["note"] = self.note
         if self.identity is not None:
             out["identity"] = dict(self.identity)
+        if self.batch_outcomes:
+            out["batch_outcomes"] = list(self.batch_outcomes)
         if self.from_prior_session:
             out["from_prior_session"] = True
         return out
@@ -223,6 +226,10 @@ class JournalEntry:
         identity = data.get("identity")
         if identity is not None and not valid_identity(identity):
             return None
+        outcomes = data.get("batch_outcomes", [])
+        if (not isinstance(outcomes, list) or len(outcomes) > MAX_BATCH_ACTIONS
+                or any(outcome not in BATCH_ITEM_OUTCOMES for outcome in outcomes)):
+            return None
         return cls(
             id=entry_id,
             timestamp=str(data.get("timestamp") or ""),
@@ -231,6 +238,7 @@ class JournalEntry:
             ok=data["ok"],
             status=status,
             identity=identity,
+            batch_outcomes=tuple(outcomes),
             strategy=strategy,
             checkpoint=checkpoint,
             inverse=parsed_inverse,
@@ -616,15 +624,27 @@ class ActionJournal:
 
         effective_ok = ok is True
         effective_err = error
+        batch_outcomes = ()
         if isinstance(result, dict) and "ok" in result and result["ok"] is not True:
             effective_ok = False
             effective_err = effective_err or str(result.get("error") or "Tool status is false or malformed")
         if tool == "fl_batch":
-            detail = batch_error(result.get("results") if isinstance(result, dict) else None)
+            records = result.get("results") if isinstance(result, dict) else None
+            detail = batch_error(records)
+            if isinstance(records, list):
+                batch_outcomes = tuple(batch_item_outcome(row) for row in records[:MAX_BATCH_ACTIONS])
             if detail:
                 effective_ok = False
                 effective_err = effective_err or detail
         status = incomplete_status(result, batch=tool == "fl_batch")
+        if tool == "fl_batch" and isinstance(result, dict):
+            requested = safe_args.get("actions")
+            if isinstance(requested, list):
+                names = [item["action"] if isinstance(item, dict) and isinstance(item.get("action"), str)
+                         else None for item in requested]
+                status = native_batch_status(names, records) or status
+            elif detail and status is None:
+                status = "unknown"
         if status is None and isinstance(error, str) and "execution status unknown" in error.lower():
             status = "unknown"
         if status is not None:
@@ -645,6 +665,7 @@ class ActionJournal:
                 ok=effective_ok,
                 status=status,
                 identity=current_workflow_identity(),
+                batch_outcomes=batch_outcomes,
                 strategy=strategy,
                 checkpoint=checkpoint,
                 inverse=inverse,

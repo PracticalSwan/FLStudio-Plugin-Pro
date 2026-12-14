@@ -63,12 +63,31 @@ Windows Python 3.11.14: full regression 1,225 passed / 1 skipped / 19 warnings i
 
 - Representative native unknown-outcome recovery: on a separate disposable copy, a real tempo change to 127 BPM completed but its response was deliberately discarded by the test harness. A second Python process observed the durable unknown receipt, rejected a mutation before reconciliation, independently read back 127 BPM, acknowledged the exact request and restored 126 BPM. Saved and closed the recovery copy; the original qualification file hash remained unchanged.
 
+### Independent follow-up baseline (December 15, 2026)
+
+[CI 49367291803](https://github.com/PracticalSwan/FLStudio-Plugin-Pro/actions/runs/49367291803) passed for `93a515f0fb65fe40da573b9cbcb3755391cdb208`. Windows recorded 1,245 passed, 10 skipped and 20 warnings in 114.35 s. Ubuntu recorded 1,233 passed, 22 skipped and 20 warnings in 85.43 s. FLBench passed 50/50 on both (14.4 s Windows, 10.2 s Ubuntu). Both jobs passed static and generated tool checks, real offline stdio, builds and fresh installed-wheel checks. The 1,254-pass result above is a separate local run.
+
+| Baseline artifact | Independently verified SHA-256 |
+| --- | --- |
+| Installed MIDI controller | `2794408d2f6b3dab092872d869d7d4d6f62f918ded9c0a513ad53359c3d8a43b` |
+| Installed Piano Roll script | `f0bc491c692a986e50906546ee62931077a30f82d92d1f4ada00b4153648d976` |
+| Edited and reopened qualification FLP | `9fb544628465eb8cc4d62832f125f9725e73bf4f584b5d1c384f3223eae71df1` |
+| Qualification WAV | `af0989fb2270e568344347a8d1670fdd32cf54ef3a798c40b2db3fefd6e11679` |
+
+### Follow-up corrections
+
+- **B02-R01/R02.** `fl_reconnect` verifies an unresolved tempo request by issuing a fresh `transport.status` RPC bound to the original controller/project generation and comparing the observed BPM with the recorded intent. The receipt stores the readback ID and generation. For other operations, run `flmcp recover` to inspect the receipt. After independently inspecting the original native state and confirming it is idle, the local operator can use `flmcp recover --acknowledge-inspected REQUEST_ID`. For a changed generation whose original state cannot be recovered, use `flmcp recover --abandon-changed-target REQUEST_ID` to record abandonment. Neither operator disposition verifies the original write.
+- **B02-R03/R08.** An incomplete batch with known successful writes is partial. Unknown effects hold the shared mutation block and unresolved entries stop automatic rollback. The tool preserves ordered results and the journal retains their compact outcomes. A native handler error without evidence of no effect keeps an unresolved receipt. The bridge records verified pre-dispatch rejections and scheduled writes as rejected and dispatched, respectively.
+- **B02-R06.** Piano Roll timing validation checks numeric bounds before conversions and checks bar/quarter consistency when meter information is present. The lease validator also rejects oversized expiry values. Operation-specific score postconditions still require qualification.
+
+The corrective checkpoint passed local Windows Python 3.11.14 tests (1,267 passed, one platform skip, 19 warnings, 104.52 s), Ruff, both native script compilations, generated tool documentation, offline stdio, and FLBench (50/50, 17.3 s). Wheel and sdist builds passed archive scope checks (76 and 144 members). The wheel passed a fresh isolated install and the 14-tool offline stdio smoke test. Native qualification on a matched installation is pending. The baseline hashes and historical native evidence above identify the earlier installation.
+
 ## Remaining acceptance blockers
 
 - F01–F05: native multi-instance and manual GUI race qualification, per-object identity and already-running callback cancellation. Expiring requests, legacy-queue rejection, receipt checks and pre/post selected-target checks are implemented and tested. Direct score identity remains unavailable from the documented Score API.
 - F06/F08/F09: broader interrupted-operation and rollback boundary cases; authoritative custom-title, unsaved and Save As destination proof. Representative durable native recovery, typed Save and render no-clobber passed.
 - F10: current FL executable integrity warning remains unresolved; preserve the owner-selected installed version.
 - F12–F15: all-operation raw/typed semantic policy parity, broader resource/latency and adversarial model behavior, and verified automation recording filters. Canonical action exclusions, shared journal/memory/checkpoint protections and named credential-redaction fixtures passed.
-- Representative edited-save-reopen-render and actual Claude local connection health passed. Custom-title/unsaved/Save As destination verification, broader native recovery and multi-instance cases, model-directed local sessions (especially Codex under the non-CLI constraint), and exact-revision CI remain required before a PASS. No Batch 03 authorization.
+- Representative edited-save-reopen-render, actual Claude local connection health and exact-revision CI passed for the independent audit baseline. Custom-title/unsaved/Save As destination verification, broader native recovery and multi-instance cases, model-directed local sessions, and CI on the final candidate remain required before a PASS. No Batch 03 authorization.
 
 See [verification](VERIFICATION.md), [implementation plan](IMPLEMENTATION_PLAN.md) and [known limitations](LIMITATIONS.md).
