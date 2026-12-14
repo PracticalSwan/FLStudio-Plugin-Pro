@@ -2,6 +2,7 @@ import io
 import struct
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fl_studio_mcp import fl_render, paths
@@ -44,7 +45,7 @@ def test_render_windows_stages_output_and_handles_spaces(source, monkeypatch):
         (Path(args[3][2:]) / "mix.flac").write_bytes(audio)
         return subprocess.CompletedProcess(args, 0)
 
-    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+    monkeypatch.setattr(fl_render, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(fl_render.subprocess, "run", run)
     out = source.parent / "output audio.flac"
     r = Registrar()
@@ -55,7 +56,7 @@ def test_render_windows_stages_output_and_handles_spaces(source, monkeypatch):
 
 
 def test_render_darwin_normal_exit_and_stay_open_termination(source, monkeypatch):
-    monkeypatch.setattr(fl_render.sys, "platform", "darwin")
+    monkeypatch.setattr(fl_render, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(fl_render, "_DARWIN_POLL_SEC", 0.01)
     monkeypatch.setattr(fl_render, "_DARWIN_STABLE_SEC", 0.03)
 
@@ -117,7 +118,7 @@ def test_render_darwin_normal_exit_and_stay_open_termination(source, monkeypatch
 
 @pytest.mark.parametrize("failure", ["timeout", "no_file", "process_error"])
 def test_failed_render_preserves_old_output(source, monkeypatch, failure):
-    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+    monkeypatch.setattr(fl_render, "sys", SimpleNamespace(platform="win32"))
 
     def run(args, **opts):
         if failure == "timeout":
@@ -146,7 +147,7 @@ def test_existing_destination_never_invokes_renderer(source, monkeypatch):
 
 def test_concurrent_destination_creation_preserves_new_file(source, monkeypatch):
     target = source.with_suffix(".wav")
-    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+    monkeypatch.setattr(fl_render, "sys", SimpleNamespace(platform="win32"))
 
     def run(args, **opts):
         (Path(args[3][2:]) / "mix.wav").write_bytes(_valid_wav_bytes())
@@ -159,7 +160,7 @@ def test_concurrent_destination_creation_preserves_new_file(source, monkeypatch)
 
 
 def test_invalid_render_is_not_published(source, monkeypatch):
-    monkeypatch.setattr(fl_render.sys, "platform", "win32")
+    monkeypatch.setattr(fl_render, "sys", SimpleNamespace(platform="win32"))
 
     def run(args, **opts):
         (Path(args[3][2:]) / "mix.wav").write_bytes(b"not a wave")
