@@ -9,6 +9,7 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 - Bound FLP inspection allocation to actual file size and reject changing-size reads.
 - Fixed registry-path test isolation and strict live-check result validation.
 - Added baseline qualification evidence, capability inventory and read-only CI. Qualified representative live FL Studio 26.2.1/API 45 stdio, MIDI, notes, routing, mixer, save/reopen and sample-backed audio render; documented name-only generator limitation.
+- Hardened protocol 3 correlation, recovery receipts, shared journal/memory/checkpoints, render no-clobber and native target checks. Short-lived Piano Roll requests replace indefinite legacy queues. Verified the paired scripts, native edited-save-reopen-render and Claude local stdio health on the qualification host; Batch 02 remains incomplete.
 
 ## [1.0.0] — 2026-12-10
 

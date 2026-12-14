@@ -380,7 +380,10 @@ def _run_bridge_tick():
         return
     _processing = True
     try:
-        _poll_command()
+        # Do not consume another request while a completed handler's response
+        # is waiting for publication (e.g. a Windows sharing violation).
+        if _pending_response is None:
+            _poll_command()
         if _pending_response is not None:
             try:
                 with open(RESPONSE_FILE, "w", encoding="utf-8") as response_file:
@@ -404,6 +407,8 @@ def _run_bridge_tick():
 
 def _execute(action, params):
     """Dispatch action -> result dict. Raises on error."""
+    if isinstance(action, str) and action.startswith("pianoroll."):
+        raise ValueError("Legacy Piano Roll staging disabled; use the typed Piano Roll workflow")
     h = _HANDLERS.get(action)
     if h is None:
         raise ValueError("unknown action: %s" % action)

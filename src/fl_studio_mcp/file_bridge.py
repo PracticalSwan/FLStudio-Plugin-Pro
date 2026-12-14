@@ -4,8 +4,7 @@ File-based bridge for piano roll operations.
 Works without loopMIDI / any MIDI device — the MCP server writes a request
 file that the `ComposeWithLLM.pyscript` (piano roll pyscript) picks up when
 it runs. On Windows the server runs the pyscript from the piano roll's Tools
-menu with posted window messages (`fl_windows.run_piano_roll_script`), and falls
-back to synthesising Ctrl+Alt+Y ("Run last script again"). The pyscript then
+menu with targeted window messages (`fl_windows.run_piano_roll_script`). The pyscript then
 writes a state file we read back.
 
 This complements `bridge_client.py` (commands to the MIDI controller script).
@@ -46,7 +45,7 @@ def _path(name: str) -> Path:
     return globals()[name] if name in globals() else __getattr__(name)
 
 SCRIPT_NAME = "ComposeWithLLM"
-_PENDING_HINT = f"Run {SCRIPT_NAME} on the original Piano Roll or clear the request queue first."
+_PENDING_HINT = "Inspect the original Piano Roll and clear the request queue before retrying."
 _LOCKED_QUEUE = ContextVar("piano_roll_locked_queue", default=None)
 _TARGET_ACTIONS = {
     "patterns.select", "patterns.create", "patterns.clone", "patterns.move",
@@ -209,8 +208,8 @@ def stage_and_run(actions: list[dict], wait_sec: float = 3.0,
     Explicit channel or pattern selection must succeed before queueing.
     The require_target keyword remains accepted for existing callers.
 
-    When the server triggered the script but no state came back, the queue is
-    emptied, so the edits can't run later by surprise (on the next script run).
+    Requests expire and are consumed once. Failed or uncertain triggers clear
+    the queue; a callback already in progress may still finish.
     """
     if not is_installed():
         return {
@@ -229,7 +228,7 @@ def stage_and_run(actions: list[dict], wait_sec: float = 3.0,
 
 def _stage_locked(actions, wait_sec, channel, pattern, request_path):
     from . import fl_windows
-    from .keystroke import send_hotkey_windows
+    from .bridge_client import current_workflow_identity
 
     # A legacy queue may have no target metadata. Keep it tied to its original
     # score by refusing any new selection, append or script trigger while it exists.
@@ -243,20 +242,48 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path):
 
     request_id = uuid4().hex
     clear_state()
-    _write_json(request_path, {"request_id": request_id, "actions": actions})
+    identity = current_workflow_identity()
+    target = None
+    if identity is not None and open_status is not None:
+        from .bridge_client import get_client
 
-    run = fl_windows.run_piano_roll_script(SCRIPT_NAME, _path("PR_DIR"))
-    if run["ok"]:
-        trigger = run.get("trigger", "tools_menu")
-    elif not run.get("ambiguous") and send_hotkey_windows():
-        trigger = "hotkey"
-    else:
-        trigger = None
-    state = wait_for_state(wait_sec, expected_request_id=request_id) if trigger else None
-    if not _valid_receipt(state, request_id, len(actions)):
-        state = None
-    if trigger and state is None:
-        _write_json(request_path, [])
+        client = get_client()
+        ping = client.call("meta.ping")
+        target = client.call("project.metadata")
+        if (ping.get("identity") != identity
+                or target.get("selected_channel") != open_status["channel"]
+                or (pattern is not None and target.get("selected_pattern") != pattern)):
+            return {"ok": False, "status": "unverified", "staged_actions": 0,
+                    "error": "Piano Roll target selection was not verified before dispatch"}
+    request = {"request_id": request_id, "expires_at": time.time() + min(15.0, max(1.0, wait_sec + 6.0)),
+               "actions": actions}
+    if identity is not None:
+        request["identity"] = identity
+    _write_json(request_path, request)
+
+    state = None
+    trigger = None
+    run = {}
+    try:
+        run = fl_windows.run_piano_roll_script(SCRIPT_NAME, _path("PR_DIR"))
+        if run["ok"]:
+            trigger = run.get("trigger", "tools_menu")
+            state = wait_for_state(wait_sec, expected_request_id=request_id)
+        if not _valid_receipt(state, request_id, len(actions)):
+            state = None
+        if state is not None and target is not None:
+            try:
+                ping = client.call("meta.ping")
+                observed = client.call("project.metadata")
+                if (ping.get("identity") != identity
+                        or observed.get("selected_channel") != target.get("selected_channel")
+                        or observed.get("selected_pattern") != target.get("selected_pattern")):
+                    state = None
+            except Exception:
+                state = None
+    finally:
+        if state is None:
+            _write_json(request_path, [])
 
     result = {
         "ok": state is not None and not state.get("errors"),
@@ -265,15 +292,17 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path):
         "hotkey_sent": trigger == "hotkey",
         "staged_actions": len(actions),
         "state": state,
+        "score_identity_verified": False,
+        "target_selection_verified": state is not None and target is not None,
         "note": None,
+        "status": "unknown" if state is None else "partial" if state.get("errors") else "completed",
     }
     if state and state.get("errors"):
         result["error"] = state["errors"][0]["error"]
     if trigger is None:
         result["note"] = (
-            f"Could not run {SCRIPT_NAME} ({run['reason']}). Keep the original Piano Roll open and "
-            f"run Tools > Scripts > {SCRIPT_NAME}, or press Ctrl+Alt+Y (Cmd+Opt+Y) "
-            "if it was the last script run. The edits are queued until then."
+            f"Could not run {SCRIPT_NAME} ({run.get('reason', 'unknown trigger outcome')}). "
+            "The queue was emptied. Inspect the original Piano Roll before retrying."
         )
     elif state is None:
         result["note"] = (

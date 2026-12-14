@@ -5,13 +5,14 @@ Status: target architecture; baseline imported from upstream 1.0.0. See [upstrea
 ## Minimal system
 ChatGPT -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> local stdio MCP.
 Codex/Claude/other hosts -> same local stdio MCP entry point.
+The remote connection uses a dedicated FL Studio Plugin Pro tunnel, not the CodexPro Full tunnel. Keep their connection identities, credentials, configuration and lifecycles independent. Local stdio needs neither tunnel.
 MCP -> shared typed operation registry -> FL Studio bridge / validated FLP engine / audio DSP / targeted FL Studio GUI fallback.
 Desktop control panel -> same local configuration and status operations; not a separate production engine.
 
 Prefer one existing bridge and one execution contract. Preserve upstream package layout and transport if qualified. No public listener or third-party remote tunnel; no independent hosted backend. A persistent coordinator is optional only if the existing bridge and lightweight interprocess synchronization fail measured tests.
 
 ## Current corrective implementation
-Protocol 3 binds requests to controller startup and project-load generations. The shared lock serializes MCP calls, not independent tool sequences or manual GUI actions. The controller and all clients must use matching protocol versions. See [Batch 02 status](BATCH02.md) for verified scope and unresolved gates.
+Protocol 3 binds requests to controller startup and project-load generations. The shared lock serializes MCP calls, not independent tool sequences or manual GUI actions. Durable native mutation receipts record unknown outcomes before retries; use independent readback and acknowledgement. Shared journals and memory/checkpoints protect against stale writes. Piano Roll leases expire and reject legacy staging; explicit controller-backed selections receive pre/post checks, not a direct score identity proof. The controller and all clients must use matching protocol versions. See [Batch 02 status](BATCH02.md) for verified scope and unresolved gates.
 
 ## Execution contracts
 - Discover installed FL version, edition/API, process/session identity, active project, object identities, installed plugins and units. Resolve indices fresh when their meaning can change. Mark stale/ambiguous targets rather than guessing.

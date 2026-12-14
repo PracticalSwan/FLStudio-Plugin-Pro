@@ -286,7 +286,7 @@ def test_journal_persists_across_restarts(monkeypatch, tmp_path):
     j.record("project_save", {}, result={"ok": True})
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["version"] == 1 and data["next_id"] == 4 and len(data["entries"]) == 3
-    assert not [p for p in path.parent.iterdir() if p.name != "journal.json"]  # temp file replaced
+    assert {p.name for p in path.parent.iterdir()} == {"journal.json", "journal.json.lock"}  # persistent lock; no temp files
 
     j2 = ActionJournal(persist_path=path)
     hist = j2.history()

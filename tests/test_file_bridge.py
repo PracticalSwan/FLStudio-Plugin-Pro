@@ -93,16 +93,16 @@ def test_stage_and_run_prefers_the_tools_menu(monkeypatch, tmp_path):
 def test_stage_and_run_empties_the_queue_when_the_script_did_not_answer(monkeypatch, tmp_path):
     result, queue = _staged(monkeypatch, tmp_path, menu_ok=False, hotkey=True, state=None)
     assert result["ok"] is False
-    assert result["trigger"] == "hotkey"
+    assert result["trigger"] is None
     assert queue == []
-    assert "Check the piano roll before retrying" in result["note"]
+    assert "Inspect the original Piano Roll before retrying" in result["note"]
 
 
-def test_stage_and_run_keeps_the_queue_for_a_manual_run(monkeypatch, tmp_path):
+def test_stage_and_run_discards_the_queue_after_failed_trigger(monkeypatch, tmp_path):
     result, queue = _staged(monkeypatch, tmp_path, menu_ok=False, hotkey=False, state=None)
     assert result["ok"] is False
     assert result["trigger"] is None
-    assert queue == {"request_id": result["request_id"], "actions": [{"action": "clear"}]}
+    assert queue == [] and result["status"] == "unknown"
     assert "no piano roll is open" in result["note"]
 
 
@@ -144,7 +144,7 @@ def test_explicit_audio_target_failure_does_not_queue_edit(tmp_path, monkeypatch
 ])
 def test_manual_queue_preserves_trigger_hint(tmp_path, monkeypatch, reason):
     result, queue = _staged(monkeypatch, tmp_path, menu_ok=False, hotkey=False, state=None, reason=reason)
-    assert reason in result["note"] and queue["actions"] == [{"action": "clear"}]
+    assert reason in result["note"] and queue == []
     assert ("Accessibility" in result["note"]) == ("Accessibility" in reason)
 
 
@@ -377,9 +377,9 @@ def test_direct_edit_refuses_failed_explicit_target(native_piano_roll, monkeypat
     assert native.score.notes == [original] and not file_bridge.REQUEST_FILE.exists()
 
 
-def test_pending_import_refuses_export_and_write_to_another_score(native_piano_roll, tmp_path, monkeypatch):
-    from fl_studio_mcp import bridge_client, fl_windows, keystroke, midi_io
-    from fl_studio_mcp.tools import patterns, piano_roll
+def test_failed_import_cannot_run_later_on_another_score(native_piano_roll, tmp_path, monkeypatch):
+    from fl_studio_mcp import fl_windows, keystroke, midi_io
+    from fl_studio_mcp.tools import piano_roll
 
     native, script = native_piano_roll
     score_a = native.score
@@ -403,32 +403,15 @@ def test_pending_import_refuses_export_and_write_to_another_score(native_piano_r
     load = registrar.tools["piano_roll_import_midi"]
     pending = load(str(input_path), channel=0, pattern=1, clear_first=True)
     assert not pending["ok"] and pending["staged_actions"] == 1
-    queued = file_bridge.REQUEST_FILE.read_bytes()
-    client = bridge_client.BridgeClient()
-    exchange = Mock()
-    monkeypatch.setattr(client, "_exchange", exchange)
-    monkeypatch.setattr(patterns, "get_client", lambda: client)
-    patterns.register(registrar)
-    with pytest.raises(ValueError, match="Run ComposeWithLLM.*clear the request queue"):
-        registrar.tools["pattern_select"](2)
-    with pytest.raises(ValueError, match="Run ComposeWithLLM"):
-        client.call_batch([("meta.ping", {}), ("channels.select", {"index": 1})])
-    exchange.assert_not_called()
-    export = registrar.tools["piano_roll_export_midi"]
-    for rejected in (export(str(output_path), channel=1, pattern=2),
-                     load(str(input_path), channel=1, pattern=2, clear_first=True)):
-        assert not rejected["ok"] and rejected["staged_actions"] == 0
-        assert "ComposeWithLLM" in rejected["hint"] and "clear" in rejected["hint"]
-    with pytest.raises(ValueError, match="Run ComposeWithLLM"):
-        with file_bridge.guard_piano_roll_actions(("ui.openPianoRoll",)):
-            pytest.fail("A pending edit must block opening another Piano Roll")
+    assert pending["status"] == "unknown"
+    assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
+    native.score = score_b
+    script["apply"]()
+    assert [(n.number, n.color) for n in score_a.notes] == [(55, 11)]
+    assert [(n.number, n.color) for n in score_b.notes] == [(55, 11)]
+    assert output_path.read_bytes() == b"existing destination"
     select.assert_called_once_with(0, 1)
     trigger.assert_called_once()
-    assert file_bridge.REQUEST_FILE.read_bytes() == queued
-    assert output_path.read_bytes() == b"existing destination"
-    script["apply"]()
-    assert [(n.number, n.color) for n in score_a.notes] == [(60, 5)]
-    assert [(n.number, n.color) for n in score_b.notes] == [(55, 11)]
 
 
 def test_legacy_piano_roll_actions_cannot_switch_scores_in_a_single_batch():
@@ -510,11 +493,77 @@ def test_delayed_import_state_cannot_acknowledge_next_import(native_piano_roll, 
     assert [note["midi"] for note in second["state"]["notes"]] == [70]
 
 
-def test_piano_roll_consumes_legacy_list_queue(native_piano_roll):
+def test_expired_piano_roll_request_cannot_mutate_score(native_piano_roll):
+    import time
+
+    native, script = native_piano_roll
+    before = list(native.score.notes)
+    file_bridge.REQUEST_FILE.write_text(json.dumps({
+        "request_id": "expired", "expires_at": time.time() - 1,
+        "actions": [{"action": "clear"}],
+    }))
+    script["apply"]()
+    assert native.score.notes == before
+    assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
+
+
+def test_native_piano_roll_rejects_wrong_process(native_piano_roll):
+    import os
+    import time
+
+    native, script = native_piano_roll
+    original = list(native.score.notes)
+    file_bridge.REQUEST_FILE.write_text(json.dumps({
+        "request_id": "wrong-process", "expires_at": time.time() + 3,
+        "identity": {"controller": f"{os.getpid()+1}:test", "project": 0},
+        "actions": [{"action": "clear"}],
+    }))
+    script["apply"]()
+    assert native.score.notes == original
+    receipt = file_bridge.read_state()
+    assert receipt["request_id"] == "wrong-process" and receipt["completed_actions"] == 0
+    assert "PID" in receipt["errors"][0]["error"]
+    assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
+
+
+@pytest.mark.parametrize("after_dispatch", [False, True])
+def test_piano_roll_selection_mismatch_is_not_success(native_piano_roll, monkeypatch, after_dispatch):
+    import os
+    from fl_studio_mcp import bridge_client, fl_windows
+
+    native, script = native_piano_roll
+    identity = {"controller": f"{os.getpid()}:test", "project": 0}
+    selected = {"selected_channel": 0 if after_dispatch else 1, "selected_pattern": 1}
+    class Client:
+        def call(self, action):
+            return {"identity": identity} if action == "meta.ping" else dict(selected)
+
+    monkeypatch.setattr(bridge_client, "current_workflow_identity", lambda: identity)
+    monkeypatch.setattr(bridge_client, "get_client", Client)
+    monkeypatch.setattr(file_bridge, "open_piano_roll",
+                        lambda *_: {"opened": True, "channel": 0, "pattern": 1})
+    def trigger(*_):
+        script["apply"]()
+        selected["selected_pattern"] = 2
+        return {"ok": True}
+    dispatch = Mock(side_effect=trigger)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", dispatch)
+    result = file_bridge.stage_and_run([{"action": "export_only"}], channel=0, pattern=1)
+    assert not result["ok"]
+    if after_dispatch:
+        dispatch.assert_called_once()
+        assert result["status"] == "unknown" and not result["target_selection_verified"]
+    else:
+        dispatch.assert_not_called()
+        assert result["staged_actions"] == 0
+    assert [n.number for n in native.score.notes] == [55]
+
+
+def test_piano_roll_discards_legacy_list_queue(native_piano_roll):
     _, script = native_piano_roll
     file_bridge.REQUEST_FILE.write_text(json.dumps([{"action": "add_notes", "notes": [{"midi": 70}]}]))
     script["apply"]()
-    assert [note["midi"] for note in file_bridge.read_state()["notes"]] == [55, 70]
+    assert [note["midi"] for note in file_bridge.read_state()["notes"]] == [55]
     assert "request_id" not in file_bridge.read_state()
     assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
 

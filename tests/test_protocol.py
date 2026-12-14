@@ -227,6 +227,32 @@ def test_restarted_controller_ignores_leftover_command(controller, monkeypatch):
     assert count == [True]
 
 
+def test_pending_response_is_not_replaced_by_a_new_command(controller, monkeypatch):
+    seen = []
+    blocked = {"on": True}
+
+    def open_response(path, *args, **kwargs):
+        if path == controller.RESPONSE_FILE and blocked["on"]:
+            raise PermissionError("response unavailable")
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p["n"]) or p)
+    monkeypatch.setattr(controller, "open", open_response, raising=False)
+    controller.OnInit()
+    for request_id in (100, 101):
+        controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+            request_id, {"action": "test.mark", "params": {"n": request_id}},
+            identity=controller._identity()))
+        controller.OnIdle()
+    assert seen == [100]
+    assert json.loads(controller._pending_response)["id"] == 100
+    blocked["on"] = False
+    controller.OnIdle()
+    assert seen == [100] and _read(controller.RESPONSE_FILE)["id"] == 100
+    controller.OnIdle()
+    assert seen == [100, 101] and _read(controller.RESPONSE_FILE)["id"] == 101
+
+
 def test_reentrant_tick_and_failed_response_write_do_not_repeat_handler(controller, monkeypatch):
     calls = []
     write_failures = []
@@ -345,6 +371,101 @@ def test_timed_out_command_cannot_run_later(controller, monkeypatch):
     controller.OnIdle()
     assert seen == []
     assert _read(controller.COMMAND_FILE)["batch"] == []
+
+
+def test_unknown_mutation_blocks_replay_across_clients(controller, monkeypatch):
+    seen = []
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p["n"]) or p)
+    controller.OnInit()
+    first = BridgeClient(timeout=0.08)
+    with pytest.raises(RPCError, match="execution status unknown"):
+        first.call("test.mark", n=1)
+    request_id = first.recovery_status()["request_id"]
+    assert first.recovery_status()["status"] == "unknown"
+    second = BridgeClient(timeout=0.5)
+    second._wake_sender = lambda: controller.OnIdle() or True
+    with pytest.raises(RPCError, match="reconcil"):
+        second.call("test.mark", n=1)
+    assert not seen
+    assert second.ping()["ok"]
+    assert second.recovery_status()["request_id"] == request_id
+    with pytest.raises(ValueError, match="Request ID"):
+        second.acknowledge_recovery("1")
+    second.acknowledge_recovery(request_id)
+    assert second.call("test.mark", n=2) == {"n": 2}
+    assert seen == [2]
+
+
+def test_abandoned_pending_request_is_neutralized_before_wake(controller, monkeypatch):
+    controller.OnInit()
+    seen = []
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p) or p)
+    first = BridgeClient()
+    rid = 100
+    identity = controller._identity()
+    record = {"protocol": protocol.PROTOCOL, "request_id": str(rid), "identity": identity,
+              "action": "test.mark", "batch_count": -1}
+    first._persist_operation(record, "pending", time.monotonic() + 1)
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+        rid, {"action": "test.mark", "params": {"value": 1}}, identity=identity))
+    second = BridgeClient(timeout=0.5)
+    second._wake_sender = lambda: controller.OnIdle() or True
+    assert second.ping()["ok"]
+    assert seen == []
+    assert second.recovery_status()["status"] == "unknown"
+    second.acknowledge_recovery(str(rid))
+    assert second.call("test.mark", value=2) == {"value": 2}
+    assert seen == [{"value": 2}]
+
+
+def test_applied_mutation_with_lost_response_cannot_be_replayed(controller, monkeypatch):
+    controller.OnInit()
+    seen = []
+    unavailable = {"on": True}
+
+    def open_response(path, *args, **kwargs):
+        if path == controller.RESPONSE_FILE and unavailable["on"]:
+            raise PermissionError("response temporarily locked")
+        return open(path, *args, **kwargs)
+
+    monkeypatch.setitem(controller._HANDLERS, "test.mark", lambda p: seen.append(p) or p)
+    monkeypatch.setattr(controller, "open", open_response, raising=False)
+    first = BridgeClient(timeout=0.1)
+    first._wake_sender = lambda: controller.OnIdle() or True
+    with pytest.raises(RPCError, match="execution status unknown"):
+        first.call("test.mark", value=1)
+    assert seen == [{"value": 1}]
+    rid = first.recovery_status()["request_id"]
+    second = BridgeClient(timeout=0.5)
+    second._wake_sender = lambda: controller.OnIdle() or True
+    with pytest.raises(RPCError, match="reconcil"):
+        second.call("test.mark", value=1)
+    with pytest.raises(RPCError, match="readback"):
+        second.acknowledge_recovery(rid)
+    unavailable["on"] = False
+    assert second.ping()["ok"]
+    assert seen == [{"value": 1}]
+    second.acknowledge_recovery(rid)
+    assert second.recovery_status()["status"] == "reconciled"
+
+
+def test_invalid_recovery_record_refuses_new_dispatch(controller):
+    controller.OnInit()
+    client = BridgeClient(timeout=0.1)
+    client.operation_file.write_bytes(b"{broken")
+    assert client.recovery_status()["status"] == "invalid"
+    with pytest.raises(RPCError, match="Unreadable or incompatible"):
+        client.ping()
+    assert not controller.COMMAND_FILE.exists()
+    assert client.operation_file.read_bytes() == b"{broken"
+
+
+def test_receipt_never_contains_raw_parameter_values(idle):
+    client = BridgeClient()
+    private_value = "synthetic-private-value"
+    assert client.call("test.echo", value=private_value) == {"value": private_value}
+    assert client.recovery_status()["status"] == "acknowledged"
+    assert private_value not in client.operation_file.read_text(encoding="utf-8")
 
 
 def test_live_wake_only_controller_recovers_stale_heartbeat(wake_only):

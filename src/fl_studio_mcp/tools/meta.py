@@ -18,7 +18,8 @@ from ._meta import ToolRegistrar
 
 def _midi_status() -> dict:
     try:
-        info = get_client().ping()
+        client = get_client()
+        info = client.ping()
     except Exception as e:
         return {
             "online": False,
@@ -30,6 +31,11 @@ def _midi_status() -> dict:
             ),
         }
     status = {"online": True, **info}
+    read_recovery = getattr(client, "recovery_status", None)
+    if callable(read_recovery):
+        recovery = read_recovery()
+        if isinstance(recovery, dict) and recovery.get("status") != "none":
+            status["mutation_receipt"] = recovery
     bridge_version = info.get("bridge_version")
     if bridge_version and bridge_version != __version__:
         status["update_hint"] = (
@@ -241,15 +247,25 @@ def register(
         }
 
     @tools.write("Reconnect FL Studio Bridge", idempotent=True)
-    def fl_reconnect() -> dict[str, Any]:
+    def fl_reconnect(
+        acknowledge_request_id: Annotated[
+            str | None,
+            Field(description="Exact unresolved mutation request ID as a string. Set only after independently reading back and reconciling the intended native operation; never replay an uncertain edit."),
+        ] = None,
+    ) -> dict[str, Any]:
         """Reset the controller bridge client connection and return the refreshed health status.
 
         Use after restarting FL Studio, reloading MIDI scripts, or recovering from a bridge
         timeout; prefer `fl_ping` for a read-only connectivity check without resetting handles.
         Rediscovers external MIDI destinations, keeps the macOS virtual input connected, and re-pings FL Studio.
-        returns `online=False` with a setup hint if FL Studio is still unreachable.
+        Returns `online=False` with a setup hint if FL Studio is still unreachable.
+        Acknowledge an unresolved request only after checking the actual native state.
+        This clears the recovery block; it does not certify the prior operation succeeded.
         """
-        get_client().reconnect()
+        client = get_client()
+        client.reconnect()
+        if acknowledge_request_id is not None:
+            client.acknowledge_recovery(acknowledge_request_id)
         return _midi_status()
 
     @tools.read("Get FL Studio Bridge Details")

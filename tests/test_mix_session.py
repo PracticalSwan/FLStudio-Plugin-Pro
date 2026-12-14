@@ -218,3 +218,44 @@ def test_delete_and_prune_checkpoints(mixer):
         ms.delete("manual-keep")
     with pytest.raises(ValueError):
         ms.prune(keep=-1)
+
+
+@pytest.mark.parametrize("row", [
+    {"ok": "true", "result": {}},
+    {"ok": True, "result": {"ok": "false"}},
+    {"ok": True, "result": {"ok": True, "status": "pending"}},
+    {"ok": True, "result": []},
+    {"ok": True},
+])
+def test_checkpoint_rejects_invalid_or_incomplete_batch_receipts(row):
+    class Client:
+        def call_batch(self, actions):
+            return [row]
+
+    with pytest.raises(ValueError):
+        list(ms._actions(Client(), [("mixer.setPan", {"track": 1, "pan": 0.5})]))
+
+
+def test_restore_never_applies_other_edits_when_channel_identity_mismatches(mixer):
+    ms.save("Before", channel_indices=[0])
+    mixer.track["pan"] = -0.5
+    mixer.channels[0]["name"] = "Different channel"
+    result = ms.restore("Before")
+    assert not result["ok"]
+    assert mixer.writes == [] and mixer.track["pan"] == -0.5
+
+
+def test_checkpoint_generation_mismatch_never_mutates_same_title_project(mixer, monkeypatch):
+    identity = {"controller": "test-controller", "project": 3}
+    monkeypatch.setattr(ms, "current_workflow_identity", lambda: dict(identity))
+    ms.save("Before")
+    identity["project"] = 4
+    mixer.track["pan"] = -0.5
+    result = ms.restore("Before")
+    assert not result["ok"] and mixer.writes == []
+
+
+def test_checkpoint_listing_tolerates_non_object_json(mixer, tmp_path):
+    saved = ms.save("Valid")
+    (tmp_path / "array.json").write_text("[]", encoding="utf-8")
+    assert ms.list_saved() == {"checkpoints": [saved]}

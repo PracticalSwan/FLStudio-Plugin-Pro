@@ -2,12 +2,12 @@
 
 Open-source MCP integration for agent-driven music production in FL Studio.
 
-**Status:** Batch 01 representative qualification is complete; Batch 02 corrective work is in progress. Not a supported release. Protocol 3 development requires matching server and controller scripts; do not mix protocol 2 and 3 installations.
+**Status:** Batch 01 representative qualification is complete; Batch 02 corrective work is in progress. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for current evidence and open gates.
 
 ## Planned features
 
 - Compose, arrange, design sounds, edit audio, mix, master and render in FL Studio.
-- Connect ChatGPT through OpenAI Secure MCP Tunnel; connect Codex, Claude and other compatible clients through local stdio.
+- Connect ChatGPT through a dedicated OpenAI Secure MCP Tunnel; connect Codex, Claude and other compatible clients through local stdio.
 - Use native FL Studio APIs, verified audio processing and targeted GUI fallbacks.
 - Provide research-backed production skills and a desktop control panel.
 - Protect projects, credentials and privacy without unnecessary approval prompts.

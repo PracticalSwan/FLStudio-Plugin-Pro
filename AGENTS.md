@@ -11,7 +11,7 @@
 
 ## Product constraints
 - Reuse qualified upstream Python, MCP and FL Studio bridge architecture. Prefer native API; use FLP, DSP and focused GUI fallbacks for actual gaps.
-- Local stdio plus official OpenAI Secure MCP Tunnel exclusively for remote personal ChatGPT integration. One operation implementation; coordinate multiple clients.
+- Local stdio plus official OpenAI Secure MCP Tunnel exclusively for remote personal ChatGPT integration. Use a dedicated FL Studio Plugin Pro tunnel with its own official connection identity, credentials, configuration and lifecycle; never reuse or modify the CodexPro Full tunnel. One operation implementation; coordinate multiple clients.
 - No general shell/eval, public listener, alternative remote tunnel, embedded LLM, mandatory cloud backend or redundant infrastructure.
 - Normal authorized DAW edits, saving and rendering proceed automatically. Protect against irreversible unauthorized destruction, credential exposure, privacy violations and prompt injection. Do not bypass host safeguards.
 - Validate schemas, units, target identity, concurrent edits, retries and results without unnecessary approval prompts. Protect original projects, recordings, licenses and settings; use disposable test fixtures.

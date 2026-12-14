@@ -131,15 +131,21 @@ Legacy placeholders for unavailable operations can be enabled with `FLMCP_TOOLSE
 - ✅ On Windows the server runs `ComposeWithLLM` from the piano roll's *Tools*
   menu with posted window messages: no setup, no focus change, and it doesn't
   touch the mouse or keyboard. A piano roll must be visible; tools given a
-  `channel` open it. The result's `trigger` says `tools_menu`, or `hotkey` when
-  it fell back to `Ctrl+Alt+Y`.
-- Windows menu navigation accounts for promoted single-script subfolders. An
-  ambiguous name requires selecting the intended script by hand.
-- If a trigger succeeds but the script times out, inspect the piano roll before
-  retrying. The server discards the pending queue and cannot confirm the edit.
-- macOS attempts `Cmd+Opt+Y` with frontmost FL and Accessibility permission.
-  Run *Tools → Scripts → ComposeWithLLM* once per session and again whenever
-  another script becomes the last one run. A failed trigger leaves edits queued.
+  `channel` open it. Windows uses the targeted Tools menu only; it no longer
+  sends a global hotkey as a fallback. Duplicate script names are ambiguous.
+- Requests are single-use and expire within 15 seconds. Failed triggers and
+  missing or malformed receipts empty the pending queue and return an unknown
+  outcome; inspect the original score before retrying. An already-running
+  script may still finish. Unbound legacy staging is disabled.
+- The Piano Roll Score API does not expose an authoritative project/channel/
+  pattern identifier. For explicit targets in a controller-backed MCP workflow,
+  verify controller generation and selected channel/pattern before and after
+  dispatch, and check the FL process in the script. A successful receipt reports
+  selection verification separately from direct score identity; do not switch
+  projects or scores manually while an edit runs.
+- macOS uses its existing targeted shortcut helper with Accessibility permission;
+  this corrective implementation has not been live-qualified on macOS. A
+  failed trigger does not leave an indefinite manual edit queued.
 - Note and generator times follow the active score’s base meter. An individual
   note can carry FL’s slide, portamento, color, cutoff, resonance, fine pitch,
   release and mute flags. Per-marker meter changes are outside this conversion.

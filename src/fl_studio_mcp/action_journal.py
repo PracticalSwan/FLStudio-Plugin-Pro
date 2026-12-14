@@ -21,7 +21,9 @@ import json
 import logging
 import os
 import tempfile
+import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +31,8 @@ from threading import Lock
 from typing import Any
 
 from . import mix_session
-from .bridge_client import get_client
+from .bridge_client import _process_lock, current_workflow_identity, get_client
+from .protocol import valid_identity
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +148,7 @@ class JournalEntry:
     note: str | None = None
     from_prior_session: bool = False
     status: str = "completed"
+    identity: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -165,6 +169,8 @@ class JournalEntry:
             out["error"] = self.error
         if self.note:
             out["note"] = self.note
+        if self.identity is not None:
+            out["identity"] = dict(self.identity)
         if self.from_prior_session:
             out["from_prior_session"] = True
         return out
@@ -214,6 +220,9 @@ class JournalEntry:
             return None
         if data["ok"] != (status == "completed"):
             return None
+        identity = data.get("identity")
+        if identity is not None and not valid_identity(identity):
+            return None
         return cls(
             id=entry_id,
             timestamp=str(data.get("timestamp") or ""),
@@ -221,6 +230,7 @@ class JournalEntry:
             args=args if isinstance(args, dict) else {},
             ok=data["ok"],
             status=status,
+            identity=identity,
             strategy=strategy,
             checkpoint=checkpoint,
             inverse=parsed_inverse,
@@ -230,17 +240,58 @@ class JournalEntry:
         )
 
 
-def _summarize_args(args: dict[str, Any]) -> dict[str, Any]:
-    """Keep journal memory bounded when large note lists are passed."""
-    compact: dict[str, Any] = {}
-    for key, value in args.items():
-        if isinstance(value, list) and len(value) > 20:
-            compact[key] = {"_summary": f"list({len(value)} items)"}
-        elif isinstance(value, str) and len(value) > 500:
-            compact[key] = value[:500] + f"...({len(value)} chars)"
-        else:
-            compact[key] = value
-    return compact
+_CREDENTIAL_FIELDS = frozenset({
+    "apikey", "authorization", "accesstoken", "refreshtoken", "token",
+    "password", "passwd", "clientsecret", "secret", "privatekey", "credential", "credentials",
+})
+
+
+def _summarize_args(args: dict[str, Any], secrets: set[str] | None = None) -> dict[str, Any]:
+    """Bound nested journal data and omit explicitly named credential fields."""
+    secrets = secrets if secrets is not None else set()
+
+    def collect(value, depth=0):
+        if depth >= 32:
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                normalized = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+                if normalized in _CREDENTIAL_FIELDS and isinstance(item, str) and item:
+                    secrets.add(item)
+                else:
+                    collect(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item, depth + 1)
+
+    def summarize(value, depth=0):
+        if depth >= 16:
+            return {"_summary": "nested data"}
+        if isinstance(value, dict):
+            compact = {}
+            for key, item in value.items():
+                normalized = "".join(ch for ch in str(key).casefold() if ch.isalnum())
+                compact[key] = "[redacted]" if normalized in _CREDENTIAL_FIELDS else summarize(item, depth + 1)
+            return compact
+        if isinstance(value, list):
+            if len(value) > 20:
+                return {"_summary": f"list({len(value)} items)"}
+            return [summarize(item, depth + 1) for item in value]
+        if isinstance(value, str):
+            value = _redact_text(value, secrets)
+            if len(value) > 500:
+                return value[:500] + f"...({len(value)} chars)"
+        return value
+
+    collect(args)
+    return summarize(args)
+
+
+def _redact_text(value: str | None, secrets: set[str]) -> str | None:
+    if value is not None:
+        for secret in sorted(secrets, key=len, reverse=True):
+            value = value.replace(secret, "[redacted]")
+    return value
 
 
 def _extract_strategy(
@@ -391,6 +442,7 @@ class ActionJournal:
         self._lock = Lock()
         self._entries: deque[JournalEntry] = deque(maxlen=max(1, max_entries))
         self._next_id = 1
+        self._pending: deque[JournalEntry] = deque(maxlen=self._entries.maxlen)
         self._read_only_tools: set[str] = set()
         self._persist_path = _resolve_persist_path(persist_path) if persist else None
         self.quarantined_path: Path | None = None
@@ -399,7 +451,8 @@ class ActionJournal:
         self._load_failed = False
         self._load_error: str | None = None
         if self._persist_path is not None:
-            self._load()
+            with self._store():
+                pass
 
     @property
     def persist_path(self) -> Path | None:
@@ -421,15 +474,21 @@ class ActionJournal:
             return None
         except UnicodeDecodeError:
             self.quarantined_path = _quarantine(path, "not UTF-8")
+            if self.quarantined_path is None:
+                raise OSError("Corrupt journal could not be preserved")
             return None
         try:
             data = json.loads(raw)
         except ValueError as exc:
             self.quarantined_path = _quarantine(path, f"invalid JSON: {exc}")
+            if self.quarantined_path is None:
+                raise OSError("Corrupt journal could not be preserved") from exc
             return None
         rows = data.get("entries") if isinstance(data, dict) else data
         if not isinstance(rows, list):
             self.quarantined_path = _quarantine(path, "no entries list")
+            if self.quarantined_path is None:
+                raise OSError("Corrupt journal could not be preserved")
             return None
         entries = [e for e in (JournalEntry.from_json(row) for row in rows) if e is not None]
         for entry in entries:
@@ -443,57 +502,66 @@ class ActionJournal:
             next_id = stored_next
         return entries, next_id
 
-    def _load(self) -> None:
+    @contextmanager
+    def _store(self):
+        """Serialize refresh and write across independent journal instances."""
+        with self._lock:
+            path = self._persist_path
+            if path is None:
+                yield True
+                return
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                lock = _process_lock(path.with_name(path.name + ".lock"), time.monotonic() + 5)
+                lock.__enter__()
+            except (OSError, TimeoutError) as exc:
+                self._load_failed = True
+                self._load_error = str(exc)
+                yield False
+                return
+            try:
+                yield self._refresh_locked()
+            finally:
+                lock.__exit__(None, None, None)
+
+    def _refresh_locked(self) -> bool:
         try:
             loaded = self._read_persisted()
         except OSError as exc:
-            log.warning("Could not read action journal %s (%s); it will not be overwritten until it can be read",
-                        self._persist_path, exc)
             self._load_failed = True
             self._load_error = str(exc) or type(exc).__name__
-            return
-        if loaded is None:
-            return
-        entries, next_id = loaded
-        with self._lock:
-            self._entries.extend(entries)
-            self._next_id = next_id
-
-    def _recover_failed_load_locked(self) -> bool:
-        """After a failed initial read, merge the persisted history back in. True when saving is safe.
-
-        Call with `self._lock` held. This session's entries keep their order and are
-        renumbered after the persisted ones, so ids stay unique across sessions.
-        """
-        try:
-            loaded = self._read_persisted()
-        except OSError as exc:
-            self._load_error = str(exc) or type(exc).__name__
+            log.warning("Journal refresh failed; existing history left untouched: %s", exc)
             return False
         self._load_failed = False
         self._load_error = None
-        if loaded is None:
-            return True
-        prior, prior_next = loaded
-        current = list(self._entries)
-        offset = max(0, prior_next - min((e.id for e in current), default=prior_next))
-        for entry in current:
-            entry.id += offset
-        self._next_id = max(self._next_id + offset, prior_next)
+        prior, next_id = loaded or ([], 1)
+        # Keep local session ownership only for the exact persisted row. Other
+        # clients' edits or a replacement row cannot acquire local rollback authority.
+        local = {e.id: e for e in self._entries if not e.from_prior_session}
+        for i, entry in enumerate(prior):
+            previous = local.get(entry.id)
+            if previous is not None:
+                left, right = previous.to_json(), entry.to_json()
+                left.pop("from_prior_session", None)
+                right.pop("from_prior_session", None)
+                if left == right:
+                    prior[i] = previous
         self._entries.clear()
-        self._entries.extend(prior + current)
-        log.info("Merged %d persisted action journal entries after an earlier read failure", len(prior))
+        self._entries.extend(prior)
+        for entry in self._pending:
+            entry.id = next_id
+            next_id += 1
+            self._entries.append(entry)
+        self._next_id = next_id
         return True
 
-    def _save_locked(self) -> None:
-        """Write the journal atomically. Call with `self._lock` held; never raises."""
+    def _save_locked(self) -> bool:
+        """Publish a fresh snapshot while both locks are held."""
         path = self._persist_path
         if path is None:
-            return
-        if self._load_failed and not self._recover_failed_load_locked():
-            log.warning("Not saving action journal %s: the existing file still can't be read (%s), "
-                        "and writing now would replace its history", path, self._load_error)
-            return
+            return True
+        if self._load_failed:
+            return False
         payload = {
             "version": JOURNAL_FILE_VERSION,
             "next_id": self._next_id,
@@ -510,8 +578,11 @@ class ActionJournal:
                 os.fsync(handle.fileno())
             os.replace(tmp_name, path)
             tmp_name = None
+            self._pending.clear()
+            return True
         except (OSError, TypeError, ValueError) as exc:
             log.warning("Could not save action journal to %s: %s", path, exc)
+            return False
         finally:
             if tmp_name is not None:
                 try:
@@ -554,6 +625,8 @@ class ActionJournal:
                 effective_ok = False
                 effective_err = effective_err or detail
         status = incomplete_status(result, batch=tool == "fl_batch")
+        if status is None and isinstance(error, str) and "execution status unknown" in error.lower():
+            status = "unknown"
         if status is not None:
             effective_ok = False
             strategy, checkpoint, inverse, note = (
@@ -561,23 +634,29 @@ class ActionJournal:
         else:
             status = "completed" if effective_ok else "failed"
             strategy, checkpoint, inverse, note = _extract_strategy(tool, safe_args, result, effective_ok)
-        with self._lock:
+        secrets: set[str] = set()
+        summarized_args = _summarize_args(safe_args, secrets)
+        with self._store() as ready:
             entry = JournalEntry(
                 id=self._next_id,
                 timestamp=datetime.now(timezone.utc).isoformat(),
                 tool=tool,
-                args=_summarize_args(safe_args),
+                args=summarized_args,
                 ok=effective_ok,
                 status=status,
+                identity=current_workflow_identity(),
                 strategy=strategy,
                 checkpoint=checkpoint,
                 inverse=inverse,
-                error=effective_err,
+                error=_redact_text(effective_err, secrets),
                 note=note,
             )
             self._next_id += 1
             self._entries.append(entry)
-            self._save_locked()
+            if self._persist_path is not None:
+                self._pending.append(entry)
+            if ready:
+                self._save_locked()
             return entry
 
     def history(
@@ -591,7 +670,7 @@ class ActionJournal:
         if limit < 1:
             raise ValueError("limit must be at least 1")
         prefix = (tool_prefix or "").strip().lower()
-        with self._lock:
+        with self._store() as ready:
             rows = list(reversed(self._entries))
             total = len(self._entries)
         filtered = []
@@ -617,25 +696,37 @@ class ActionJournal:
             "rollbackable_count": rollbackable,
             "returned": len(filtered),
             "entries": filtered,
+            "persistence_current": ready and not self._pending,
         }
 
     def clear(self) -> int:
-        """Drop every entry, including the persisted history (even one that couldn't be read)."""
-        with self._lock:
+        """Drop journal history only after a successful fresh read."""
+        with self._store() as ready:
+            if not ready:
+                raise OSError("Cannot clear an unreadable journal")
             count = len(self._entries)
+            old_entries, old_pending = list(self._entries), list(self._pending)
             self._entries.clear()
-            self._load_failed = False
-            self._save_locked()
+            self._pending.clear()
+            if not self._save_locked():
+                self._entries.extend(old_entries)
+                self._pending.extend(old_pending)
+                raise OSError("Journal clear could not be persisted")
             return count
 
     def mark_rolled_back(self, entry_id: int) -> bool:
         """Flag one entry as rolled back (persisted). False when the id isn't journaled."""
-        with self._lock:
+        with self._store() as ready:
+            if not ready:
+                return False
             for entry in self._entries:
                 if entry.id == entry_id:
+                    previous = entry.rolled_back
                     entry.rolled_back = True
-                    self._save_locked()
-                    return True
+                    if self._save_locked():
+                        return True
+                    entry.rolled_back = previous
+                    return False
         return False
 
     def rollback(
@@ -666,18 +757,28 @@ class ActionJournal:
         so restarting the server and opening a different FL project cannot silently
         apply track-indexed inverses or checkpoints to the wrong project.
         """
+        with self._store() as ready:
+            if not ready or self._pending:
+                return {"ok": False, "error": "Journal persistence is uncertain; reconcile before rollback"}
+            return self._rollback_locked(
+                steps=steps, entry_id=entry_id, dry_run=dry_run,
+                allow_fl_undo=allow_fl_undo, allow_global_undo=allow_global_undo,
+                allow_prior_session=allow_prior_session, skip_blocked=skip_blocked,
+            )
+
+    def _rollback_locked(self, *, steps, entry_id, dry_run, allow_fl_undo,
+                         allow_global_undo, allow_prior_session, skip_blocked):
         if steps is not None and entry_id is not None:
             raise ValueError("Specify either steps or entry_id, not both")
         if entry_id is None:
             steps = 1 if steps is None else steps
             if steps < 1:
                 raise ValueError("steps must be at least 1")
-        with self._lock:
-            candidates = [
-                e for e in reversed(self._entries)
-                if not e.rolled_back and e.strategy != "noop" and (
-                    e.ok or e.strategy == "checkpoint" or e.status in ("pending", "partial", "unknown"))
-            ]
+        candidates = [
+            e for e in reversed(self._entries)
+            if not e.rolled_back and e.strategy != "noop" and (
+                e.ok or e.strategy == "checkpoint" or e.status in ("pending", "partial", "unknown"))
+        ]
         if entry_id is not None:
             targets: list[JournalEntry] = []
             found = False
@@ -756,30 +857,55 @@ class ActionJournal:
                 results.append(skipped)
                 skipped_ids.append(entry.id)
                 all_ok = False
-                if not skip_blocked:
+                if not skip_blocked or entry.status in ("unknown", "partial", "pending"):
                     stopped_at = entry.id
                     break
                 continue
             try:
-                if entry.strategy == "checkpoint" and entry.checkpoint:
+                if entry.identity is not None:
+                    client = client or get_client()
+                    current = client.call("meta.ping")
+                    if (not isinstance(current, dict) or current.get("identity") != entry.identity
+                            or current.get("project_state") != "ready"):
+                        raise RuntimeError("Journal entry belongs to a different controller/project generation")
+                # Persist an unknown outcome before invoking a potentially
+                # non-idempotent inverse. A crash cannot make it retryable.
+                previous = (entry.ok, entry.status, entry.strategy, entry.note)
+                strategy = entry.strategy
+                entry.ok, entry.status, entry.strategy = False, "unknown", "manual"
+                entry.note = "Rollback dispatched or interrupted; verify the native state before further undo."
+                if not self._save_locked():
+                    entry.ok, entry.status, entry.strategy, entry.note = previous
+                    raise OSError("Could not persist rollback intent; no undo dispatched")
+                if strategy == "checkpoint" and entry.checkpoint:
                     outcome = mix_session.restore(entry.checkpoint, dry_run=False)
-                    step_ok = bool(outcome.get("ok"))
-                elif entry.strategy == "inverse" and entry.inverse:
+                    step_ok = isinstance(outcome, dict) and outcome.get("ok") is True
+                elif strategy == "inverse" and entry.inverse:
                     client = client or get_client()
                     act, params = entry.inverse
                     outcome = client.call(act, **params)
-                    step_ok = not (isinstance(outcome, dict) and outcome.get("ok") is False)
-                elif entry.strategy == "fl_undo" and global_undo_ok:
+                    step_ok = isinstance(outcome, dict) and outcome.get("ok", True) is True
+                elif strategy == "fl_undo" and global_undo_ok:
                     client = client or get_client()
                     outcome = client.call("project.undo")
-                    step_ok = not (isinstance(outcome, dict) and outcome.get("ok") is False)
+                    step_ok = isinstance(outcome, dict) and outcome.get("ok", True) is True
                 else:
                     raise RuntimeError(f"Entry {entry.id} has no usable {entry.strategy} data")
+                from .protocol import incomplete_status
+                step_ok = step_ok and incomplete_status(outcome) is None
                 if step_ok:
-                    self.mark_rolled_back(entry.id)
+                    uncertain = (entry.ok, entry.status, entry.strategy, entry.note)
+                    entry.ok, entry.status, entry.strategy, entry.note = previous
+                    entry.rolled_back = True
+                    if not self._save_locked():
+                        entry.rolled_back = False
+                        entry.ok, entry.status, entry.strategy, entry.note = uncertain
+                        raise RuntimeError("Undo dispatched but journal persistence could not be verified")
                 else:
                     all_ok = False
                 results.append({**step_info, "ok": step_ok, "result": outcome})
+                if not step_ok:
+                    break
             except Exception as exc:
                 all_ok = False
                 results.append({**step_info, "ok": False, "error": str(exc)})

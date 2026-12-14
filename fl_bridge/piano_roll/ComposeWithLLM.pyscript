@@ -22,8 +22,10 @@ Supported actions:
 
 import flpianoroll as flp
 import json
+import math
 import os
 import random
+import time
 
 
 def _script_dir():
@@ -315,23 +317,44 @@ def _dispatch(req):
 
 def _process_queue():
     request_id = None
+    content = None
     try:
         with open(REQUEST, "r+", encoding="utf-8") as f:
-            content = json.load(f)
-            if isinstance(content, dict):
-                if "actions" in content:
-                    request_id = content.get("request_id")
-                    content = content["actions"]
-                else:
-                    content = [content]  # legacy single-action request
-            if not isinstance(content, list) or (not content and request_id is None):
+            envelope = json.load(f)
+            if envelope == []:
                 return
-            # Consume this file before editing. A timed-out callback must never
-            # reopen the path and erase a later request.
+            # Consume before editing; never reopen a later request.
             f.seek(0)
             f.write("[]")
             f.truncate()
-    except Exception:
+        if not isinstance(envelope, dict):
+            return
+        request_id = envelope.get("request_id")
+        expiry = envelope.get("expires_at")
+        identity = envelope.get("identity")
+        content = envelope.get("actions")
+        if not isinstance(request_id, str) or not request_id or not isinstance(content, list) or not content:
+            return
+        if (type(expiry) not in (int, float) or not math.isfinite(expiry)
+                or not time.time() <= expiry <= time.time() + 15.0):
+            raise ValueError("Piano Roll request expired or invalid expiry")
+        if any(not isinstance(item, dict) for item in content):
+            raise ValueError("Invalid Piano Roll action")
+        # FL's embedded Piano Roll interpreter cannot read the Hardware
+        # directory. The host verifies controller generation and selection
+        # before and after dispatch. Within the script, bind the lease to
+        # the same native FL process when the host supplies its identity.
+        if identity is not None:
+            if not isinstance(identity, dict) or not isinstance(identity.get("controller"), str):
+                raise ValueError("Invalid Piano Roll controller identity")
+            expected_pid = int(identity["controller"].split(":", 1)[0])
+            if expected_pid != os.getpid():
+                raise ValueError("Piano Roll PID does not match the controller PID")
+    except Exception as exc:
+        if isinstance(request_id, str) and isinstance(content, list) and content:
+            return {"request_id": request_id, "applied_count": 0, "action_count": len(content),
+                    "completed_actions": 0, "errors": [{"index": 0, "action": None,
+                    "error": str(exc)}]}
         return
     action_state = {"applied_count": 0, "errors": [], "action_count": len(content),
                     "completed_actions": 0}
@@ -339,6 +362,8 @@ def _process_queue():
         action_state["request_id"] = request_id
     for index, req in enumerate(content):
         try:
+            if time.time() > expiry:
+                raise ValueError("Piano Roll request expired before action")
             result = _dispatch(req)
             if result:
                 action_state.update(result)

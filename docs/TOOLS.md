@@ -32,7 +32,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | Tool | Parameters | Kind | Description |
 | --- | --- | --- | --- |
 | `fl_ping` |  | read | Check FL Studio MIDI bridge connectivity and piano-roll script availability. |
-| `fl_reconnect` |  | write | Reset the controller bridge client connection and return the refreshed health status. |
+| `fl_reconnect` | acknowledge_request_id? | write | Reset the controller bridge client connection and return the refreshed health status. |
 | `fl_bridge_info` |  | read | Retrieve detailed runtime metadata from the live FL Studio MIDI bridge. |
 | `fl_call_raw` | action, params? | write ⚠ | Invoke a low-level FL Studio MIDI bridge action with its native parameters. |
 | `fl_batch` | actions | write ⚠ | Execute 1 to 32 ordered FL Studio bridge actions in a single MIDI wake tick. |

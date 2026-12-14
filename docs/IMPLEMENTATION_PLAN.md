@@ -44,7 +44,7 @@
 **Gate:** actual local client sessions and repeatable state changes; no cross-client collisions or false successes; prior baseline passes.
 
 ## Batch 03 — Secure MCP Tunnel
-- [ ] Verify official current OpenAI tunnel-client installation, account/workspace eligibility and private personal-plugin configuration. Use official stdio forwarding; no alternate remote endpoint or public listener.
+- [ ] Verify official current OpenAI tunnel-client installation, account/workspace eligibility and private personal-plugin configuration. Provision a new dedicated FL Studio Plugin Pro tunnel, separate from CodexPro Full. Use independent official connection identity, protected credentials, configuration and lifecycle. Do not reuse, alter or restart the CodexPro Full tunnel. Use official stdio forwarding; no alternate remote endpoint or public listener.
 - [ ] Configure only with owner-authorized credentials through protected official workflow; never echo tokens. Verify correct server identity, tool discovery and error schema through actual ChatGPT.
 - [ ] Test remote read/write/render or representative edits, simultaneous local/remote calls, disconnect during mutation, reconnect and cancellation; ensure no duplicate changes, unexpected external audio transfer or credential leakage.
 - [ ] Document verified setup and explicit platform/client limitations; local stdio must remain independent.

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import errno
+import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -46,6 +48,24 @@ WAKE_RETRY_INTERVAL = 0.10
 AUTOMATION_WAKE_INTERVAL = 0.02
 AUTOMATION_START_GRACE = 1.0  # arming settle time plus one heartbeat interval
 IDLE_OBSERVATION_WINDOW = 1.25
+# Only native operations verified not to change the project may run while a
+# prior mutation has an unknown outcome. Unclassified actions fail closed.
+_RECOVERY_READS = frozenset({
+    "meta.ping", "meta.info", "meta.introspect", "project.metadata", "project.snapshot",
+    "project.loadStatus", "project.changedFlag", "project.undoHistory", "project.version",
+    "transport.status", "transport.length", "transport.recordingOptions",
+    "patterns.count", "patterns.current", "patterns.list", "patterns.findByName",
+    "channels.count", "channels.info", "channels.all", "channels.selected",
+    "channels.getSwing", "mixer.count", "mixer.trackInfo", "mixer.allTracks",
+    "mixer.fxSlots", "mixer.getEQ", "mixer.peaks", "mixer.snapshot", "mixer.checkpointTrack",
+    "plugins.isValid", "plugins.name", "plugins.paramCount", "plugins.params",
+    "plugins.getParam", "plugins.findParam", "plugins.listMixerTrack", "plugins.presetCount",
+    "playlist.trackCount", "playlist.trackInfo", "playlist.allTracks", "playlist.listMarkers",
+    "arrangement.current", "arrangement.selectionStatus", "arrangement.playTime",
+    "ui.focusedWindow",
+})
+_OPERATION_STATES = ("pending", "unknown", "acknowledged", "failed", "reconciled")
+
 UNAVAILABLE = (
     "bridge unavailable: FL Studio not running or fLMCP Bridge script not enabled"
     " — see fl_ping / docs"
@@ -53,6 +73,13 @@ UNAVAILABLE = (
 
 _request_lock = threading.Lock()
 _workflow_identity: ContextVar[dict | None] = ContextVar("flmcp_workflow_identity", default=None)
+
+
+def current_workflow_identity() -> dict[str, Any] | None:
+    """Return a copy of the controller/project pinned by this MCP workflow."""
+    scope = _workflow_identity.get()
+    identity = scope.get("identity") if scope is not None else None
+    return dict(identity) if valid_identity(identity) else None
 
 
 def _read_object(path: Path) -> dict[str, Any]:
@@ -178,6 +205,7 @@ class BridgeClient:
         self.command_file = self.bridge_dir / COMMAND_NAME
         self.response_file = self.bridge_dir / RESPONSE_NAME
         self.heartbeat_file = self.bridge_dir / HEARTBEAT_NAME
+        self.operation_file = self.bridge_dir / "mcp_operation.json"
         self._last_id = 0
         self._pump_lock = threading.Lock()
         self._pump_until = 0.0
@@ -274,16 +302,22 @@ class BridgeClient:
         return self._last_id
 
     def _write_command(self, body: bytes, deadline: float) -> None:
+        self._write_wire(self.command_file, body, deadline)
+
+    def _write_wire(self, target: Path, body: bytes, deadline: float, *, durable=False) -> None:
         deadline = min(deadline, time.monotonic() + 1.5)
         temporary = None
         try:
-            with NamedTemporaryFile(dir=self.bridge_dir, prefix="mcp_command.", suffix=".tmp",
+            with NamedTemporaryFile(dir=self.bridge_dir, prefix=target.stem + ".", suffix=".tmp",
                                     delete=False) as output:
                 temporary = Path(output.name)
                 output.write(body)
+                if durable:
+                    output.flush()
+                    os.fsync(output.fileno())
             while True:
                 try:
-                    os.replace(temporary, self.command_file)
+                    os.replace(temporary, target)
                     return
                 except PermissionError:
                     # Windows can deny replace while the controller has the file open.
@@ -296,6 +330,87 @@ class BridgeClient:
                     temporary.unlink(missing_ok=True)
                 except OSError:
                     log.debug("could not remove bridge temporary file", exc_info=True)
+
+    def recovery_status(self) -> dict[str, Any]:
+        """Read the latest local native-mutation receipt; never dispatch or replay."""
+        if not os.path.lexists(self.operation_file):
+            return {"status": "none"}
+        record = _read_object(self.operation_file)
+        rid = record.get("request_id")
+        if (type(record.get("protocol")) is not int or record["protocol"] != PROTOCOL
+                or not isinstance(rid, str) or re.fullmatch(r"[1-9][0-9]{0,31}", rid) is None
+                or not valid_identity(record.get("identity"))
+                or record.get("status") not in _OPERATION_STATES
+                or not isinstance(record.get("action"), str)
+                or type(record.get("batch_count")) is not int
+                or not -1 <= record["batch_count"] <= MAX_BATCH_ACTIONS):
+            return {"status": "invalid", "error": "Unreadable or incompatible mutation receipt"}
+        return {key: record[key] for key in (
+            "protocol", "request_id", "identity", "status", "action", "batch_count"
+        )} | ({"receipt_observed": True} if record.get("receipt_observed") is True else {})
+
+    def _persist_operation(self, record, status, deadline):
+        updated = {**record, "status": status}
+        self._write_wire(self.operation_file, json.dumps(updated, allow_nan=False).encode("utf-8"),
+                         deadline, durable=True)
+        record.update(updated)
+
+    def _prepare_recovery(self, deadline):
+        """Under the command lock, neutralize an abandoned unconsumed request."""
+        record = self.recovery_status()
+        if record["status"] == "invalid":
+            raise RPCError("recovery", record["error"])
+        if record["status"] not in ("pending", "unknown"):
+            return record
+        rid = int(record["request_id"])
+        identity = record["identity"]
+        response = _read_object(self.response_file)
+        observed_before = record.get("receipt_observed") is True
+        if (type(response.get("id")) is int and response["id"] == rid and response.get("identity") == identity
+                and response.get("protocol") == PROTOCOL):
+            if record["batch_count"] == -1:
+                valid = valid_response_record(response)
+            else:
+                rows = response.get("results")
+                valid = (response.get("ok") is True and isinstance(rows, list)
+                         and len(rows) == record["batch_count"]
+                         and all(valid_response_record(row) for row in rows))
+            if valid:
+                record["receipt_observed"] = True
+        command = _read_object(self.command_file)
+        if not command and os.path.lexists(self.command_file):
+            raise RPCError("recovery", "Cannot inspect the previously published command")
+        if (type(command.get("id")) is int and command["id"] == rid and command.get("identity") == identity
+                and command.get("batch") != []):
+            self._write_command(encode_command(rid, {"batch": []}, identity=identity), deadline)
+        # Receipt publication is not proof of the intended native postcondition.
+        # A caller that lost its response must reconcile before another mutation.
+        if record["status"] == "pending" or (record.get("receipt_observed") is True and not observed_before):
+            self._persist_operation(record, "unknown", deadline)
+        return record
+
+    def acknowledge_recovery(self, request_id: str) -> dict[str, Any]:
+        """Explicitly acknowledge a reconciled operation after independent readback."""
+        deadline = time.monotonic() + self.timeout
+        if not _request_lock.acquire(timeout=self.timeout):
+            raise RPCError("recovery", "Timed out waiting for the bridge lock")
+        try:
+            with _process_lock(self.bridge_dir / LOCK_NAME, deadline):
+                record = self._prepare_recovery(deadline)
+                if record["status"] != "unknown" or record["request_id"] != request_id:
+                    raise ValueError("Request ID does not match the unresolved mutation receipt")
+                heartbeat = self._require_heartbeat("recovery", deadline)
+                response = _read_object(self.response_file)
+                rid = int(request_id)
+                if not (response.get("identity") == heartbeat["identity"]
+                        and type(response.get("id")) is int and response["id"] > rid
+                        and type(response.get("protocol")) is int and response["protocol"] == PROTOCOL
+                        and response.get("ok") is True):
+                    raise RPCError("recovery", "Run an independent native readback before acknowledging")
+                self._persist_operation(record, "reconciled", deadline)
+                return record
+        finally:
+            _request_lock.release()
 
     def _wait_for_response(self, action: str, request_id: int, deadline: float,
                            identity: dict[str, Any]) -> dict[str, Any]:
@@ -388,8 +503,15 @@ class BridgeClient:
         if not _request_lock.acquire(timeout=self.timeout):
             raise RPCError(action, "timed out waiting for the in-process bridge lock")
         try:
-            self._require_heartbeat(action, deadline)
+            if not self.bridge_dir.is_dir():
+                raise RPCError(action, UNAVAILABLE)
             with _process_lock(self.bridge_dir / LOCK_NAME, deadline):
+                recovery = self._prepare_recovery(deadline)
+                actions = [item["action"] for item in payload["batch"]] if "batch" in payload else [action]
+                tracked = any(name not in _RECOVERY_READS for name in actions)
+                if tracked and recovery["status"] == "unknown":
+                    raise RPCError(action, "Unresolved mutation request " + recovery["request_id"]
+                                   + "; reconcile with independent readback before another edit")
                 heartbeat = self._require_heartbeat(action, deadline)
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
@@ -404,36 +526,59 @@ class BridgeClient:
                 if heartbeat["project_state"] != "ready" and action not in {"meta.ping", "project.loadStatus"}:
                     raise RPCError(action, "project is loading or failed to load")
                 request_id = self._next_id(heartbeat)
-                self._write_command(encode_command(request_id, payload, identity=identity), deadline)
+                body = encode_command(request_id, payload, identity=identity)
+                record = {
+                    "protocol": PROTOCOL, "request_id": str(request_id), "identity": identity,
+                    "action": action if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,127}", action) else "<invalid>",
+                    "batch_count": len(payload["batch"]) if "batch" in payload else -1,
+                }
+                if tracked:
+                    # Persist before publishing the command. A terminated client
+                    # must not leave an untracked mutation in the shared directory.
+                    self._persist_operation(record, "pending", deadline)
                 try:
+                    self._write_command(body, deadline)
                     response = self._wait_for_response(action, request_id, deadline, identity)
-                except RPCError:
-                    # Replace any unread command with a no-op while preserving the ID.
-                    # A handler that already started may still finish.
+                    if not response["ok"]:
+                        if (not valid_response_record(response)
+                                or response["error"].startswith("cannot serialize response")):
+                            raise RPCError(action, "malformed or unavailable error response; execution status unknown")
+                        if tracked:
+                            self._persist_operation(record, "failed", deadline)
+                        raise RPCError(action, _explain(response["error"]))
+
+                    if "batch" in payload:
+                        records = response.get("results")
+                        if (
+                            not isinstance(records, list)
+                            or len(records) != len(payload["batch"])
+                            or any(not valid_response_record(item) for item in records)
+                        ):
+                            raise RPCError(action, "invalid batch response; execution status unknown")
+                        results = [item["result"] for item in records if item["ok"] is True]
+                    else:
+                        if not valid_response_record(response):
+                            raise RPCError(action, "invalid response; execution status unknown")
+                        results = [response["result"]]
+                    if tracked:
+                        self._persist_operation(record, "acknowledged", deadline)
+                except (OSError, RPCError) as exc:
+                    if tracked and record.get("status") == "failed":
+                        raise
+                    # Replacing an unread command prevents late execution, but
+                    # cannot cancel a handler that already started.
                     try:
                         self._write_command(encode_command(request_id, {"batch": []}, identity=identity),
                                             time.monotonic() + 0.05)
                     except OSError:
-                        log.warning("could not clear timed-out bridge command %s", request_id)
+                        log.warning("could not neutralize unresolved bridge command %s", request_id)
+                    if tracked:
+                        try:
+                            self._persist_operation(record, "unknown", time.monotonic() + 0.25)
+                        except OSError:
+                            log.warning("Could not update pending receipt %s", request_id)
+                        raise RPCError(action, f"{exc}; request {request_id} execution status unknown") from exc
                     raise
-                if not response["ok"]:
-                    if not valid_response_record(response):
-                        raise RPCError(action, "malformed error response; execution status unknown")
-                    raise RPCError(action, _explain(response["error"]))
-
-                if "batch" in payload:
-                    records = response.get("results")
-                    if (
-                        not isinstance(records, list)
-                        or len(records) != len(payload["batch"])
-                        or any(not valid_response_record(item) for item in records)
-                    ):
-                        raise RPCError(action, "invalid batch response")
-                    results = [item["result"] for item in records if item["ok"] is True]
-                else:
-                    if not valid_response_record(response):
-                        raise RPCError(action, "invalid response; execution status unknown")
-                    results = [response["result"]]
 
                 idle_calls = heartbeat.get("idle_calls")
                 self._start_async_wake_pump(results, idle_calls if type(idle_calls) is int else 0)

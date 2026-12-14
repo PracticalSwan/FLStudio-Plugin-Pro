@@ -11,7 +11,8 @@ import re
 import tempfile
 from uuid import uuid4
 
-from .bridge_client import get_client
+from .bridge_client import current_workflow_identity, get_client
+from .protocol import incomplete_status, valid_identity, valid_response_record
 
 
 _RESERVED_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL",
@@ -49,9 +50,14 @@ def _actions(client, actions):
         if len(rows) != len(batch):
             raise ValueError("Incomplete mixer batch response")
         for (action, _), row in zip(batch, rows):
-            result = row.get("result") or {}
-            if not row.get("ok") or result.get("ok") is False:
-                raise ValueError(f"{action}: {row.get('error') or result.get('error')}")
+            if not valid_response_record(row):
+                raise ValueError(f"{action}: malformed mixer receipt")
+            if not row["ok"]:
+                raise ValueError(f"{action}: {row['error']}")
+            result = row["result"]
+            if (not isinstance(result, dict) or
+                    ("ok" in result and result["ok"] is not True) or incomplete_status(result)):
+                raise ValueError(f"{action}: incomplete or invalid mixer result")
             yield result
 
 
@@ -111,6 +117,9 @@ def capture(include_plugin_params=True, channel_indices=(), track_indices=None):
         targets = {str(c["index"]): {"name": c["name"], "target_fx_track": c.get("fx_track")}
                    for c in client.call("channels.all")["channels"]}
         checkpoint["channel_routes"] = {str(i): targets.get(str(i)) for i in channel_indices}
+    identity = current_workflow_identity()
+    if identity is not None:
+        checkpoint["identity"] = identity
     return checkpoint
 
 
@@ -143,8 +152,10 @@ def save(name, include_plugin_params=True, notes="", *, channel_indices=(), trac
 
 def _load(name):
     data = json.loads(_path(name).read_text(encoding="utf8"))
-    if data.get("schema") != 1:
+    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("Unsupported checkpoint schema")
+    if "identity" in data and not valid_identity(data["identity"]):
+        raise ValueError("Invalid checkpoint project identity")
     return data
 
 
@@ -305,10 +316,12 @@ def restore(name, dry_run=False):
     live = read_live()
     if saved["project"] and live["project"] and saved["project"] != live["project"]:
         return {"ok": False, "error": "The current project title differs from the checkpoint"}
+    if "identity" in saved and saved["identity"] != live.get("identity"):
+        return {"ok": False, "error": "Checkpoint belongs to a different controller/project generation"}
     plan = _changes(live, saved, restoring=True)
     response = {"name": name, "dry_run": dry_run, "changes": [r for r, _ in plan]}
-    if dry_run:
-        mismatches = [row for row, _ in plan if row.get("error")]
+    mismatches = [row for row, _ in plan if row.get("error")]
+    if mismatches or dry_run:
         return {**response, "ok": not mismatches, **({"remaining": mismatches} if mismatches else {})}
     if not plan:
         return {**response, "ok": True}
@@ -319,6 +332,8 @@ def restore(name, dry_run=False):
         if solos:
             list(_actions(client, solos))
             plan = _changes(read_live(), saved, restoring=True)
+            if any(row.get("error") for row, _ in plan):
+                raise ValueError("Mixer checkpoint target identity changed during restore")
         actions = [action for _, action in plan if action and action[0] != "mixer.solo"]
         # Remove obsolete sends before enabling new routes to avoid transient feedback.
         actions.sort(key=lambda a: 0 if a[0] == "mixer.route" and not a[1]["enabled"] else 1)

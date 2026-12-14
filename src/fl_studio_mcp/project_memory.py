@@ -13,6 +13,7 @@ instead of guessing from names each time. Roles the user confirmed are
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -20,6 +21,7 @@ import os
 import re
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -257,6 +259,33 @@ def _resolve_path(memory: dict[str, Any] | None, flp_path, project_name, bridge_
                        project_name=project_name or memory.get("project_name"), bridge_dir=bridge_dir)
 
 
+class _MemorySnapshot(dict):
+    """Internal read revision; JSON-facing memory retains its existing schema."""
+
+    def __init__(self, data, target: Path, digest: str | None):
+        super().__init__(data)
+        self.target = target.resolve()
+        self.digest = digest
+
+
+@contextmanager
+def _memory_lock(target: Path):
+    from .bridge_client import _process_lock
+
+    with _process_lock(target.with_name(target.name + ".lock"), time.monotonic() + 5):
+        yield
+
+
+def _digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _memory_read_error(project_name, flp_path, exc):
+    fresh = default_memory(project_name, flp_path)
+    fresh[READ_ERROR_KEY] = str(exc) or type(exc).__name__
+    return fresh
+
+
 def load_memory(flp_path: str | os.PathLike | None = None, *, project_name: str | None = None,
                 bridge_dir: str | os.PathLike | None = None,
                 path: str | os.PathLike | None = None) -> dict[str, Any]:
@@ -270,29 +299,31 @@ def load_memory(flp_path: str | os.PathLike | None = None, *, project_name: str 
     the real file is never replaced by defaults.
     """
     target = _resolve_path(None, flp_path, project_name, bridge_dir, path)
-    if not target.is_file():
-        return default_memory(project_name, flp_path)
     try:
-        raw = target.read_bytes()
+        if not target.parent.is_dir():
+            return _MemorySnapshot(default_memory(project_name, flp_path), target, None)
+        with _memory_lock(target):
+            try:
+                raw = target.read_bytes()
+            except FileNotFoundError:
+                return _MemorySnapshot(default_memory(project_name, flp_path), target, None)
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("top level is not an object")
+                clean = normalize_memory(data, flp_path=flp_path, project_name=project_name)
+                return _MemorySnapshot(clean, target, _digest(raw))
+            except (ValueError, TypeError, OverflowError) as exc:
+                aside = target.with_name(f"{target.name}.corrupt-{int(time.time() * 1_000_000)}")
+                if os.path.lexists(aside):
+                    raise OSError("Corrupt-memory preservation destination already exists") from exc
+                log.warning("Project memory %s is unreadable (%s); moving it to %s", target, exc, aside)
+                os.replace(target, aside)
+                return _MemorySnapshot(default_memory(project_name, flp_path), target, None)
     except OSError as exc:
-        log.warning("Project memory %s can't be read right now (%s); using defaults and leaving the file alone",
+        log.warning("Project memory %s could not be read or preserved (%s); existing file left untouched",
                     target, exc)
-        fresh = default_memory(project_name, flp_path)
-        fresh[READ_ERROR_KEY] = str(exc) or type(exc).__name__
-        return fresh
-    try:
-        data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("top level is not an object")
-        return normalize_memory(data, flp_path=flp_path, project_name=project_name)
-    except (ValueError, TypeError, OverflowError) as exc:
-        aside = target.with_name(f"{target.name}.corrupt-{int(time.time() * 1_000_000)}")
-        log.warning("Project memory %s is unreadable (%s); moving it to %s", target, exc, aside)
-        try:
-            os.replace(target, aside)
-        except OSError:
-            log.exception("Could not move the corrupt project memory aside")
-        return default_memory(project_name, flp_path)
+        return _memory_read_error(project_name, flp_path, exc)
 
 
 def _atomic_write_text(target: Path, text: str) -> None:
@@ -331,9 +362,25 @@ def save_memory(memory: dict[str, Any], *, flp_path: str | os.PathLike | None = 
     clean = normalize_memory(memory, flp_path=flp_path, project_name=project_name)
     clean["updated_at"] = _now()
     target = _resolve_path(clean, flp_path, project_name, bridge_dir, path)
-    _atomic_write_text(target, json.dumps(clean, indent=2, ensure_ascii=False, sort_keys=False) + "\n")
-    memory.clear()
-    memory.update(clean)
+    body = json.dumps(clean, indent=2, ensure_ascii=False, sort_keys=False, allow_nan=False) + "\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _memory_lock(target):
+        expected = None
+        if isinstance(memory, _MemorySnapshot):
+            if target.resolve() != memory.target:
+                raise OSError("Memory snapshot belongs to a different sidecar")
+            expected = memory.digest
+        try:
+            observed = _digest(target.read_bytes())
+        except FileNotFoundError:
+            observed = None
+        if observed != expected:
+            raise OSError("Project memory changed since its initial read; reload and reapply the update")
+        _atomic_write_text(target, body)
+        if isinstance(memory, _MemorySnapshot):
+            memory.digest = _digest(body.encode("utf-8"))
+        memory.clear()
+        memory.update(clean)
     return target
 
 
