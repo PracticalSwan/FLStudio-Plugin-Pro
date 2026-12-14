@@ -129,7 +129,8 @@ CASES = [
 
 @pytest.mark.parametrize("action,params", CASES, ids=[c[0] for c in CASES])
 def test_handler_runs_without_error(action, params):
-    result = bridge._execute(action, params)
+    # Test scheduler handlers with stubs independently of the live privacy gate.
+    result = bridge._HANDLERS[action](params) if action.startswith("automation.") else bridge._execute(action, params)
     assert isinstance(result, dict)
 
 
@@ -149,14 +150,27 @@ def test_set_preset_degrades_when_unavailable():
 
 
 def test_automation_is_async_non_blocking(fake_automation):
-    r = bridge._execute(
-        "automation.recordTempo",
+    r = bridge.h_automation_record_tempo(
         {"points": [{"time_bars": 0, "bpm": 120}, {"time_bars": 4, "bpm": 130}]},
     )
     assert r.get("mode") == "async"
     assert r.get("scheduled") == 2
     # Draining the scheduler must not raise.
     bridge._process_automation()
+
+
+@pytest.mark.parametrize("action", [
+    "automation.recordTempo", "automation.recordChannelVolume", "automation.recordChannelPan",
+    "automation.recordMixerVolume", "automation.recordPluginParam",
+])
+def test_automation_rpc_rejects_unverified_recording_filter(fake_automation, action):
+    transport, applied, _, tick = fake_automation
+    request = {"action": action, "params": {"points": [{"time_bars": 0, "bpm": 125}]}}
+    response = bridge._action_response(request)
+    assert response["ok"] is False and response["status"] == "rejected"
+    assert "recording filter" in response["error"]
+    tick(1)
+    assert not transport.calls and not applied
 
 
 class FakeTransport:
@@ -212,7 +226,7 @@ def fake_automation(monkeypatch, tmp_path):
 
 
 def _record_tempo(points):
-    r = bridge._execute("automation.recordTempo", {"points": points})
+    r = bridge.h_automation_record_tempo({"points": points})
     bridge._process_automation()   # the command's own tick
     return r
 
@@ -1251,9 +1265,16 @@ def test_native_save_dispatch_is_not_persistence(monkeypatch):
     assert result["ok"] is False and result["status"] == "dispatched"
     assert result["dispatched"] is True
     transport.globalTransport.assert_called_once_with(42, 1)
-    result = bridge._execute("project.saveAs", {"path": "requested.flp"})
-    assert result["ok"] is False and result["status"] == "awaiting_user"
-    assert result["requested_path"] == "requested.flp" and "saved_path" not in result
+
+
+def test_save_as_does_not_dispatch_save_new_version(monkeypatch):
+    transport = Mock()
+    monkeypatch.setattr(bridge, "transport", transport)
+    monkeypatch.setattr(bridge, "_fpt", lambda name: 42)
+    response = bridge._action_response({"action": "project.saveAs", "params": {"path": "requested.flp"}})
+    assert response["ok"] is False and response["status"] == "rejected"
+    assert "File > Save as" in response["error"]
+    transport.globalTransport.assert_not_called()
 
 
 def test_project_changed_flag_and_version_gate(monkeypatch):

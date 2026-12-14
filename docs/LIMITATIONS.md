@@ -77,7 +77,7 @@ Legacy placeholders for unavailable operations can be enabled with `FLMCP_TOOLSE
   pattern-mode test project with an empty playlist produced audible pattern
   audio. Use the export dialog to force a mode or split mixer tracks.
   [Image-Line command-line export reference](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/fformats_save_export.htm#commandline_export).
-- `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Save As dispatch is not confirmation of a saved destination. Protocol 3 implementation is offline-qualified only; see [Batch 02 status](BATCH02.md).
+- `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Use File > Save as in FL Studio to select a new destination. The MIDI `FPT_SaveNew` command creates a new version beside the project, so the bridge rejects Save As before dispatch. [Batch 02 status](BATCH02.md) · [FL Studio File menu](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_file.htm)
 - ✅ `project_undo` / `project_redo` via `general.undoUp/Down`.
 - ⚠️ `project_undo_history` — returns `count / position / last / hint`
   (per-index entry names are not exposed by FL).
@@ -162,16 +162,9 @@ error: "...not available"}` rather than raising.
 - `transport_set_time_signature` uses `general.setNumerator` and `general.setDenominator`, or legacy `REC_MainTimeSigNum/Den` on older versions
 - `project_save` needs `FPT_Save` (FL 20+ has this)
 
-### Automation
-- `automation_record_*` record **live** automation clips: the bridge arms +
-  plays the transport and writes values at the right musical times, counted
-  from when playback starts. This is
-  **asynchronous and non-blocking** — the tool returns immediately
-  (`{"mode": "async", "scheduled": N}`) and the clip finishes on its own a few
-  seconds later. FL's UI stays responsive throughout (earlier versions slept
-  inside `OnIdle`, freezing FL for the clip's duration).
-- Timing uses a tempo snapshot taken at call time; if you change tempo mid-clip
-  the later points may drift slightly.
+### Automation recording
+
+`automation_record_*` requests are blocked before arming. The FL Studio 2026 API 45 transport reports whether recording is active, and its documented controls provide no readback of the recording filter. The bridge cannot confirm that Automation is enabled with Audio, Notes, and Clips disabled. FL's manual recording workflow and filter settings remain available in FL Studio. [MIDI scripting reference](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm) · [Recording filter](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm)
 
 ### Colors
 - ✅ Set/read on patterns, channels, mixer and playlist tracks. FL stores colors
@@ -212,18 +205,3 @@ Older FL versions that call `OnIdle` answer without it, at FL's idle rate.
 Some FL functions open a modal dialog (arming Record asks what to record, and
 `pattern_clear` has been seen to ask for confirmation). While it is open FL's UI thread, and with it the bridge, waits.
 Calls time out until the user answers it in FL.
-
-### Automation recording follows FL's recording filter
-The `automation_record_*` tools arm Record and play the song, then send the
-values live. FL records what its recording filter allows (right-click the
-Record button). *Automation* must be on. If *Audio, into Edison* is also on, FL
-opens Edison on the selected mixer track and records audio as well. The
-Python API can't read or change the filter. In Song mode with an empty
-playlist, FL loops the first bar ("Song jump") until the recording ends.
-In Pattern mode the values go into the current pattern, which loops, so keep
-the points within the pattern's length.
-
-Arming Record makes FL ask "What would you like to record?" unless *Don't show
-this in the future* was ticked. On Windows and macOS (with Accessibility permission
-granted) the tools answer *Notes and automation* themselves; otherwise answer it in
-FL within 20 s, or the recording is cancelled. Ticking that box removes the prompt for good.

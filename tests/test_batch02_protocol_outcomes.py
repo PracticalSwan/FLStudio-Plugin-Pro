@@ -31,7 +31,7 @@ def test_invalid_wire_objects_are_rejected(tmp_path, raw):
 
 
 @pytest.mark.parametrize("patch", [
-    {"protocol": float(protocol.PROTOCOL)}, {"bridge_version": "99.0.0"},
+    {"protocol": float(protocol.PROTOCOL)}, {"bridge_version": "99.0.0"}, {"bridge_version": "1.0.0"},
     {"project_state": []}, {"project_state": {}}, {"project_state": None},
     {"project_state": True}, {"project_state": "unknown"}, {"pid": True},
     {"pid": 1 << 100}, {"ts": True}, {"ts": []}, {"ts": None},

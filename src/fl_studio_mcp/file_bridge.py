@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile
 from typing import Any
 from uuid import uuid4
 
+from . import __version__
 from .paths import piano_roll_dir
 
 log = logging.getLogger("fl_studio_mcp.file_bridge")
@@ -382,7 +383,8 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
             except Exception:
                 state = None
         if reservation is not None and state is not None and (
-                type(state.get("mutation_protocol")) is not int or state["mutation_protocol"] != MUTATION_PROTOCOL
+                state.get("script_build") != __version__
+                or type(state.get("mutation_protocol")) is not int or state["mutation_protocol"] != MUTATION_PROTOCOL
                 or state.get("target") != target
                 or state.get("identity") != identity or state.get("pid") != pid):
             state = None

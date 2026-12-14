@@ -591,6 +591,9 @@ def test_wake_events_accept_any_nonzero_cc_value(controller):
 
 def test_async_batch_wakes_advance_real_scheduler(wake_only, monkeypatch):
     applied = threading.Event()
+    # This simulated transport has no audio input. Exercise the scheduler
+    # behind the live privacy gate with the existing MIDI wake harness.
+    monkeypatch.setattr(wake_only, "_UNVERIFIED_AUTOMATION_RECORDING", frozenset())
     monkeypatch.setattr(wake_only.mixer, "getCurrentTempo", lambda: 120_000)
     monkeypatch.setattr(wake_only, "_rec_tempo", lambda _: applied.set())
     state = {"play": 0, "rec": 0}

@@ -125,29 +125,37 @@ def test_unsafe_error_without_dialog_says_busy(monkeypatch):
     assert "busy" in bridge_client._explain("Operation unsafe at current time")
 
 
-def test_automation_answers_record_prompt(monkeypatch):
+def test_automation_never_answers_record_prompt_on_acknowledgement(monkeypatch):
     client = FakeClient({"ok": True, "mode": "async"})
     monkeypatch.setattr(automation, "get_client", lambda: client)
     choices = []
     monkeypatch.setattr(fl_windows, "answer_record_prompt",
                         lambda choice: choices.append(choice) or fl_windows.RECORD_PROMPT_CHOICES[choice])
-    result = automation._record("automation.recordMixerVolume", track=1, points=[])
+    registrar = Registrar()
+    automation.register(registrar)
+    result = registrar.tools["automation_record_mixer_volume"](track=1, points=[])
     assert client.calls == [("automation.recordMixerVolume", {"track": 1, "points": []})]
-    assert choices == [fl_windows.NOTES_AND_AUTOMATION]
-    assert "Notes and automation" in result["record_prompt"]
+    assert choices == []
+    assert result == {"ok": True, "mode": "async"}
 
 
 def test_automation_leaves_prompt_alone_on_bridge_error(monkeypatch):
-    monkeypatch.setattr(automation, "get_client", lambda: FakeClient({"ok": False, "error": "no points"}))
+    denied = {"ok": False, "error": "recording filter unavailable"}
+    monkeypatch.setattr(automation, "get_client", lambda: FakeClient(denied))
     monkeypatch.setattr(fl_windows, "answer_record_prompt",
                         lambda choice: (_ for _ in ()).throw(AssertionError("must not answer")))
-    assert "record_prompt" not in automation._record("automation.recordTempo", points=[])
+    registrar = Registrar()
+    automation.register(registrar)
+    assert registrar.tools["automation_record_tempo"](points=[]) == denied
 
 
 def test_automation_without_prompt_adds_nothing(monkeypatch):
     monkeypatch.setattr(automation, "get_client", lambda: FakeClient({"ok": True}))
-    monkeypatch.setattr(fl_windows, "answer_record_prompt", lambda choice: None)
-    assert automation._record("automation.recordTempo", points=[]) == {"ok": True}
+    monkeypatch.setattr(fl_windows, "answer_record_prompt",
+                        lambda choice: (_ for _ in ()).throw(AssertionError("must not inspect the prompt")))
+    registrar = Registrar()
+    automation.register(registrar)
+    assert registrar.tools["automation_record_tempo"](points=[]) == {"ok": True}
 
 
 def test_transport_record_reports_open_prompt(monkeypatch):

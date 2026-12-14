@@ -1357,6 +1357,9 @@ def t_rel_versions(tmp: Path) -> dict[str, Any]:
     bridge = (root / "fl_bridge" / "device_FLStudioMCP.py").read_text(encoding="utf-8")
     m = re.search(r'(?m)^BRIDGE_VERSION\s*=\s*"([^"]+)"', bridge)
     found["BRIDGE_VERSION"] = m.group(1) if m else None
+    piano_roll = (root / "fl_bridge" / "piano_roll" / "ComposeWithLLM.pyscript").read_text(encoding="utf-8")
+    m = re.search(r'(?m)^PIANO_ROLL_BUILD\s*=\s*"([^"]+)"', piano_roll)
+    found["PIANO_ROLL_BUILD"] = m.group(1) if m else None
     server = json.loads((root / "server.json").read_text(encoding="utf-8"))
     found["server.json"] = server.get("version")
     for i, pkg in enumerate(server.get("packages") or []):

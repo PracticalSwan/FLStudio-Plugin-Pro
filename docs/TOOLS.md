@@ -228,11 +228,11 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 
 | Tool | Parameters | Kind | Description |
 | --- | --- | --- | --- |
-| `automation_record_tempo` | points | write ⚠ | Record a live master tempo automation curve into FL Studio across the given `{time_bars, bpm}` points. |
-| `automation_record_channel_volume` | channel, points | write ⚠ | Record live pre-mixer volume automation (0.0..1.0) on a 0-based Channel Rack instrument. |
-| `automation_record_channel_pan` | channel, points | write ⚠ | Record live stereo pan automation (-1.0 left to +1.0 right) on a 0-based Channel Rack instrument. |
-| `automation_record_mixer_volume` | track, points | write ⚠ | Record live post-FX fader automation (0.0..1.0, where 0.8 = 0 dB) on a Mixer track. |
-| `automation_record_plugin_param` | channel, param, points, slot?, location? | write ⚠ | Record live normalized automation (0.0..1.0) on any Channel Rack or Mixer FX plugin parameter. |
+| `automation_record_tempo` | points | write ⚠ | Request live tempo automation across the given `{time_bars, bpm}` points. |
+| `automation_record_channel_volume` | channel, points | write ⚠ | Request live pre-mixer volume automation (0.0..1.0) for a Channel Rack instrument. |
+| `automation_record_channel_pan` | channel, points | write ⚠ | Request live stereo pan automation (-1.0 left to +1.0 right) for a Channel Rack instrument. |
+| `automation_record_mixer_volume` | track, points | write ⚠ | Request live Mixer fader automation (0.0..1.0, where 0.8 is 0 dB). |
+| `automation_record_plugin_param` | channel, param, points, slot?, location? | write ⚠ | Request live normalized automation (0.0..1.0) for a plugin parameter. |
 
 ## `project` — Project metadata, offline FLP inspection/patching, saving, undo and rendering (28)
 
@@ -246,7 +246,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `project_snapshot` |  | read | Read project metadata, transport state, patterns, channel routing, and active mixer tracks in one call. |
 | `project_metadata` |  | read | Read project title/author/genre (FL 2026+), tempo, PPQ, counts, selection, and transport state. |
 | `project_save` |  | write ⚠ | Trigger FL Studio's Save command for the currently open project file. |
-| `project_save_as` | path | write ⚠ | Open FL Studio's Save As dialog so the user can save the project to a new `.flp` path. |
+| `project_save_as` | path | write ⚠ | Request Save As for the current project at a new `.flp` destination. |
 | `project_undo` |  | write ⚠ | Step backward one entry on FL Studio's project undo stack. |
 | `project_redo` |  | write ⚠ | Step forward one entry on FL Studio's project undo stack to re-apply an undone edit. |
 | `project_undo_history` |  | read | Read FL Studio's undo stack count, current position, and latest undo entry description. |

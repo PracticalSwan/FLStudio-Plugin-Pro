@@ -510,8 +510,8 @@ def register(tools: ToolRegistrar) -> None:
         """Trigger FL Studio's Save command for the currently open project file.
 
         Saves the uniquely identified current `.flp` and verifies disk persistence.
-        Use `project_save_as` for untitled or ambiguous projects. Never treat command
-        dispatch alone as proof of saving.
+        Use File > Save as in FL Studio for untitled or ambiguous projects.
+        Verify disk persistence after dispatch.
         """
         from .. import fl_windows, flp_parser
 
@@ -560,14 +560,14 @@ def register(tools: ToolRegistrar) -> None:
     def project_save_as(
         path: Annotated[
             str,
-            Field(description="Suggested destination `.flp` path; FL Studio displays its Save As dialog for the user to confirm."),
+            Field(description="Requested `.flp` destination for the native Save As workflow."),
         ],
     ) -> dict[str, Any]:
-        """Open FL Studio's Save As dialog so the user can save the project to a new `.flp` path.
+        """Request Save As for the current project at a new `.flp` destination.
 
-        Use `project_save` to save in place without prompting. Because FL Studio's modal
-        Save As dialog blocks bridge callbacks until dismissed, tell the user to confirm
-        the filename in FL Studio before sending further tool calls.
+        Currently blocked at the MIDI boundary. Use File > Save as in FL Studio
+        to enter and confirm the destination. Use `project_save` for a verified
+        save to the current project file.
         """
         return get_client().call("project.saveAs", path=path)
 

@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from fl_studio_mcp import file_bridge
+from fl_studio_mcp import __version__, file_bridge
 from test_fl_windows import Registrar
 
 
@@ -93,7 +93,7 @@ def _staged(monkeypatch, tmp_path, *, menu_ok, hotkey, state, reason="no piano r
         lease = file_bridge._read_json(file_bridge.REQUEST_FILE)
         file_bridge._write_json(file_bridge.REQUEST_FILE, [])
         return {**state, **{key: lease[key] for key in ("mutation_protocol", "target", "identity")},
-                "request_id": expected_request_id, "pid": os.getpid()}
+                "request_id": expected_request_id, "pid": os.getpid(), "script_build": __version__}
 
     monkeypatch.setattr(file_bridge, "wait_for_state", wait_for_state)
     result = file_bridge.stage_and_run([{"action": "clear"}], wait_sec=0.1, channel=0, pattern=1)

@@ -37,6 +37,7 @@ def _script_dir():
 REQUEST = os.path.join(_script_dir(), "fLMCP_request.json")
 STATE = os.path.join(_script_dir(), "fLMCP_state.json")
 MUTATION_PROTOCOL = 1
+PIANO_ROLL_BUILD = "1.0.0+batch02.1"
 
 
 def _time_signature():
@@ -95,7 +96,8 @@ def _export_state(action_state=None):
             "release": getattr(n, "release", None),
         })
     with open(STATE, "w", encoding="utf-8") as f:
-        json.dump({"ppq": ppq, "quarters_per_bar": quarters_per_bar, "time_signature": _time_signature(),
+        json.dump({"script_build": PIANO_ROLL_BUILD, "ppq": ppq,
+                   "quarters_per_bar": quarters_per_bar, "time_signature": _time_signature(),
                    "noteCount": flp.score.noteCount, "notes": notes, **(action_state or {})}, f, indent=2)
 
 

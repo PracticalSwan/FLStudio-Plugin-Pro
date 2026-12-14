@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.0.0+batch02.1"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -412,10 +412,22 @@ def _run_bridge_tick():
 # Handlers — executed on FL's main thread
 # ----------------------------------------------------------------------------
 
+_UNVERIFIED_AUTOMATION_RECORDING = frozenset({
+    "automation.recordTempo", "automation.recordChannelVolume", "automation.recordChannelPan",
+    "automation.recordMixerVolume", "automation.recordPluginParam",
+})
+
+
 def _execute(action, params):
     """Dispatch action -> result dict. Raises on error."""
     if isinstance(action, str) and action.startswith("pianoroll."):
         raise _RejectedBeforeDispatch("Legacy Piano Roll staging disabled; use the typed Piano Roll workflow")
+    if action in _UNVERIFIED_AUTOMATION_RECORDING:
+        # API 45 exposes the Record toggle and current transport activity,
+        # with no authoritative readback of the recording filter.
+        raise _RejectedBeforeDispatch(
+            "Automation recording blocked: the automation-only recording filter cannot be verified before arming"
+        )
     h = _HANDLERS.get(action)
     if h is None:
         raise _RejectedBeforeDispatch("unknown action: %s" % action)
@@ -2700,14 +2712,10 @@ def h_project_save(_):
             "verified": False, "error": "Save dispatched; disk persistence requires independent verification"}
 
 
-def h_project_save_as(p):
-    fpt = _fpt("FPT_SaveNew")
-    if fpt is None:
-        return {"ok": False, "error": "midi.FPT_SaveNew not available."}
-    transport.globalTransport(fpt, 1)
-    return {"ok": False, "status": "awaiting_user", "dispatched": True,
-            "verified": False, "requested_path": p.get("path"),
-            "error": "FL Save As dialog requires user confirmation; destination not verified"}
+def h_project_save_as(_):
+    # FPT_SaveNew increments the current filename. It cannot select the
+    # destination requested by the caller or open the native Save As dialog.
+    raise _RejectedBeforeDispatch("Save As requires FL Studio's File > Save as command to select a destination")
 
 
 def h_project_load_status(_):
