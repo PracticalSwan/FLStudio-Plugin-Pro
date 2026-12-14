@@ -33,6 +33,21 @@ def _load_bridge():
 bridge = _load_bridge()
 
 
+@pytest.mark.parametrize(("native_tempo", "playing", "recording"), [
+    (128000, False, False), (127000, True, False), (127000, False, True),
+])
+def test_guarded_tempo_rejects_different_value_or_active_transport(monkeypatch, native_tempo, playing, recording):
+    setter = Mock()
+    monkeypatch.setattr(bridge.mixer, "getCurrentTempo", lambda: native_tempo)
+    monkeypatch.setattr(bridge.transport, "isPlaying", lambda: playing)
+    monkeypatch.setattr(bridge.transport, "isRecording", lambda: recording)
+    monkeypatch.setattr(bridge.general, "processRECEvent", setter)
+    reply = bridge._action_response({"action": "transport.setTempo",
+                                     "params": {"bpm": 126, "expected_tempo_milli": 127000}})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    setter.assert_not_called()
+
+
 @pytest.mark.parametrize(("target", "suffix", "index"), [
     ("loop", "Loop", -1), ("steps", "Steps", 2), ("sample", "Sample", 0),
 ])

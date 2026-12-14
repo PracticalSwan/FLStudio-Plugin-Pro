@@ -679,6 +679,7 @@ class BridgeClient:
                             raise RPCError(action, "malformed or unavailable error response; execution status unknown")
                         if tracked and response.get("status") == "rejected":
                             self._persist_operation(record, "rejected", deadline)
+                            raise RPCError(action, _explain(response["error"]), status="rejected")
                         raise RPCError(action, _explain(response["error"]))
 
                     if "batch" in payload:

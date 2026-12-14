@@ -4,7 +4,7 @@ Open-source MCP integration for agent-driven music production in FL Studio.
 
 **Status:** Batch 01 representative qualification is complete; Batch 02 corrective work is in progress. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for current evidence and open gates.
 
-The local qualification build is `1.0.0+batch02.1`. Build or install it from this checkout and install the FL scripts from the same build.
+The local qualification build is `1.0.0+batch02.2`. Build or install it from this checkout and install the FL scripts from the same build.
 
 ## Planned features
 

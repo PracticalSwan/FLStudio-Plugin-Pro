@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/geezoria/FLStudioMCP",
-  "version": "1.0.0+batch02.1",
+  "version": "1.0.0+batch02.2",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "flmcp-studio",
-      "version": "1.0.0+batch02.1",
+      "version": "1.0.0+batch02.2",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "environmentVariables": [

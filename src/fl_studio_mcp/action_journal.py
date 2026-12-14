@@ -31,8 +31,8 @@ from threading import Lock
 from typing import Any
 
 from . import mix_session
-from .bridge_client import _process_lock, current_workflow_identity, get_client, native_batch_status
-from .protocol import BATCH_ITEM_OUTCOMES, MAX_BATCH_ACTIONS, batch_item_outcome, valid_identity
+from .bridge_client import _process_lock, _tempo_milli, current_workflow_identity, get_client, native_batch_status
+from .protocol import BATCH_ITEM_OUTCOMES, MAX_BATCH_ACTIONS, RPCError, batch_item_outcome, valid_identity
 
 log = logging.getLogger(__name__)
 
@@ -360,8 +360,15 @@ def _extract_strategy(
         if tool == "plugin_prev_preset":
             return "inverse", None, ("plugins.nextPreset", _plugin_loc(args)), None
         # When a tool explicitly reports its prior value, capture an exact inverse.
-        if tool == "transport_set_tempo" and isinstance(result.get("previous_bpm"), (int, float)):
-            return "inverse", None, ("transport.setTempo", {"bpm": result["previous_bpm"]}), None
+        if tool == "transport_set_tempo":
+            before = _tempo_milli(result.get("previous_bpm"))
+            after = _tempo_milli(result.get("bpm"))
+            if before is not None and after is not None:
+                if before == after:
+                    return "noop", None, None, "Tempo stayed at the same value."
+                return "inverse", None, ("transport.setTempo", {
+                    "bpm": before / 1000.0, "expected_tempo_milli": after,
+                }), None
         if (
             tool == "mixer_set_volume_db"
             and isinstance(result.get("previous_db"), (int, float))
@@ -391,6 +398,16 @@ def _plugin_loc(args: dict[str, Any]) -> dict[str, Any]:
         "slot": args.get("slot", -1),
         "location": args.get("location", "channel"),
     }
+
+
+def _guarded_tempo_inverse(entry: JournalEntry) -> bool:
+    if entry.strategy != "inverse" or entry.identity is None or entry.inverse is None:
+        return False
+    action, params = entry.inverse
+    expected = params.get("expected_tempo_milli")
+    return (action == "transport.setTempo" and set(params) == {"bpm", "expected_tempo_milli"}
+            and type(expected) is int and 10000 <= expected <= 522000
+            and _tempo_milli(params["bpm"]) is not None)
 
 
 def _first_loaded_slot(result: Any) -> int | None:
@@ -821,8 +838,9 @@ class ActionJournal:
             strategy_ok = entry.strategy in {"checkpoint", "inverse"} or (
                 entry.strategy == "fl_undo" and global_undo_ok
             )
+            unbound_tempo = entry.tool == "transport_set_tempo" and not _guarded_tempo_inverse(entry)
             prior_blocked = bool(entry.from_prior_session) and not allow_prior_session and entry.strategy != "manual"
-            actionable = strategy_ok and not prior_blocked
+            actionable = strategy_ok and not prior_blocked and not unbound_tempo
             step_info: dict[str, Any] = {
                 "id": entry.id,
                 "tool": entry.tool,
@@ -837,7 +855,9 @@ class ActionJournal:
                 step_info["inverse"] = {"action": entry.inverse[0], "params": entry.inverse[1]}
             if entry.note:
                 step_info["note"] = entry.note
-            if prior_blocked:
+            if unbound_tempo:
+                step_info["reason"] = "Tempo rollback requires the original generation and both observed values."
+            elif prior_blocked:
                 step_info["requires_opt_in"] = True
                 step_info["reason"] = PRIOR_SESSION_REASON
                 needs_prior_opt_in = True
@@ -874,7 +894,7 @@ class ActionJournal:
                 elif step_info.get("reason") == GLOBAL_UNDO_REASON:
                     skipped["hint"] = GLOBAL_UNDO_HINT
                 else:
-                    skipped["reason"] = "Requires manual revert or allow_fl_undo=True."
+                    skipped.setdefault("reason", "Requires manual revert or allow_fl_undo=True.")
                 results.append(skipped)
                 skipped_ids.append(entry.id)
                 all_ok = False
@@ -904,8 +924,19 @@ class ActionJournal:
                 elif strategy == "inverse" and entry.inverse:
                     client = client or get_client()
                     act, params = entry.inverse
-                    outcome = client.call(act, **params)
+                    try:
+                        outcome = client.call(act, **params)
+                    except RPCError as error:
+                        if entry.tool == "transport_set_tempo" and error.status == "rejected":
+                            uncertain = (entry.ok, entry.status, entry.strategy, entry.note)
+                            entry.ok, entry.status, entry.strategy, entry.note = previous
+                            if not self._save_locked():
+                                entry.ok, entry.status, entry.strategy, entry.note = uncertain
+                        raise
                     step_ok = isinstance(outcome, dict) and outcome.get("ok", True) is True
+                    if step_ok and entry.tool == "transport_set_tempo":
+                        step_ok = (_tempo_milli(outcome.get("previous_bpm")) == params["expected_tempo_milli"]
+                                   and _tempo_milli(outcome.get("bpm")) == _tempo_milli(params["bpm"]))
                 elif strategy == "fl_undo" and global_undo_ok:
                     client = client or get_client()
                     outcome = client.call("project.undo")

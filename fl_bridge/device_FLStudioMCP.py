@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch02.1"
+BRIDGE_VERSION = "1.0.0+batch02.2"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -600,12 +600,25 @@ def h_transport_set_tempo(p):
         native_tempo = int(round(bpm * 1000))
     except (TypeError, ValueError, OverflowError) as exc:
         raise _RejectedBeforeDispatch("Expected a finite numeric tempo") from exc
+    previous = mixer.getCurrentTempo()
+    if "expected_tempo_milli" in p:
+        expected = p["expected_tempo_milli"]
+        if type(expected) is not int or not 10000 <= expected <= 522000:
+            raise _RejectedBeforeDispatch("Expected a valid current tempo in thousandths of a BPM")
+        if transport.isPlaying() or transport.isRecording():
+            raise _RejectedBeforeDispatch("Tempo rollback requires idle transport")
+        if previous != expected:
+            raise _RejectedBeforeDispatch("Tempo changed since the recorded edit")
     general.processRECEvent(
         midi.REC_Tempo,
         native_tempo,
         midi.REC_Control | midi.REC_UpdateControl,
     )
-    return {"bpm": mixer.getCurrentTempo() / 1000.0}
+    applied = mixer.getCurrentTempo()
+    result = {"bpm": applied / 1000.0, "previous_bpm": previous / 1000.0}
+    if "expected_tempo_milli" in p and applied != native_tempo:
+        result.update(ok=False, status="unknown", error="Tempo restore could not be verified")
+    return result
 
 
 def _fpt(name, default=None):

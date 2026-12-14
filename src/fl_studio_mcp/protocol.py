@@ -142,6 +142,7 @@ def encode_command(request_id: int, payload: dict[str, Any], *, identity=None) -
 class RPCError(RuntimeError):
     action: str
     message: str
+    status: str | None = None
 
     def __str__(self) -> str:
         return f"{self.action}: {self.message}"

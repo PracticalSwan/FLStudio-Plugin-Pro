@@ -8,6 +8,7 @@ import pytest
 from fl_studio_mcp import action_journal
 
 from fl_studio_mcp.action_journal import ActionJournal
+from fl_studio_mcp.protocol import RPCError
 
 
 def test_independent_journals_merge_and_refresh(tmp_path):
@@ -101,6 +102,46 @@ def test_unknown_dispatch_blocks_older_rollback_even_with_skip_blocked(monkeypat
     assert not outcome["ok"]
     assert outcome["stopped_at"] == 2 and outcome["not_attempted"] == [1]
     assert journal.history()["entries"][0]["status"] == "unknown"
+
+
+@pytest.mark.parametrize(("native_result", "status", "success"), [
+    ({"previous_bpm": 127, "bpm": 126}, "completed", True),
+    ({"ok": True}, "unknown", False),
+    ({"previous_bpm": 127, "bpm": 125}, "unknown", False),
+    (RPCError("transport.setTempo", "Tempo changed since the recorded edit"), "completed", False),
+])
+def test_tempo_rollback_uses_native_precondition_and_validates_restore(
+    tmp_path, monkeypatch, native_result, status, success,
+):
+    identity = {"controller": "tempo", "project": 7}
+    monkeypatch.setattr(action_journal, "current_workflow_identity", lambda: dict(identity))
+    journal = ActionJournal(persist_path=tmp_path / "journal.json")
+    entry = journal.record("transport_set_tempo", {"bpm": 127}, result={"previous_bpm": 126, "bpm": 127})
+    calls = []
+
+    def call(action, **params):
+        calls.append((action, params))
+        if action == "meta.ping":
+            return {"identity": identity, "project_state": "ready"}
+        if isinstance(native_result, RPCError):
+            native_result.status = "rejected"
+            raise native_result
+        return native_result
+
+    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(call=call))
+    result = journal.rollback(dry_run=False)
+    assert result["ok"] is success
+    assert calls == [("meta.ping", {}), ("transport.setTempo", {"bpm": 126, "expected_tempo_milli": 127000})]
+    row = ActionJournal(persist_path=tmp_path / "journal.json").history()["entries"][0]
+    assert row["id"] == entry.id and row["rolled_back"] is success and row["status"] == status
+
+
+def test_tempo_rollback_legacy_entry_cannot_fall_through_to_global_undo(monkeypatch):
+    journal = ActionJournal(persist=False)
+    journal.record("transport_set_tempo", {"bpm": 127}, result={"bpm": 127})
+    monkeypatch.setattr(action_journal, "get_client", lambda: pytest.fail("unscoped undo dispatched"))
+    result = journal.rollback(dry_run=False, allow_global_undo=True)
+    assert not result["ok"] and result["results"][0]["skipped"] is True
 
 
 def test_two_processes_append_to_same_journal(tmp_path):
