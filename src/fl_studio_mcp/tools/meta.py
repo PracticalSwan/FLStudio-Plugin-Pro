@@ -196,6 +196,13 @@ def _console_journal(history: dict[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _check_raw_action(action: str) -> None:
+    # These actions require typed workflows to establish a target or reconcile
+    # persistence. Raw/batch dispatch would omit those checks.
+    if action in {"project.save", "project.saveAs"} or action.startswith("pianoroll."):
+        raise ValueError(f"{action} requires a typed project or Piano Roll workflow")
+
+
 def register(
     tools: ToolRegistrar,
     describe_toolsets: Callable[[], dict[str, Any]],
@@ -271,14 +278,16 @@ def register(
             Field(description="Optional JSON object of keyword arguments passed directly to the bridge handler."),
         ] = None,
     ) -> dict[str, Any]:
-        """Invoke any low-level FL Studio MIDI bridge action directly with arbitrary parameters.
+        """Invoke a low-level FL Studio MIDI bridge action with its native parameters.
 
         Escape hatch for bridge actions not exposed by a dedicated tool or when debugging;
         always prefer typed domain tools (`transport_*`, `mixer_*`, `channel_*`, `plugin_*`)
         for normal workflows and use `fl_batch` to combine multiple actions in one tick.
         Side effects, validation, and undoability depend on the target action; unknown actions
-        or offline bridge state raise a tool error.
+        or offline bridge state raise a tool error. Save and legacy Piano Roll actions
+        require typed workflows; exact native action exclusions apply to every dispatch.
         """
+        _check_raw_action(action)
         return get_client().call(action, **(params or {}))
 
     @tools.write("Run Bridge Actions in Order", destructive=True)
@@ -296,7 +305,7 @@ def register(
         write batches. Actions are validated before dispatch; execution is not transactional,
         so earlier writes stay applied if a later action fails—inspect every item in `results`.
         """
-        from ..protocol import MAX_BATCH_ACTIONS, batch_error
+        from ..protocol import MAX_BATCH_ACTIONS, batch_error, incomplete_status
         if not 1 <= len(actions) <= MAX_BATCH_ACTIONS:
             raise ValueError("Expected 1–32 actions")
         batch = []
@@ -306,12 +315,17 @@ def register(
             action, params = item.get("action"), item.get("params", {})
             if not isinstance(action, str) or not action or not isinstance(params, dict):
                 raise ValueError("Each item requires an action name and an optional params object")
+            _check_raw_action(action)
             batch.append((action, params))
         records = get_client().call_batch(batch)
         detail = batch_error(records)
         if detail:
             return {"ok": False, "error": detail, "results": records}
-        return {"ok": True, "results": records}
+        result = {"ok": True, "results": records}
+        status = incomplete_status(result, batch=True)
+        if status is not None:
+            result["status"] = status
+        return result
 
     @tools.read("Inspect FL Studio Scripting API")
     def fl_introspect(

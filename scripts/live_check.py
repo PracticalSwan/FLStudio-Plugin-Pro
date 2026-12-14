@@ -27,7 +27,7 @@ from unittest.mock import patch
 from anyio import run
 from mcp.client import Client
 
-from fl_studio_mcp.protocol import batch_error
+from fl_studio_mcp.protocol import batch_error, incomplete_status
 from fl_studio_mcp.server import build_app
 
 SKIP_PREFIXES = ("voice_", "audio_", "song_")  # need a microphone or audio files
@@ -37,11 +37,8 @@ SKIP_READS = {
     "gen_analyze_musical_context",  # needs an open Piano Roll or explicit notes; checked offline in main()
     "fl_search_tools",  # checked explicitly with query in reads()
 }
-INCOMPLETE_STATES = {"dispatched", "pending", "awaiting_user", "unknown", "partial", "unverified"}
-
-
 def incomplete_receipt(data: dict[str, Any], tool: str) -> str | None:
-    if data.get("status") in INCOMPLETE_STATES or data.get("mode") == "async":
+    if incomplete_status(data, batch=tool == "fl_batch") is not None:
         return "Operation has not established a completed result"
     if tool == "fl_batch":
         return batch_error(data.get("results"))

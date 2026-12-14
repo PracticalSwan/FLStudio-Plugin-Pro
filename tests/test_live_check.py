@@ -50,6 +50,9 @@ def test_valid_object_passes(payload):
 @pytest.mark.parametrize("data", [
     {"message": "success"},
     {"ok": True, "status": "dispatched"},
+    {"ok": True, "status": "running"},
+    {"ok": True, "status": []},
+    {"ok": True, "results": [{"ok": True, "result": {"status": "pending"}}]},
     {"ok": True, "results": [{"ok": True, "result": 1}, {"ok": False, "error": "bad target"}]},
 ])
 def test_unverified_or_partial_results_are_not_passes(data):

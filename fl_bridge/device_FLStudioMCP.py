@@ -93,6 +93,8 @@ _pending_response = None
 _auto_jobs = []          # pending non-blocking automation jobs (see automation section)
 _auto_state = None       # None, "arm", "start", "roll" or "finish" (see _process_automation)
 _auto_since = 0.0        # monotonic time when _auto_state last changed
+_auto_identity = None   # controller/project that owns the transport workflow
+_auto_result = None     # bounded summary of the most recent recording workflow
 _LAST_PROJECT_LOAD = None    # {"status", "state", "ok", "ts"} from the last OnProjectLoad call
 _controller_generation = ""
 _project_generation = 0
@@ -272,6 +274,7 @@ def _bridge_status():
         "idle_calls": _idle_calls,
         "midi_wakes": _midi_wakes,
         "automation": _auto_state,
+        **({"automation_outcome": dict(_auto_result)} if _auto_result is not None else {}),
         "last_project_load": _LAST_PROJECT_LOAD,
     }
 
@@ -420,6 +423,7 @@ def h_meta_ping(_):
     return {
         "ok": True,
         **_bridge_status(),
+        "pid": _safe(lambda: os.getpid()),
         "uptime_sec": round(time.monotonic() - _started_at, 1),
         "script_dir": str(SCRIPT_DIR),
     }
@@ -2392,13 +2396,17 @@ RECORD_PROMPT_CAPTION = "Recording"
 AUTO_START_TIMEOUT = 20.0   # seconds to wait for the prompt and for playback to start
 AUTO_ARM_SETTLE = 0.3       # seconds between arming and starting (the prompt appears late)
 AUTO_LATE_LIMIT = 2.0       # seconds an "unsafe" point is retried past its time
+AUTO_MAX_JOBS = 16
+AUTO_MAX_POINTS = 4096
+AUTO_MAX_SECONDS = 600.0
 
 
 def _set_auto_state(state):
-    global _auto_state, _auto_since, _last_heartbeat
+    global _auto_state, _auto_since, _last_heartbeat, _auto_identity
     _auto_state = state
     _auto_since = time.monotonic()
     if state is None:
+        _auto_identity = None
         _last_heartbeat = float("-inf")   # report "done" in this tick's heartbeat
 
 
@@ -2408,8 +2416,22 @@ def _record_prompt_open():
     return _safe(ui.getFocusedFormCaption) == RECORD_PROMPT_CAPTION
 
 
+def _invalidate_automation(reason):
+    # A stale job must not stop or disarm transport in the newly active project.
+    if _auto_state is not None or _auto_jobs:
+        _log("automation invalidated: %s" % reason)
+        if _auto_result is not None:
+            _auto_result["status"] = "partial" if _auto_result["applied"] else "cancelled"
+            _auto_result["reason"] = reason
+    del _auto_jobs[:]
+    _set_auto_state(None)
+
+
 def _abort_automation(reason):
     _log("automation aborted: %s" % reason)
+    if _auto_result is not None:
+        _auto_result["status"] = "partial" if _auto_result["applied"] else "failed"
+        _auto_result["reason"] = reason
     del _auto_jobs[:]
     _set_auto_state("finish")
 
@@ -2417,25 +2439,46 @@ def _abort_automation(reason):
 def _enqueue_automation(points, apply_value, value_key="value", label=""):
     """Schedule `points` ([{time_bars, <value_key>}]) for callback processing.
     `apply_value(float)` writes one value. Returns immediately."""
-    if not points:
-        return {"ok": False, "error": "no points"}
+    global _auto_identity, _auto_result
+    if not isinstance(points, list) or not 1 <= len(points) <= AUTO_MAX_POINTS:
+        return {"ok": False, "error": "Expected 1 to %d automation points" % AUTO_MAX_POINTS}
+    if len(_auto_jobs) >= AUTO_MAX_JOBS or _auto_state == "finish":
+        return {"ok": False, "error": "Automation scheduler is busy"}
+    if _auto_state is not None and _auto_identity != _identity():
+        _invalidate_automation("controller/project identity changed")
+        return {"ok": False, "error": "Automation target changed"}
     try:
         spb = _seconds_per_bar()
+        if not math.isfinite(spb) or spb <= 0:
+            raise ValueError("Invalid project tempo")
+        low, high = (10.0, 522.0) if value_key == "bpm" else (
+            (-1.0, 1.0) if label == "channel_pan" else (0.0, 1.0))
         sched = []
         for pt in points:
-            t_bars = max(0.0, float(pt.get("time_bars", 0.0)))
-            sched.append((t_bars * spb, float(pt[value_key])))
+            if not isinstance(pt, dict):
+                raise ValueError("Automation points must be objects")
+            t_bars, value = pt.get("time_bars", 0.0), pt.get(value_key)
+            if (type(t_bars) not in (int, float) or not math.isfinite(t_bars)
+                    or not 0 <= t_bars * spb <= AUTO_MAX_SECONDS
+                    or type(value) not in (int, float) or not math.isfinite(value)
+                    or not low <= value <= high):
+                raise ValueError("Invalid automation time or value")
+            sched.append((t_bars * spb, float(value)))
         sched.sort(key=lambda x: x[0])
         job = {"sched": sched, "idx": 0, "apply": apply_value, "label": label, "t0": None}
 
-        if _auto_state in (None, "finish"):
+        if _auto_state is None:
+            if transport.isRecording() != 0 or transport.isPlaying() != 0:
+                return {"ok": False, "error": "Automation cannot take over active transport"}
+            _auto_identity = _identity()
+            _auto_result = {"status": "pending", "scheduled": 0, "applied": 0, "failed": 0}
             _song_transport()
-            if transport.isRecording() == 0:
-                transport.record()   # arm; FL may now show its "Recording" prompt
+            transport.record()   # arm; FL may now show its "Recording" prompt
             _set_auto_state("arm")
         elif _auto_state == "roll":
             job["t0"] = time.monotonic()
         _auto_jobs.append(job)
+        _auto_result["scheduled"] += len(sched)
         total_bars = max((float(pt.get("time_bars", 0.0)) for pt in points), default=0.0)
         return {
             "ok": True,
@@ -2444,6 +2487,7 @@ def _enqueue_automation(points, apply_value, value_key="value", label=""):
             "approx_duration_sec": round(total_bars * spb, 2),
             "start_timeout_sec": AUTO_START_TIMEOUT,
             "mode": "async",
+            "status": "pending",
             "note": "Recording live without blocking FL's UI; playback starts once "
                     "Record is armed and the clip finishes after the last point. "
                     "FL records what its recording filter allows (right-click "
@@ -2465,6 +2509,11 @@ def _apply_due_points(now):
                 if "unsafe" in str(e).lower() and late < AUTO_LATE_LIMIT:
                     break   # FL is busy (dialog, plugin loading); retry next tick
                 _log("automation apply (%s) failed: %s" % (job.get("label"), e))
+                if _auto_result is not None:
+                    _auto_result["failed"] += 1
+            else:
+                if _auto_result is not None:
+                    _auto_result["applied"] += 1
             job["idx"] += 1
     _auto_jobs[:] = [j for j in _auto_jobs if j["idx"] < len(j["sched"])]
 
@@ -2476,6 +2525,9 @@ def _process_automation():
     record prompt to be answered), "starting" (playback requested), "roll"
     (applying points), "finish" (stopping playback and disarming Record)."""
     if _auto_state is None:
+        return
+    if _auto_identity != _identity() or _project_state != "ready":
+        _invalidate_automation("controller/project identity changed")
         return
     now = time.monotonic()
     waited = now - _auto_since
@@ -2492,18 +2544,25 @@ def _process_automation():
             elif transport.isRecording() == 0:
                 _abort_automation("Record is not armed (the record prompt was closed?)")
             else:
+                if transport.isPlaying() != 0:
+                    _invalidate_automation("playback started outside automation workflow")
+                    return
                 _song_transport()
-                if transport.isPlaying() == 0:
-                    transport.start()   # toggles play/pause, so only once
+                transport.start()   # toggles play/pause, so only once
                 _set_auto_state("starting")
         elif _auto_state == "starting":
             if transport.isPlaying() == 1:
                 for job in _auto_jobs:
                     job["t0"] = now
                 _set_auto_state("roll")
+                if _auto_result is not None:
+                    _auto_result["status"] = "running"
             elif waited > AUTO_START_TIMEOUT:
                 _abort_automation("playback did not start")
         if _auto_state == "roll":
+            if transport.isPlaying() != 1 or transport.isRecording() != 1:
+                _invalidate_automation("transport changed during automation")
+                return
             _apply_due_points(now)
             if not _auto_jobs:
                 _set_auto_state("finish")
@@ -2513,13 +2572,15 @@ def _process_automation():
                 transport.stop()
             if transport.isRecording() == 1:
                 transport.record()  # disarm; never toggles Record on
+            if _auto_result is not None and _auto_result["status"] == "running":
+                _auto_result["status"] = ("completed" if not _auto_result["failed"] else
+                                          "partial" if _auto_result["applied"] else "failed")
             _set_auto_state(None)
     except Exception as e:
         # Usually "Operation unsafe" while FL is busy: retry on the next tick.
         if waited > AUTO_START_TIMEOUT:
             _log("automation gave up in state %s: %s" % (_auto_state, e))
-            del _auto_jobs[:]
-            _set_auto_state(None)
+            _invalidate_automation("scheduler failed to reconcile transport")
 
 
 def h_automation_record_tempo(p):
@@ -2643,10 +2704,8 @@ def h_project_changed_flag(_):
     if not hasattr(general, "getChangedFlag"):
         return _unsupported("The project changed flag (general.getChangedFlag)", "FL Studio with API version 1+")
     flag = general.getChangedFlag()
-    try:
-        flag = int(flag)
-    except (TypeError, ValueError):
-        flag = 1 if flag else 0
+    if type(flag) is not int or flag not in (0, 1, 2):
+        return {"ok": False, "error": "Invalid native changed flag"}
     return {"ok": True, "changed": bool(flag), "flag": flag}
 
 
@@ -3278,8 +3337,10 @@ _HANDLERS = {
 
 def OnInit():
     global _started_at, _idle_calls, _midi_wakes, _last_id, _pending_response
-    global _controller_generation, _project_generation, _project_state, _LAST_PROJECT_LOAD
+    global _controller_generation, _project_generation, _project_state, _LAST_PROJECT_LOAD, _auto_result
     try:
+        _invalidate_automation("controller initialized")
+        _auto_result = None
         _started_at = time.monotonic()
         _controller_generation = "%s:%s:%s" % (os.getpid(), time.time_ns(), time.monotonic_ns())
         _project_generation = 0
@@ -3299,6 +3360,7 @@ def OnInit():
 
 def OnDeInit():
     try:
+        _invalidate_automation("controller deinitialized")
         _write_heartbeat(force=True, stopped=True)
         _log("bridge stopped")
     except Exception as e:
@@ -3327,6 +3389,7 @@ def OnProjectLoad(status):
             if status == getattr(midi, name, default):
                 state = label
                 break
+        _invalidate_automation("project load callback")
         _project_generation += 1
         _project_state = {"loaded": "ready", "start": "loading"}.get(state, "error")
         _LAST_PROJECT_LOAD = {

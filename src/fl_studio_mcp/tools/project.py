@@ -516,8 +516,12 @@ def register(tools: ToolRegistrar) -> None:
         from .. import fl_windows, flp_parser
 
         client = get_client()
-        client.call("meta.ping")  # Pin the controller/project before resolving the filename.
-        target = flp_transaction.resolve_live_project_path(window_title=fl_windows.fl_main_window_title() or "")
+        info = client.call("meta.ping")  # Pin the controller/project before resolving the filename.
+        pid = info.get("pid")
+        title = fl_windows.fl_main_window_title(expected_pid=pid) if type(pid) is int and pid > 0 else None
+        if not title:
+            return {"ok": False, "status": "unverified", "error": "Cannot bind FL window to the controller"}
+        target = flp_transaction.resolve_live_project_path(window_title=title)
         if target.get("ok") is not True:
             return {"ok": False, "status": "unverified", "error": "Cannot establish saved project path",
                     "hint": "Use FL Studio Save As for untitled or ambiguous projects.", "target": target}
@@ -534,7 +538,10 @@ def register(tools: ToolRegistrar) -> None:
                 return result
             deadline = time.monotonic() + 3.0
             while time.monotonic() < deadline:
-                current = flp_transaction.resolve_live_project_path(window_title=fl_windows.fl_main_window_title() or "")
+                title = fl_windows.fl_main_window_title(expected_pid=pid)
+                if not title:
+                    break
+                current = flp_transaction.resolve_live_project_path(window_title=title)
                 if current.get("ok") is not True or Path(current["path"]) != path:
                     break
                 flag = client.call("project.changedFlag")

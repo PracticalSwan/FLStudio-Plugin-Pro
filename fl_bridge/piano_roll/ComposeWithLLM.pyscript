@@ -333,7 +333,8 @@ def _process_queue():
             f.truncate()
     except Exception:
         return
-    action_state = {"applied_count": 0, "errors": []}
+    action_state = {"applied_count": 0, "errors": [], "action_count": len(content),
+                    "completed_actions": 0}
     if request_id is not None:
         action_state["request_id"] = request_id
     for index, req in enumerate(content):
@@ -341,6 +342,7 @@ def _process_queue():
             result = _dispatch(req)
             if result:
                 action_state.update(result)
+            action_state["completed_actions"] += 1
         except Exception as exc:
             action_state["errors"].append({"index": index,
                                            "action": req.get("action") if isinstance(req, dict) else None,

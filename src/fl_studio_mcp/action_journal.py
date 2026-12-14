@@ -144,6 +144,7 @@ class JournalEntry:
     rolled_back: bool = False
     note: str | None = None
     from_prior_session: bool = False
+    status: str = "completed"
 
     def as_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -152,6 +153,7 @@ class JournalEntry:
             "tool": self.tool,
             "args": self.args,
             "ok": self.ok,
+            "status": self.status,
             "strategy": self.strategy,
             "rolled_back": self.rolled_back,
         }
@@ -205,12 +207,20 @@ class JournalEntry:
         checkpoint = _opt_str("checkpoint")
         if strategy == "checkpoint" and checkpoint is None:
             return None
+        if type(data.get("ok")) is not bool:
+            return None
+        status = data.get("status", "completed" if data["ok"] else "failed")
+        if status not in ("completed", "failed", "pending", "partial", "unknown"):
+            return None
+        if data["ok"] != (status == "completed"):
+            return None
         return cls(
             id=entry_id,
             timestamp=str(data.get("timestamp") or ""),
             tool=tool,
             args=args if isinstance(args, dict) else {},
-            ok=bool(data.get("ok", True)),
+            ok=data["ok"],
+            status=status,
             strategy=strategy,
             checkpoint=checkpoint,
             inverse=parsed_inverse,
@@ -531,7 +541,7 @@ class ActionJournal:
         if not self.should_record(tool):
             return None
         safe_args = dict(args) if isinstance(args, dict) else {}
-        from .protocol import batch_error
+        from .protocol import batch_error, incomplete_status
 
         effective_ok = ok is True
         effective_err = error
@@ -543,7 +553,14 @@ class ActionJournal:
             if detail:
                 effective_ok = False
                 effective_err = effective_err or detail
-        strategy, checkpoint, inverse, note = _extract_strategy(tool, safe_args, result, effective_ok)
+        status = incomplete_status(result, batch=tool == "fl_batch")
+        if status is not None:
+            effective_ok = False
+            strategy, checkpoint, inverse, note = (
+                "manual", None, None, "Operation has not established completed execution; reconcile before rollback.")
+        else:
+            status = "completed" if effective_ok else "failed"
+            strategy, checkpoint, inverse, note = _extract_strategy(tool, safe_args, result, effective_ok)
         with self._lock:
             entry = JournalEntry(
                 id=self._next_id,
@@ -551,6 +568,7 @@ class ActionJournal:
                 tool=tool,
                 args=_summarize_args(safe_args),
                 ok=effective_ok,
+                status=status,
                 strategy=strategy,
                 checkpoint=checkpoint,
                 inverse=inverse,
@@ -657,7 +675,8 @@ class ActionJournal:
         with self._lock:
             candidates = [
                 e for e in reversed(self._entries)
-                if not e.rolled_back and e.strategy != "noop" and (e.ok or e.strategy == "checkpoint")
+                if not e.rolled_back and e.strategy != "noop" and (
+                    e.ok or e.strategy == "checkpoint" or e.status in ("pending", "partial", "unknown"))
             ]
         if entry_id is not None:
             targets: list[JournalEntry] = []

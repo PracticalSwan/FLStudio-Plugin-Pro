@@ -148,7 +148,7 @@ def test_set_preset_degrades_when_unavailable():
         assert r.get("ok") is False
 
 
-def test_automation_is_async_non_blocking():
+def test_automation_is_async_non_blocking(fake_automation):
     r = bridge._execute(
         "automation.recordTempo",
         {"points": [{"time_bars": 0, "bpm": 120}, {"time_bars": 4, "bpm": 130}]},
@@ -236,6 +236,32 @@ def test_automation_starts_playback_after_arming_and_times_from_there(fake_autom
     assert bridge._auto_state is None
 
 
+@pytest.mark.parametrize("phase", ["arm", "start", "starting", "roll", "finish"])
+def test_project_load_invalidates_automation_without_touching_transport(
+        fake_automation, monkeypatch, phase):
+    fake, applied, _, tick = fake_automation
+    monkeypatch.setattr(bridge, "_write_heartbeat", lambda **kwargs: None)
+    _record_tempo([{"time_bars": 4, "bpm": 123}])
+    bridge._set_auto_state(phase)
+    before = list(fake.calls)
+    bridge.OnProjectLoad(0)
+    bridge.OnProjectLoad(100)
+    tick(12)
+    assert fake.calls == before and applied == []
+    assert not bridge._auto_jobs and bridge._auto_state is None
+
+
+@pytest.mark.parametrize("points", [
+    [{"time_bars": -1, "bpm": 120}], [{"time_bars": 0, "bpm": float("inf")}],
+    [{"time_bars": True, "bpm": 120}], [{"time_bars": 0, "bpm": True}],
+    [{"time_bars": 5000, "bpm": 120}], [{"time_bars": 0, "bpm": 0}],
+])
+def test_automation_rejects_invalid_points_before_recording(fake_automation, points):
+    fake, _, _, _ = fake_automation
+    result = _record_tempo(points)
+    assert result["ok"] is False and fake.calls == [] and not bridge._auto_jobs
+
+
 def test_automation_waits_for_record_prompt(fake_automation):
     fake, applied, prompt, tick = fake_automation
     _record_tempo([{"time_bars": 0, "bpm": 100}])
@@ -278,14 +304,15 @@ def test_automation_retries_unsafe_point(fake_automation, monkeypatch):
     assert applied == [100]
 
 
-def test_automation_does_not_rearm_when_already_recording(fake_automation):
+def test_automation_refuses_to_take_over_active_transport(fake_automation):
     fake, _, _, tick = fake_automation
     fake.recording = 1
     fake.playing = 1
     _record_tempo([{"time_bars": 0, "bpm": 100}])
     tick(bridge.AUTO_ARM_SETTLE + 0.01)
     tick(0.02)
-    assert "record" not in fake.calls[:1] and "start" not in fake.calls
+    assert fake.calls == []
+    assert (fake.playing, fake.recording) == (1, 1)
 
 
 def test_transport_refocuses_song_when_plugin_has_focus(monkeypatch):

@@ -150,6 +150,17 @@ async def workflow_scope(directory: Path, timeout: float = 30.0):
             await to_thread.run_sync(lock.__exit__, None, None, None)
 
 
+def _check_action_policy(actions) -> None:
+    """Restrict exact canonical native RPC names before publishing any batch."""
+    disabled = {name.strip().casefold() for name in
+                os.environ.get("FLMCP_DISABLE_ACTIONS", "").split(",") if name.strip()}
+    for action, _ in actions:
+        if not isinstance(action, str) or not action:
+            raise ValueError("Expected a non-empty native action name")
+        if action.casefold() in disabled:
+            raise RPCError(action, "native action disabled by FLMCP_DISABLE_ACTIONS")
+
+
 def _try_wake(sender: Callable[[], bool] | None) -> None:
     if sender is not None:
         try:
@@ -204,8 +215,9 @@ class BridgeClient:
             and heartbeat["protocol"] == PROTOCOL
             and heartbeat.get("bridge_version") == __version__
             and valid_identity(heartbeat.get("identity"))
-            and heartbeat.get("project_state") in {"ready", "loading", "error"}
-            and type(heartbeat.get("pid")) is int and heartbeat["pid"] > 0
+            and isinstance(heartbeat.get("project_state"), str)
+            and heartbeat["project_state"] in {"ready", "loading", "error"}
+            and type(heartbeat.get("pid")) is int and 0 < heartbeat["pid"] < 2**32
             and type(ts) in (int, float)
             and ts > 0
             and now - HEARTBEAT_MAX_AGE <= ts <= now + HEARTBEAT_MAX_AGE
@@ -214,11 +226,19 @@ class BridgeClient:
         return {}
 
     def is_connected(self) -> bool:
-        return bool(self._fresh_heartbeat())
+        from .fl_windows import controller_window_conflict
+
+        heartbeat = self._fresh_heartbeat()
+        return bool(heartbeat and controller_window_conflict(heartbeat["pid"]) is None)
 
     def _require_heartbeat(self, action: str, deadline: float) -> dict[str, Any]:
+        from .fl_windows import controller_window_conflict
+
         heartbeat = self._fresh_heartbeat()
         if heartbeat:
+            conflict = controller_window_conflict(heartbeat["pid"])
+            if conflict:
+                raise RPCError(action, conflict)
             return heartbeat
 
         # A wake-only controller cannot refresh its heartbeat between calls.
@@ -234,6 +254,9 @@ class BridgeClient:
                     next_wake = now + WAKE_RETRY_INTERVAL
                 heartbeat = self._fresh_heartbeat()
                 if heartbeat:
+                    conflict = controller_window_conflict(heartbeat["pid"])
+                    if conflict:
+                        raise RPCError(action, conflict)
                     return heartbeat
                 _sleep_until(probe_deadline)
         raise RPCError(action, UNAVAILABLE)
@@ -423,6 +446,7 @@ class BridgeClient:
             _request_lock.release()
 
     def call(self, action: str, **params: Any) -> Any:
+        _check_action_policy(((action, params),))
         with guard_piano_roll_actions(((action, params),)):
             return self._exchange(action, {"action": action, "params": params}).get("result")
 
@@ -430,6 +454,7 @@ class BridgeClient:
         """Run up to 32 actions in order, returning one success/error record per action."""
         if len(actions) > MAX_BATCH_ACTIONS:
             raise RPCError("batch", f"expected at most {MAX_BATCH_ACTIONS} actions")
+        _check_action_policy(actions)
         payload = {"batch": [{"action": action, "params": params} for action, params in actions]}
         with guard_piano_roll_actions(actions):
             return self._exchange("batch", payload)["results"]

@@ -125,6 +125,8 @@ mcp_command.json
 mcp_response.json
 mcp_heartbeat.json
 mcp_command.lock
+mcp_workflow.lock
+action_journal.json.lock
 mcp_command.*.tmp
 fLMCP_log.txt
 

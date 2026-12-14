@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from contextlib import contextmanager
@@ -143,12 +144,43 @@ def clear_state() -> None:
         pass
 
 
+def _valid_receipt(state, request_id, action_count=None):
+    """A matching nonce alone cannot acknowledge a native score operation."""
+    if not isinstance(state, dict) or state.get("request_id") != request_id:
+        return False
+    count, completed = state.get("action_count"), state.get("completed_actions")
+    if (type(count) is not int or count < 1 or
+            (action_count is not None and count != action_count) or
+            type(completed) is not int or not 0 <= completed <= count):
+        return False
+    notes, errors = state.get("notes"), state.get("errors")
+    if (type(state.get("ppq")) is not int or state["ppq"] <= 0 or
+            type(state.get("noteCount")) is not int or not isinstance(notes, list) or
+            state["noteCount"] != len(notes) or
+            not isinstance(errors, list) or
+            type(state.get("applied_count")) is not int or state["applied_count"] < 0):
+        return False
+    for note in notes:
+        if (not isinstance(note, dict) or type(note.get("midi")) is not int or
+                not 0 <= note["midi"] <= 127):
+            return False
+        for key in ("time_quarters", "duration_quarters", "time_bars", "duration_bars"):
+            value = note.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                return False
+    if not errors:
+        return completed == count
+    return (len(errors) == 1 and completed < count and isinstance(errors[0], dict)
+            and type(errors[0].get("index")) is int and errors[0]["index"] == completed
+            and isinstance(errors[0].get("error"), str) and bool(errors[0]["error"]))
+
+
 def wait_for_state(deadline_sec: float = 3.0, expected_request_id: str | None = None) -> dict | None:
     end = time.monotonic() + deadline_sec
     while time.monotonic() < end:
         data = _read_json(_path("STATE_FILE"))
         if isinstance(data, dict) and (expected_request_id is None or
-                                      data.get("request_id") == expected_request_id):
+                                      _valid_receipt(data, expected_request_id)):
             return data
         time.sleep(max(0.0, min(0.05, end - time.monotonic())))
     return None
@@ -221,6 +253,8 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path):
     else:
         trigger = None
     state = wait_for_state(wait_sec, expected_request_id=request_id) if trigger else None
+    if not _valid_receipt(state, request_id, len(actions)):
+        state = None
     if trigger and state is None:
         _write_json(request_path, [])
 

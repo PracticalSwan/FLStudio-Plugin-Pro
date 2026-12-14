@@ -21,7 +21,7 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
         def call(self, action, **params):
             nonlocal changed
             if action == "meta.ping":
-                return {"ok": True}
+                return {"ok": True, "pid": 10}
             if action == "project.changedFlag":
                 return {"ok": True, "flag": int(changed)}
             assert action == "project.save"
@@ -31,7 +31,7 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
             return {"ok": False, "dispatched": True, "status": "dispatched"}
 
     monkeypatch.setattr(project, "get_client", Client)
-    monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda: "work.flp - FL Studio 2026")
+    monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda **kw: "work.flp - FL Studio 2026")
     monkeypatch.setattr(flp_transaction, "resolve_live_project_path",
                         lambda **kw: {"ok": True, "path": str(target)})
     reg = Registrar()
@@ -47,14 +47,39 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
         assert target.read_bytes() == original
 
 
+@pytest.mark.parametrize("windows", [
+    [(1, fl_windows.MAIN_FORM_CLASS, "a.flp", 10),
+     (2, fl_windows.MAIN_FORM_CLASS, "b.flp", 20)],
+    [(1, fl_windows.MAIN_FORM_CLASS, "a.flp", 20)],
+])
+def test_save_refuses_wrong_or_ambiguous_controller_window(monkeypatch, windows):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(fl_windows, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(fl_windows, "_user32", lambda: object())
+    monkeypatch.setattr(fl_windows, "_windows", lambda *_a, **_kw: windows)
+
+    class Client:
+        def call(self, action, **params):
+            assert action == "meta.ping"
+            return {"ok": True, "pid": 10}
+
+    monkeypatch.setattr(project, "get_client", Client)
+    monkeypatch.setattr(flp_transaction, "resolve_live_project_path",
+                        lambda **kw: pytest.fail("ambiguous window must not resolve a path"))
+    reg = Registrar()
+    project.register(reg)
+    assert reg.tools["project_save"]()["ok"] is False
+
+
 def test_save_refuses_unidentified_target(monkeypatch):
-    monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda: "Untitled")
+    monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda **kw: "Untitled")
     monkeypatch.setattr(flp_transaction, "resolve_live_project_path", lambda **kw: {"ok": False})
 
     class Client:
         def call(self, action, **params):
             assert action == "meta.ping"
-            return {"ok": True}
+            return {"ok": True, "pid": 10}
 
     monkeypatch.setattr(project, "get_client", Client)
     reg = Registrar()

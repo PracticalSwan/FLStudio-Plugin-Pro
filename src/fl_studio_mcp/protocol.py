@@ -36,7 +36,9 @@ def _check_depth(value, depth=0):
     if depth > 64:
         raise ValueError("JSON nesting exceeds 64 levels")
     if isinstance(value, dict):
-        for item in value.values():
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("JSON object keys must be strings")
             _check_depth(item, depth + 1)
     elif isinstance(value, (list, tuple)):
         for item in value:
@@ -76,10 +78,31 @@ def batch_error(records: Any) -> str | None:
     return None
 
 
+def incomplete_status(value: Any, *, batch: bool = False) -> str | None:
+    """Recognize pending/uncertain operation receipts, including native batches."""
+    if not isinstance(value, dict):
+        return None
+    status = value.get("status")
+    if isinstance(status, str):
+        if status in ("partial", "unknown", "unverified"):
+            return "unknown" if status == "unverified" else status
+        if status in ("pending", "running", "dispatched", "awaiting_user"):
+            return "pending"
+    if value.get("mode") == "async":
+        return "pending"
+    if batch and isinstance(value.get("results"), list):
+        states = [incomplete_status(row.get("result")) for row in value["results"]
+                  if valid_response_record(row) and row["ok"]]
+        for state in ("unknown", "partial", "pending"):
+            if state in states:
+                return state
+    return None
+
+
 def valid_identity(value: Any) -> bool:
     return (isinstance(value, dict) and set(value) == {"controller", "project"}
             and isinstance(value["controller"], str) and 0 < len(value["controller"]) <= 128
-            and type(value["project"]) is int and value["project"] >= 0)
+            and type(value["project"]) is int and 0 <= value["project"] < 2**63)
 
 
 def encode_command(request_id: int, payload: dict[str, Any], *, identity=None) -> bytes:

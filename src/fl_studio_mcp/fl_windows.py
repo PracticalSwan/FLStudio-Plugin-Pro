@@ -261,7 +261,7 @@ def _user32():
 _TITLE_BUFFER_CHARS = 1024
 
 
-def _windows(user32, parent=None) -> list[tuple[int, str, str, int]]:
+def _windows(user32, parent=None, *, visible_only=True) -> list[tuple[int, str, str, int]]:
     """(hwnd, class, title, pid) of visible top-level windows, or of `parent`'s children."""
     import ctypes
     from ctypes import wintypes
@@ -270,7 +270,7 @@ def _windows(user32, parent=None) -> list[tuple[int, str, str, int]]:
     proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def collect(hwnd, _):
-        if parent is None and not user32.IsWindowVisible(hwnd):
+        if parent is None and visible_only and not user32.IsWindowVisible(hwnd):
             return True
         cls = ctypes.create_unicode_buffer(128)
         # Long project paths in FL's caption overflow 256 characters.
@@ -552,6 +552,8 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5) -> dict:
         mains = [(hwnd, pid) for hwnd, cls, _, pid in windows if cls == MAIN_FORM_CLASS]
         if not mains:
             return {"ok": False, "reason": "FL Studio's window was not found"}
+        if len(mains) != 1:
+            return {"ok": False, "ambiguous": True, "reason": "Multiple FL Studio main windows"}
         pids = {pid for _, pid in mains}
         deadline = time.monotonic() + wait
         form = _find_piano_roll(user32, [hwnd for hwnd, _ in mains])
@@ -643,20 +645,40 @@ end tell
     return title or None
 
 
-def fl_main_window_title() -> str | None:
+def controller_window_conflict(pid: int) -> str | None:
+    """Detect conflicting Windows instances without relying on foreground focus."""
+    if sys.platform != "win32":
+        return None
+    try:
+        user32 = _user32()
+        if user32 is None:
+            return "FL window enumeration unavailable"
+        mains = [row for row in _windows(user32, visible_only=False) if row[1] == MAIN_FORM_CLASS]
+        if len(mains) > 1:
+            return "Multiple FL Studio instances; close other instances before dispatch"
+        if mains and mains[0][3] != pid:
+            return "Controller PID does not match the FL main window"
+    except Exception:
+        return "Could not verify FL window identity"
+    return None
+
+
+def fl_main_window_title(expected_pid: int | None = None) -> str | None:
     """Caption of FL Studio's main window (it names the open project), or None.
 
     Windows reads the `TFruityLoopsMainForm` window; macOS asks System Events
     (needs Accessibility); other platforms return None."""
     if sys.platform == "darwin":
-        return _mac_main_window_title()
+        # The legacy AppleScript title lookup cannot bind to a controller PID.
+        return _mac_main_window_title() if expected_pid is None else None
     user32 = _user32()
     if user32 is None:
         return None
     try:
-        for _hwnd, cls, title, _pid in _windows(user32):
-            if cls == MAIN_FORM_CLASS:
-                return title or None
+        mains = [(title, pid) for _, cls, title, pid in _windows(user32)
+                 if cls == MAIN_FORM_CLASS]
+        if len(mains) == 1 and (expected_pid is None or mains[0][1] == expected_pid):
+            return mains[0][0] or None
     except Exception:
         log.debug("could not read FL's main window title", exc_info=True)
     return None

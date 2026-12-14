@@ -152,18 +152,18 @@ def build_app() -> MCPServer:
             try:
                 async with fl_state_lock, workflow_scope(paths.bridge_dir()):
                     outcome = await call_next(ctx)
+                    if isinstance(tool_name, str):
+                        _record_call_outcome(journal, tool_name, tool_args, outcome)
             finally:
                 _PREFLIGHT_BULK_PATTERN.reset(token)
-            if isinstance(tool_name, str):
-                _record_call_outcome(journal, tool_name, tool_args, outcome)
             return outcome
         # MCP 2 runs sync handlers in worker threads. The piano-roll request and
         # state files, selected channel/pattern and FL window focus are shared.
         if ctx.method in {"tools/call", "resources/read"}:
             async with fl_state_lock, workflow_scope(paths.bridge_dir()):
                 outcome = await call_next(ctx)
-            if isinstance(tool_name, str):
-                _record_call_outcome(journal, tool_name, tool_args, outcome)
+                if isinstance(tool_name, str):
+                    _record_call_outcome(journal, tool_name, tool_args, outcome)
             return outcome
         return await call_next(ctx)
 

@@ -55,13 +55,36 @@ def _staged(monkeypatch, tmp_path, *, menu_ok, hotkey, state, reason="no piano r
                         lambda script, folder: {"ok": True, "steps": 5} if menu_ok
                         else {"ok": False, "reason": reason})
     monkeypatch.setattr(keystroke, "send_hotkey_windows", lambda: hotkey)
-    monkeypatch.setitem(file_bridge.__dict__, "wait_for_state", lambda wait, expected_request_id: state)
+    monkeypatch.setitem(file_bridge.__dict__, "wait_for_state",
+                        lambda wait, expected_request_id:
+                        None if state is None else {**state, "request_id": expected_request_id})
     result = file_bridge.stage_and_run([{"action": "clear"}], wait_sec=0.1)
     return result, json.loads((tmp_path / "fLMCP_request.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("receipt", [
+    {"request_id": "current"},
+    {"request_id": "current", "noteCount": 1, "notes": [], "errors": [],
+     "action_count": 1, "completed_actions": 1, "ppq": 96, "applied_count": 0},
+    {"request_id": "current", "noteCount": 0, "notes": [], "errors": [],
+     "action_count": 1, "completed_actions": 0, "ppq": 96, "applied_count": 0},
+])
+def test_matching_request_id_does_not_prove_completion(tmp_path, monkeypatch, receipt):
+    monkeypatch.setitem(file_bridge.__dict__, "PR_DIR", tmp_path)
+    file_bridge.STATE_FILE.write_text(json.dumps(receipt), encoding="utf-8")
+    assert file_bridge.wait_for_state(0.02, expected_request_id="current") is None
+
+
+def test_stage_rejects_incomplete_matching_receipt(monkeypatch, tmp_path):
+    result, _ = _staged(monkeypatch, tmp_path, menu_ok=True, hotkey=False, state={"noteCount": 0})
+    assert not result["ok"]
+
+
 def test_stage_and_run_prefers_the_tools_menu(monkeypatch, tmp_path):
-    result, _ = _staged(monkeypatch, tmp_path, menu_ok=True, hotkey=True, state={"noteCount": 0})
+    result, _ = _staged(monkeypatch, tmp_path, menu_ok=True, hotkey=True, state={
+        "noteCount": 0, "notes": [], "errors": [], "action_count": 1,
+        "completed_actions": 1, "ppq": 96, "applied_count": 0,
+    })
     assert result["ok"] is True
     assert result["trigger"] == "tools_menu"
     assert result["hotkey_sent"] is False

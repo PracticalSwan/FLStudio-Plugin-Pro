@@ -173,7 +173,8 @@ def register(mcp: MCPServer, *, journal: ActionJournal | None = None) -> None:
                 "'lean', 'core', 'mixer,piano_roll'), or call fl_enable_toolsets at runtime. Selections "
                 "combine. Use all,unsupported to include legacy placeholders. fl_ping, fl_list_toolsets, "
                 "fl_search_tools and fl_enable_toolsets are included in every selection. "
-                "FLMCP_DISABLE_TOOLS excludes comma-separated tool names from any selection."
+                "FLMCP_DISABLE_TOOLS excludes named tool interfaces from selection, not equivalent operations. "
+                "FLMCP_DISABLE_ACTIONS excludes exact comma-separated native RPC action names from dispatch."
             ),
         }
 
