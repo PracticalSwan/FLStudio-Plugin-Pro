@@ -49,6 +49,7 @@ log = logging.getLogger(__name__)
 STORE_DIRNAME = ".flmcp"
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = 1
+_LOCK_FORMAT = b"flmcp version store: kernel lock .lock.v2\n"
 MAX_PENDING_TRANSACTIONS = 16
 MAX_OPS_PER_TRANSACTION = 500
 
@@ -716,22 +717,51 @@ class FlpTransactionManager:
 
     # -- store helpers -----------------------------------------------------
 
+    @staticmethod
+    def _legacy_fence_exists(fence: Path, marker: Path) -> bool:
+        try:
+            parent_info = fence.lstat()
+            if (not stat.S_ISDIR(parent_info.st_mode)
+                    or getattr(parent_info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return False
+            info = marker.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_size != len(_LOCK_FORMAT)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return False
+            with marker.open("rb") as handle:
+                return handle.read(len(_LOCK_FORMAT) + 1) == _LOCK_FORMAT
+        except FileNotFoundError:
+            return False
+
     @contextlib.contextmanager
     def _store_lock(self, root: Path) -> Iterator[None]:
         from .bridge_client import _process_lock
 
         root.mkdir(parents=True, exist_ok=True)
         legacy = root / ".lock"
+        marker = legacy / "format"
         lock = root / ".lock.v2"
         deadline = time.monotonic() + self._lock_timeout
-        # Old clients used an exclusive-create marker. Never assume a marker's
-        # age proves its owner is gone. All writers must be upgraded together.
         try:
             with _process_lock(lock, deadline):
-                while os.path.lexists(legacy):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Unverified legacy version-store lock")
-                    time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+                # Atomic mkdir competes with legacy exclusive file creation.
+                # A directory also survives the old stale-lock unlink attempt.
+                # Current writers serialize on the separate kernel lock.
+                while True:
+                    try:
+                        legacy.mkdir()
+                    except FileExistsError:
+                        if self._legacy_fence_exists(legacy, marker):
+                            break
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Unverified legacy version-store lock")
+                        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+                        continue
+                    with marker.open("xb") as handle:
+                        handle.write(_LOCK_FORMAT)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    break
                 yield
         except TimeoutError as exc:
             raise TimeoutError(f"Version store is locked by another process: {lock}") from exc

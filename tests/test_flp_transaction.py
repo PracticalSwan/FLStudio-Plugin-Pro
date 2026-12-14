@@ -1130,6 +1130,42 @@ def test_old_lock_is_not_removed_using_age_alone(tmp_path):
     assert lock.read_text(encoding="utf-8") == "owner-not-verified"
 
 
+def test_version_store_fences_legacy_exclusive_create_during_and_after_writes(tmp_path):
+    import subprocess
+
+    root = tmp_path / "store"
+    legacy = root / ".lock"
+    command = [sys.executable, "-c", (
+        "import os, sys; from pathlib import Path; path = Path(sys.argv[1]); "
+        "os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))"
+    ), str(legacy)]
+    manager = FlpTransactionManager(lock_timeout_sec=0.15)
+    with manager._store_lock(root):
+        blocked = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        expected = "PermissionError" if os.name == "nt" else "FileExistsError"
+        assert blocked.returncode != 0 and expected in blocked.stderr
+        assert legacy.is_dir()
+    os.utime(legacy, (time.time() - 3600, time.time() - 3600))
+    with pytest.raises(OSError):
+        legacy.unlink()  # Old releases use unlink after their stale-age check.
+    blocked = subprocess.run(command, capture_output=True, text=True, timeout=10)
+    assert blocked.returncode != 0 and expected in blocked.stderr
+    with manager._store_lock(root):
+        assert legacy.is_dir()
+
+
+def test_store_lock_preserves_an_unrecognized_directory(tmp_path):
+    root = tmp_path / "store"
+    legacy = root / ".lock"
+    legacy.mkdir(parents=True)
+    unknown = legacy / "unverified-owner"
+    unknown.write_bytes(b"legacy data")
+    with pytest.raises(TimeoutError, match="locked by another process"):
+        with FlpTransactionManager(lock_timeout_sec=0.05)._store_lock(root):
+            pytest.fail("unrecognized lock was adopted")
+    assert list(legacy.iterdir()) == [unknown] and unknown.read_bytes() == b"legacy data"
+
+
 def test_store_lock_excludes_other_processes_and_survives_crash(tmp_path):
     import subprocess
 
