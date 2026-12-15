@@ -1222,16 +1222,16 @@ def t_rel_journal(tmp: Path) -> dict[str, Any]:
     e_man = j.record("project_save", {}, result={"ok": True})
     e_fail = j.record("mixer_route", {"src_track": 1, "dst_track": 99}, ok=False, error="out of range")
     e_pre = j.record("plugin_next_preset", {"index": 0, "slot": -1, "location": "channel"}, result={"ok": True})
-    _check(e_inv.strategy == "inverse" and e_inv.inverse == ("mixer.setVolumeDb", {"track": 1, "db": 0.0}), "volume inverse")
+    _check(e_inv.strategy == "manual" and e_inv.inverse is None, "unguarded volume inverse is manual")
     _check(e_noop.strategy == "noop", "dry run not noop")
-    _check(e_cp.strategy == "checkpoint" and e_cp.checkpoint == "pre-intent-1", "checkpoint")
-    _check(e_fx.strategy == "inverse" and e_fx.inverse == ("mixer.setSlot", {"track": 2, "slot": 3, "enabled": False}), "fx inverse")
-    _check(e_undo.strategy == "fl_undo", "fl_undo")
+    _check(e_cp.strategy == "manual" and e_cp.checkpoint == "pre-intent-1", "manual checkpoint reference")
+    _check(e_fx.strategy == "manual" and e_fx.inverse is None, "unguarded FX inverse is manual")
+    _check(e_undo.strategy == "manual", "unowned Undo is manual")
     _check(e_man.strategy == "manual", "manual")
     _check(e_fail.strategy == "noop" and not e_fail.ok, "failed write")
-    _check(e_pre.strategy == "inverse" and e_pre.inverse[0] == "plugins.prevPreset", "preset inverse")
+    _check(e_pre.strategy == "manual" and e_pre.inverse is None, "unguarded preset inverse is manual")
     hist = j.history(limit=20, include_failed=False)
-    _check(hist["returned"] == 7 and hist["rollbackable_count"] == 5, f"history {hist['returned']}/{hist['rollbackable_count']}")
+    _check(hist["returned"] == 7 and hist["rollbackable_count"] == 0, f"history {hist['returned']}/{hist['rollbackable_count']}")
     strategies = sorted({e.strategy for e in (e_inv, e_noop, e_cp, e_fx, e_undo, e_man, e_fail, e_pre)})
     return {"strategies": strategies, "journaled": hist["returned"], "rollbackable": hist["rollbackable_count"]}
 
@@ -1816,37 +1816,35 @@ def t_v1_journal_console(tmp: Path) -> dict[str, Any]:
     from .action_journal import ActionJournal
 
     calls: list[tuple[str, dict[str, Any]]] = []
-    restored: list[str] = []
-    client = SimpleNamespace(call=lambda action, **params: calls.append((action, params)) or {"ok": True})
+    identity = {"controller": "bench", "project": 1}
+    def call(action, **params):
+        calls.append((action, params))
+        if action == "meta.ping":
+            return {"identity": identity, "project_state": "ready"}
+        return {"previous_bpm": 127, "bpm": 126}
+    client = SimpleNamespace(call=call)
     path = tmp / "journal" / "journal.json"
-    with _patched(action_journal, "get_client", lambda: client), \
-            _patched(action_journal.mix_session, "restore",
-                     lambda name, dry_run=False: restored.append(name) or {"ok": True}):
+    with _patched(action_journal, "get_client", lambda: client),             _patched(action_journal, "current_workflow_identity", lambda: identity):
         j = ActionJournal(persist_path=path)
-        j.record("mixer_set_volume_db", {"track": 1, "db": -3.0}, result={"previous_db": 0.0})
+        tempo = j.record("transport_set_tempo", {"bpm": 127}, result={"previous_bpm": 126, "bpm": 127})
         e_chain = j.record("mixer_apply_chain", {"track": 1, "chain": "x", "dry_run": False},
                            result={"ok": True, "checkpoint": "cp-7"})
         _check(json.loads(path.read_text(encoding="utf-8"))["next_id"] == 3, "journal not persisted")
-
-        j2 = ActionJournal(persist_path=path)  # a server restart
+        j2 = ActionJournal(persist_path=path)
         _check(j2.history()["total_recorded"] == 2, "restart lost journal entries")
-        blocked = j2.rollback(entry_id=e_chain.id, dry_run=False)
-        _check(not blocked["ok"] and e_chain.id in blocked["skipped"] and restored == [],
-               "prior-session entry rolled back without allow_prior_session")
+        blocked = j2.rollback(entry_id=tempo.id, dry_run=False, skip_blocked=True)
+        _check(not blocked["ok"] and not calls, "prior-session inverse dispatched")
         _check(any(r.get("reason") == action_journal.PRIOR_SESSION_REASON for r in blocked["results"]),
                "missing prior-session reason")
-        done = j2.rollback(entry_id=e_chain.id, dry_run=False, allow_prior_session=True)
-        _check(done["ok"] and restored == ["cp-7"], f"opt-in rollback {done}")
-
-        e_undo = j2.record("channel_set_name", {"index": 0, "name": "Lead"}, result={"ok": True})
-        j2.record("pattern_move", {"direction": 1}, result={"ok": True})
-        guarded = j2.rollback(steps=2, dry_run=False)
-        _check(not guarded["ok"] and guarded["skipped"] == [e_undo.id], f"global undo guard {guarded}")
-        _check(calls == [("patterns.move", {"direction": -1})], f"bridge calls {calls}")
-        skipped = next(r for r in guarded["results"] if r["id"] == e_undo.id)
-        _check(skipped["reason"] == "global_undo_requires_opt_in", f"skip reason {skipped['reason']}")
+        done = j2.rollback(entry_id=tempo.id, dry_run=False, allow_prior_session=True, skip_blocked=True)
+        _check(done["skipped"] == [e_chain.id] and calls[-1] == ("transport.setTempo", {
+            "bpm": 126, "expected_tempo_milli": 127000}), "guarded inverse did not restore")
+        before = list(calls)
+        undo = j2.record("channel_set_name", {"index": 0, "name": "Lead"}, result={"ok": True})
+        undo.strategy = "fl_undo"
         opted = j2.rollback(steps=1, dry_run=False, allow_global_undo=True)
-        _check(opted["ok"] and calls[-1] == ("project.undo", {}), "allow_global_undo did not undo")
+        _check(not opted["ok"] and calls == before, "legacy global Undo dispatched")
+        _check(opted["results"][0]["reason"] == action_journal.MANUAL_ROLLBACK_REASON, "missing manual reason")
 
     evil = "</script><img src=x onerror=alert(1)><!--"
     html = session_console.build_console_html({"project": {"name": evil, "bpm": 140},
@@ -1862,7 +1860,7 @@ def t_v1_journal_console(tmp: Path) -> dict[str, Any]:
         raise BenchmarkFailure("NaN meter accepted")
     except ValueError:
         pass
-    return {"journal_calls": len(calls), "restored": restored, "html_bytes": len(html)}
+    return {"journal_calls": len(calls), "guarded_tempo_restored": True, "html_bytes": len(html)}
 
 
 # --------------------------------------------------------------------------- registry & runner

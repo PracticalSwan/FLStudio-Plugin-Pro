@@ -41,7 +41,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `fl_search_tools` | query?, group?, include_params?, limit? | read | Search all fLMCP tools (including unloaded groups) by keyword or group without expanding full schemas into context. |
 | `fl_enable_toolsets` | enable?, disable? | write | Add or remove fLMCP tool groups, presets, or individual tools dynamically on the live session and emit `tools/list_changed`. |
 | `fl_history` | limit?, include_failed?, include_rolled_back?, tool_prefix? | read | List recent mutating fLMCP tool calls in the current server session with their rollback strategy (`checkpoint`, `inverse`, `fl_undo`, or `manual`). |
-| `fl_rollback` | steps?, entry_id?, allow_fl_undo?, allow_global_undo?, allow_prior_session?, skip_blocked?, dry_run? | write ⚠ | Preview or undo recent mutating fLMCP tool calls in reverse order using saved mix checkpoints, exact inverse actions, or FL Studio's native undo stack. |
+| `fl_rollback` | steps?, entry_id?, allow_fl_undo?, allow_global_undo?, allow_prior_session?, skip_blocked?, dry_run? | write ⚠ | Preview journal recovery; execute only a generation-bound guarded tempo inverse. |
 | `fl_session_console` | project_path?, project_name?, include_html? | read | Collect the state the fLMCP Session Console (MCP App `ui://flmcp/session-console`) renders: project, version timeline, project memory, recent tool journal and console tool names. |
 | `fl_run_benchmark` | categories?, task_ids?, include_markdown? | read | Run the offline FLBench producer benchmark (50 tasks across 10 categories: discovery, composition, FLP compiling, stems, mixing, sound design, samples, reliability, v1_compiler, v1_production) and return a pass/fail scorecard. |
 
@@ -49,9 +49,9 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 
 | Tool | Parameters | Kind | Description |
 | --- | --- | --- | --- |
-| `transport_play` |  | write | Start or toggle song/pattern playback in FL Studio (Play/Pause button). |
+| `transport_play` | allow_audio_recording? | write | Start or toggle song/pattern playback in FL Studio (Play/Pause button). |
 | `transport_stop` |  | write | Stop FL Studio playback and return the playhead to the start or loop marker. |
-| `transport_record` |  | write | Toggle FL Studio's global record arm state on or off. |
+| `transport_record` | allow_audio_recording? | write | Toggle FL Studio's global record arm state on or off. |
 | `transport_status` |  | read | Read current FL Studio playback and record state, playhead position, loop mode, and BPM. |
 | `transport_set_position` | position, unit? | write | Move FL Studio's playhead to an absolute position in bars, seconds, or ticks. |
 | `transport_song_length` |  | read | Read total length of the current FL Studio song or active pattern across time units. |

@@ -517,11 +517,11 @@ def register(
         ] = None,
         allow_fl_undo: Annotated[
             bool,
-            Field(description="If True (default), allow stepping FL Studio's native `project.undo` for `fl_undo` entries once `allow_global_undo=True` is also set; False always skips `fl_undo` entries."),
+            Field(description="Legacy compatibility flag; cannot authorize unowned native Undo."),
         ] = True,
         allow_global_undo: Annotated[
             bool,
-            Field(description="Explicit opt-in required before invoking FL Studio's unscoped global `project.undo` (default False, because global Undo can also revert manual edits you made in FL after the tool call). Scoped mix checkpoints and deterministic inverse actions run without this flag."),
+            Field(description="Legacy compatibility flag; automatic global Undo remains disabled even when True."),
         ] = False,
         allow_prior_session: Annotated[
             bool,
@@ -536,15 +536,11 @@ def register(
             Field(description="If True (default), preview the rollback plan and strategy per entry without touching FL Studio; set False to execute."),
         ] = True,
     ) -> dict[str, Any]:
-        """Preview or undo recent mutating fLMCP tool calls in reverse order using saved mix checkpoints, exact inverse actions, or FL Studio's native undo stack.
+        """Preview journal recovery; execute only a generation-bound guarded tempo inverse.
 
-        Always inspect the `dry_run=True` preview first (or call `fl_history`). Entries with an
-        automatic mix checkpoint restore via verified `mix_checkpoint_restore`; added FX effects
-        bypass their slot; other FL edits invoke `project.undo` only when `allow_global_undo=True`
-        is passed (protecting manual FL edits). Persisted entries from a prior server session
-        require `allow_prior_session=True`. By default rollback stops at the first blocked entry
-        (`skip_blocked=False`) to avoid out-of-order state restoration. Manual/external actions
-        (file exports, saves, playback) are flagged rather than guessed.
+        Other entries, including checkpoints and legacy global Undo, require manual inspection.
+        Explicit project Undo and checkpoint restore are separate tools. Prior-session tempo
+        entries require opt-in and the same generation. Stop at blocked entries by default.
         """
         return active_journal.rollback(
             steps=steps,

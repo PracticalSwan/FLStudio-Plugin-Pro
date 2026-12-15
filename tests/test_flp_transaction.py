@@ -1327,3 +1327,28 @@ def test_other_capture_failures_uninitialize_com_at_once(monkeypatch, tmp_path):
 def test_activation_timeout_is_a_timeout_error():
     assert issubclass(win_process_loopback._ActivationTimeout, TimeoutError)
     assert issubclass(win_process_loopback._ActivationTimeout, OSError)  # `auto` falls back on it
+
+
+def test_interrupted_empty_migration_fence_requires_reviewed_marker_repair(tmp_path):
+    root = tmp_path / "store"
+    legacy = root / ".lock"
+    legacy.mkdir(parents=True)
+    manager = FlpTransactionManager(lock_timeout_sec=0.05)
+    before = legacy.stat()
+    with pytest.raises(TimeoutError):
+        with manager._store_lock(root):
+            pytest.fail("unverified empty migration fence was adopted")
+    assert list(legacy.iterdir()) == []
+    assert legacy.stat().st_ino == before.st_ino
+    # In this disposable fixture the creation and ownership of the empty
+    # directory are independently known; emulate reviewed local repair.
+    marker = legacy / "format"
+    with marker.open("xb") as handle:
+        handle.write(flp_transaction._LOCK_FORMAT)
+        handle.flush()
+        os.fsync(handle.fileno())
+    with manager._store_lock(root):
+        assert marker.read_bytes() == flp_transaction._LOCK_FORMAT
+        with pytest.raises(OSError):
+            os.close(os.open(legacy, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    assert legacy.stat().st_ino == before.st_ino

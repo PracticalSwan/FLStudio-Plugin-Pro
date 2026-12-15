@@ -1,6 +1,6 @@
 [project]
 name = "flmcp-mcpb"
-version = "1.0.0+batch02.2"
+version = "1.0.0+batch02.3"
 description = "Claude Desktop bundle for fLMCP (runs the flmcp-studio package from PyPI)."
 requires-python = ">=3.10"
-dependencies = ["flmcp-studio==1.0.0+batch02.2"]
+dependencies = ["flmcp-studio==1.0.0+batch02.3"]

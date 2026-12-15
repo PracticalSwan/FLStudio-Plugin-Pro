@@ -1,14 +1,9 @@
 """In-session write journal and rollback planning for MCP tool calls.
 
 Records mutating tool calls executed by an MCPServer instance without issuing
-extra bridge reads during normal calls. Supports rollback via:
-  1. ``checkpoint`` — restores an automatic mix checkpoint created by the tool.
-  2. ``inverse`` — executes an exact deterministic inverse tool/bridge action
-     when the call outcome carried sufficient before-state.
-  3. ``fl_undo`` — steps FL Studio's native undo stack (`project.undo`). FL's undo
-     is global and unscoped: it also reverts manual edits the user made in FL after
-     the journaled call, so rollback only fires it with ``allow_global_undo=True``.
-  4. ``manual`` — marks non-reversible actions (saves, renders, file exports).
+extra bridge reads during normal calls. Automatic rollback is limited to the generation-bound, guarded tempo inverse.
+Other operations retain history and checkpoint references for manual recovery;
+global Undo cannot prove ownership of the top native undo entry.
 
 The journal lives in memory unless a ``persist_path`` is given or
 ``FLMCP_JOURNAL_PATH`` is set; then it is reloaded on start and saved atomically
@@ -30,7 +25,6 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import mix_session
 from .bridge_client import _process_lock, _tempo_milli, current_workflow_identity, get_client, native_batch_status
 from .protocol import BATCH_ITEM_OUTCOMES, MAX_BATCH_ACTIONS, RPCError, batch_item_outcome, valid_identity
 
@@ -40,10 +34,10 @@ DEFAULT_MAX_ENTRIES = 200
 JOURNAL_PATH_ENV = "FLMCP_JOURNAL_PATH"
 JOURNAL_FILE_VERSION = 1
 _STRATEGIES = frozenset({"checkpoint", "inverse", "fl_undo", "manual", "noop"})
-GLOBAL_UNDO_REASON = "global_undo_requires_opt_in"
-GLOBAL_UNDO_HINT = (
-    "Pass allow_global_undo=True to invoke FL Studio's global Undo "
-    "(warning: may undo manual edits made in FL after this call)."
+MANUAL_ROLLBACK_REASON = "unverified_rollback_ownership"
+MANUAL_ROLLBACK_HINT = (
+    "Inspect current state and explicitly choose a native Undo or checkpoint restoration if appropriate. "
+    "Journal flags cannot establish ownership of unrelated native edits."
 )
 PRIOR_SESSION_REASON = "prior_session_requires_opt_in"
 PRIOR_SESSION_HINT = (
@@ -313,10 +307,10 @@ def _extract_strategy(
     if not ok:
         if has_checkpoint:
             return (
-                "checkpoint",
+                "manual",
                 checkpoint,
                 None,
-                "Call failed after saving a checkpoint; rollback restores the pre-call state.",
+                "Call failed after saving a checkpoint; inspect before explicitly restoring it.",
             )
         return "noop", None, None, "Call failed; nothing to roll back."
     if tool == "plugin_patch_morph" and isinstance(args, dict):
@@ -341,7 +335,7 @@ def _extract_strategy(
         ):
             return "noop", None, None, "No net master mix changes were retained."
         if has_checkpoint:
-            return "checkpoint", checkpoint, None, None
+            return "manual", checkpoint, None, "Inspect intervening edits before explicitly restoring this checkpoint."
         if tool in {"mixer_auto_fix", "mixer_gain_stage", "mixer_organize"} and not (
             result.get("applied") or result.get("plan") or result.get("planned")
         ):
@@ -354,11 +348,6 @@ def _extract_strategy(
             result.get("applied") or result.get("applied_count")
         ):
             return "noop", None, None, "No plugin parameters were modified."
-        # Exact paired preset navigation inverses.
-        if tool == "plugin_next_preset":
-            return "inverse", None, ("plugins.prevPreset", _plugin_loc(args)), None
-        if tool == "plugin_prev_preset":
-            return "inverse", None, ("plugins.nextPreset", _plugin_loc(args)), None
         # When a tool explicitly reports its prior value, capture an exact inverse.
         if tool == "transport_set_tempo":
             before = _tempo_milli(result.get("previous_bpm"))
@@ -369,56 +358,21 @@ def _extract_strategy(
                 return "inverse", None, ("transport.setTempo", {
                     "bpm": before / 1000.0, "expected_tempo_milli": after,
                 }), None
-        if (
-            tool == "mixer_set_volume_db"
-            and isinstance(result.get("previous_db"), (int, float))
-            and isinstance(args.get("track"), int)
-        ):
-            return "inverse", None, ("mixer.setVolumeDb", {"track": args["track"], "db": result["previous_db"]}), None
-        if tool == "pattern_move" and isinstance(args.get("direction"), int) and args["direction"] in (-1, 1):
-            return "inverse", None, ("patterns.move", {"direction": -args["direction"]}), None
     if tool in _MANUAL_TOOLS:
         return "manual", None, None, "Navigation, playback, or file output requires manual handling."
-    if tool == "mixer_load_effect":
-        slot = _first_loaded_slot(result)
-        track = args.get("track") if isinstance(args, dict) else None
-        if slot is not None and isinstance(track, int):
-            return (
-                "inverse",
-                None,
-                ("mixer.setSlot", {"track": track, "slot": slot, "enabled": False}),
-                "FL's API cannot unload plugins; rollback bypasses the added slot.",
-            )
-    return "fl_undo", None, None, "Reverts via FL Studio's native undo stack (`project.undo`)."
-
-
-def _plugin_loc(args: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "index": args.get("index", 0),
-        "slot": args.get("slot", -1),
-        "location": args.get("location", "channel"),
-    }
+    return "manual", None, None, "Current target and postcondition ownership cannot be proven for automatic rollback."
 
 
 def _guarded_tempo_inverse(entry: JournalEntry) -> bool:
-    if entry.strategy != "inverse" or entry.identity is None or entry.inverse is None:
+    if (entry.strategy != "inverse" or entry.tool != "transport_set_tempo"
+            or not valid_identity(entry.identity) or entry.inverse is None
+            or entry.status != "completed" or not entry.ok):
         return False
     action, params = entry.inverse
     expected = params.get("expected_tempo_milli")
     return (action == "transport.setTempo" and set(params) == {"bpm", "expected_tempo_milli"}
             and type(expected) is int and 10000 <= expected <= 522000
             and _tempo_milli(params["bpm"]) is not None)
-
-
-def _first_loaded_slot(result: Any) -> int | None:
-    if not isinstance(result, dict):
-        return None
-    loaded = result.get("loaded")
-    if isinstance(loaded, list) and len(loaded) == 1 and isinstance(loaded[0], dict):
-        slot = loaded[0].get("slot")
-        if isinstance(slot, int):
-            return slot
-    return None
 
 
 def default_journal_path() -> Path:
@@ -724,10 +678,7 @@ class ActionJournal:
                 break
         rollbackable = sum(
             1 for entry in rows
-            if not entry.rolled_back and (
-                (entry.ok and entry.strategy in {"checkpoint", "inverse", "fl_undo"})
-                or (not entry.ok and entry.strategy == "checkpoint")
-            )
+            if not entry.rolled_back and _guarded_tempo_inverse(entry)
         )
         return {
             "total_recorded": total,
@@ -780,20 +731,10 @@ class ActionJournal:
     ) -> dict[str, Any]:
         """Plan or execute a rollback of the newest active entries.
 
-        Executing stops at the first entry it can't revert (an `fl_undo` entry
-        without the global-undo opt-in, a prior-session entry without
-        `allow_prior_session`, a `manual` entry): reverting older entries
-        underneath a newer edit that stays in place can leave the project in a
-        state that never existed. `skip_blocked=True` skips such entries and
-        keeps going instead.
-
-        `fl_undo` entries step FL's global undo stack, which also reverts manual
-        edits made in FL since the call. They only run when both `allow_fl_undo`
-        and `allow_global_undo` are True; otherwise they are skipped with
-        `reason="global_undo_requires_opt_in"` and a hint. Entries loaded from a
-        prior server session (persisted journal) also require `allow_prior_session=True`
-        so restarting the server and opening a different FL project cannot silently
-        apply track-indexed inverses or checkpoints to the wrong project.
+        Only a generation-bound tempo inverse is executable. Legacy global Undo,
+        checkpoint and unguarded inverse rows are manual even with old opt-in flags.
+        The flags remain accepted for client compatibility. An unresolved operation
+        always stops rollback; other manual entries can be skipped explicitly.
         """
         with self._store() as ready:
             if not ready or self._pending:
@@ -815,7 +756,7 @@ class ActionJournal:
         candidates = [
             e for e in reversed(self._entries)
             if not e.rolled_back and e.strategy != "noop" and (
-                e.ok or e.strategy == "checkpoint" or e.status in ("pending", "partial", "unknown"))
+                e.ok or e.checkpoint is not None or e.status in ("pending", "partial", "unknown"))
         ]
         if entry_id is not None:
             targets: list[JournalEntry] = []
@@ -830,21 +771,17 @@ class ActionJournal:
         else:
             targets = candidates[:steps]
 
-        global_undo_ok = allow_fl_undo and allow_global_undo
         plan = []
         needs_opt_in = False
         needs_prior_opt_in = False
         for entry in targets:
-            strategy_ok = entry.strategy in {"checkpoint", "inverse"} or (
-                entry.strategy == "fl_undo" and global_undo_ok
-            )
-            unbound_tempo = entry.tool == "transport_set_tempo" and not _guarded_tempo_inverse(entry)
-            prior_blocked = bool(entry.from_prior_session) and not allow_prior_session and entry.strategy != "manual"
-            actionable = strategy_ok and not prior_blocked and not unbound_tempo
+            strategy_ok = _guarded_tempo_inverse(entry)
+            prior_blocked = strategy_ok and entry.from_prior_session and not allow_prior_session
+            actionable = strategy_ok and not prior_blocked
             step_info: dict[str, Any] = {
                 "id": entry.id,
                 "tool": entry.tool,
-                "strategy": entry.strategy,
+                "strategy": entry.strategy if strategy_ok else "manual",
                 "actionable": actionable,
             }
             if entry.from_prior_session:
@@ -855,19 +792,17 @@ class ActionJournal:
                 step_info["inverse"] = {"action": entry.inverse[0], "params": entry.inverse[1]}
             if entry.note:
                 step_info["note"] = entry.note
-            if unbound_tempo:
-                step_info["reason"] = "Tempo rollback requires the original generation and both observed values."
+            if not strategy_ok:
+                step_info["reason"] = MANUAL_ROLLBACK_REASON
+                needs_opt_in = True
             elif prior_blocked:
                 step_info["requires_opt_in"] = True
                 step_info["reason"] = PRIOR_SESSION_REASON
                 needs_prior_opt_in = True
-            elif entry.strategy == "fl_undo" and allow_fl_undo and not allow_global_undo:
-                step_info["requires_opt_in"] = True
-                step_info["reason"] = GLOBAL_UNDO_REASON
-                needs_opt_in = True
+
             plan.append(step_info)
 
-        hints = [h for flag, h in ((needs_prior_opt_in, PRIOR_SESSION_HINT), (needs_opt_in, GLOBAL_UNDO_HINT)) if flag]
+        hints = [h for flag, h in ((needs_prior_opt_in, PRIOR_SESSION_HINT), (needs_opt_in, MANUAL_ROLLBACK_HINT)) if flag]
         combined_hint = " ".join(hints) if hints else None
 
         if dry_run or not targets:
@@ -891,10 +826,10 @@ class ActionJournal:
                 skipped = {**step_info, "ok": False, "skipped": True}
                 if step_info.get("reason") == PRIOR_SESSION_REASON:
                     skipped["hint"] = PRIOR_SESSION_HINT
-                elif step_info.get("reason") == GLOBAL_UNDO_REASON:
-                    skipped["hint"] = GLOBAL_UNDO_HINT
+                elif step_info.get("reason") == MANUAL_ROLLBACK_REASON:
+                    skipped["hint"] = MANUAL_ROLLBACK_HINT
                 else:
-                    skipped.setdefault("reason", "Requires manual revert or allow_fl_undo=True.")
+                    skipped.setdefault("reason", "Requires manual reconciliation.")
                 results.append(skipped)
                 skipped_ids.append(entry.id)
                 all_ok = False
@@ -918,31 +853,22 @@ class ActionJournal:
                 if not self._save_locked():
                     entry.ok, entry.status, entry.strategy, entry.note = previous
                     raise OSError("Could not persist rollback intent; no undo dispatched")
-                if strategy == "checkpoint" and entry.checkpoint:
-                    outcome = mix_session.restore(entry.checkpoint, dry_run=False)
-                    step_ok = isinstance(outcome, dict) and outcome.get("ok") is True
-                elif strategy == "inverse" and entry.inverse:
-                    client = client or get_client()
-                    act, params = entry.inverse
-                    try:
-                        outcome = client.call(act, **params)
-                    except RPCError as error:
-                        if entry.tool == "transport_set_tempo" and error.status == "rejected":
-                            uncertain = (entry.ok, entry.status, entry.strategy, entry.note)
-                            entry.ok, entry.status, entry.strategy, entry.note = previous
-                            if not self._save_locked():
-                                entry.ok, entry.status, entry.strategy, entry.note = uncertain
-                        raise
-                    step_ok = isinstance(outcome, dict) and outcome.get("ok", True) is True
-                    if step_ok and entry.tool == "transport_set_tempo":
-                        step_ok = (_tempo_milli(outcome.get("previous_bpm")) == params["expected_tempo_milli"]
-                                   and _tempo_milli(outcome.get("bpm")) == _tempo_milli(params["bpm"]))
-                elif strategy == "fl_undo" and global_undo_ok:
-                    client = client or get_client()
-                    outcome = client.call("project.undo")
-                    step_ok = isinstance(outcome, dict) and outcome.get("ok", True) is True
-                else:
-                    raise RuntimeError(f"Entry {entry.id} has no usable {entry.strategy} data")
+                if strategy != "inverse" or entry.inverse is None:
+                    raise RuntimeError("Rollback requires a guarded tempo inverse")
+                client = client or get_client()
+                act, params = entry.inverse
+                try:
+                    outcome = client.call(act, **params)
+                except RPCError as error:
+                    if error.status == "rejected":
+                        uncertain = (entry.ok, entry.status, entry.strategy, entry.note)
+                        entry.ok, entry.status, entry.strategy, entry.note = previous
+                        if not self._save_locked():
+                            entry.ok, entry.status, entry.strategy, entry.note = uncertain
+                    raise
+                step_ok = (isinstance(outcome, dict) and outcome.get("ok", True) is True
+                           and _tempo_milli(outcome.get("previous_bpm")) == params["expected_tempo_milli"]
+                           and _tempo_milli(outcome.get("bpm")) == _tempo_milli(params["bpm"]))
                 from .protocol import incomplete_status
                 step_ok = step_ok and incomplete_status(outcome) is None
                 if step_ok:

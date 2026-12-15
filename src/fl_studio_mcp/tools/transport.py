@@ -27,7 +27,9 @@ def _dialogs_soon(wait: float = 0.5) -> list[str]:
 
 def register(tools: ToolRegistrar) -> None:
     @tools.write("Toggle Playback")
-    def transport_play() -> dict[str, Any]:
+    def transport_play(
+        allow_audio_recording: Annotated[bool, Field(strict=True, description="True only for explicitly authorized recording; ordinary playback refuses to start while Record is armed.")] = False,
+    ) -> dict[str, Any]:
         """Start or toggle song/pattern playback in FL Studio (Play/Pause button).
 
         Check `transport_status` first if you need to avoid accidentally pausing an active
@@ -35,7 +37,7 @@ def register(tools: ToolRegistrar) -> None:
         Switches focus away from plugins with their own transport (such as Edison) so the
         main FL Studio transport responds; raises a tool error if the bridge is offline.
         """
-        return get_client().call("transport.start")
+        return get_client().call("transport.start", allow_audio_recording=allow_audio_recording)
 
     @tools.write("Stop Playback", idempotent=True)
     def transport_stop() -> dict[str, Any]:
@@ -48,16 +50,19 @@ def register(tools: ToolRegistrar) -> None:
         return get_client().call("transport.stop")
 
     @tools.write("Toggle Recording")
-    def transport_record() -> dict[str, Any]:
+    def transport_record(
+        allow_audio_recording: Annotated[bool, Field(strict=True, description="True only when the user explicitly authorizes recording including possible audio capture. Disarming does not require this flag.")] = False,
+    ) -> dict[str, Any]:
         """Toggle FL Studio's global record arm state on or off.
 
         Check `transport_status` before toggling and use `transport_set_recording_options`
         to configure precount, metronome, or loop-recording switches beforehand.
+        Arming requires explicit recording intent; the filter cannot be read by the bridge.
         Arming may open FL Studio's modal "What would you like to record?" prompt, which
         blocks all further bridge edits until answered in FL; on Windows and macOS (with
         Accessibility granted), the response flags `record_prompt_open=True` with recovery guidance.
         """
-        result = get_client().call("transport.record")
+        result = get_client().call("transport.record", allow_audio_recording=allow_audio_recording)
         if isinstance(result, dict) and fl_windows.RECORD_PROMPT_TITLE in _dialogs_soon():
             result["record_prompt_open"] = True
             result["hint"] = ("FL asks what to record. Answer it in FL (tick 'Don't show this "
@@ -124,14 +129,14 @@ def register(tools: ToolRegistrar) -> None:
     def transport_set_playback_speed(
         speed: Annotated[
             float,
-            Field(description="Playback speed multiplier between 0.25 (quarter speed) and 4.0 (4x speed), where 1.0 is normal speed."),
+            Field(strict=True, ge=0.25, le=4, allow_inf_nan=False, description="Playback speed multiplier between 0.25 and 4.0, where 1.0 is normal speed."),
         ],
     ) -> dict[str, Any]:
         """Set FL Studio's temporary playback speed multiplier without changing project BPM.
 
         Use to audition fast passages slowly (e.g. 0.5) or skim long arrangements (e.g. 2.0);
         use `transport_set_tempo` to permanently change the project's BPM. Values outside
-        0.25..4.0 are clamped by the bridge.
+        0.25..4.0 are rejected.
         """
         return get_client().call("transport.setPlaybackSpeed", speed=speed)
 
@@ -139,14 +144,14 @@ def register(tools: ToolRegistrar) -> None:
     def transport_set_tempo(
         bpm: Annotated[
             float,
-            Field(description="Target project tempo in beats per minute (typical FL range 10.0 to 522.0; fractional BPM supported on FL 2026+)."),
+            Field(strict=True, ge=10, le=522, allow_inf_nan=False, description="Target BPM (10 to 522, rounded to the nearest thousandth)."),
         ],
     ) -> dict[str, Any]:
         """Set the FL Studio project tempo to an exact BPM value.
 
         Prefer this over `transport_tap_tempo` whenever a target BPM is known, and read
         `transport_status` afterward to verify. Records a proper undo entry via FL's REC
-        event system (revert with `project_undo`); out-of-range values are clamped.
+        event system. Invalid values are rejected; mismatched native readback is unresolved.
         """
         return get_client().call("transport.setTempo", bpm=bpm)
 

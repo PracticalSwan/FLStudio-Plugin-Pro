@@ -162,9 +162,18 @@ error: "...not available"}` rather than raising.
 - `transport_set_time_signature` uses `general.setNumerator` and `general.setDenominator`, or legacy `REC_MainTimeSigNum/Den` on older versions
 - `project_save` needs `FPT_Save` (FL 20+ has this)
 
+### Journal rollback
+
+Automatic journal rollback is limited to a tempo edit with recorded before/after values, matching controller/project generation, idle transport, an exact native precondition and verified restoration. Other inverses, checkpoints and legacy global Undo require manual reconciliation; old opt-in flags do not override this rule. Explicit native Undo and checkpoint restoration remain separate intentional tools. Inspect current state and intervening changes before using either.
+
+### Interrupted version-store migration
+
+A missing or invalid format marker in the legacy `.lock` directory blocks access. Do not remove the directory, adopt it on age alone or replace a legacy file lock. For an independently proven interrupted initialization, stop all version-store writers (including legacy clients), retain a backup, verify the exact store and the regular, empty, non-linked fence directory, and use an authorized local maintenance operation to create only its absent `format` file exclusively. Its exact bytes are `flmcp version store: kernel lock .lock.v2
+` (UTF-8, LF). Flush and verify the marker, leave the directory intact, then retry with the matching current build. An unexpected file, partial marker or ambiguous ownership requires separate review; never overwrite it. The empty-fence regression exercises refusal, reviewed marker creation and continued legacy exclusion.
+
 ### Automation recording
 
-`automation_record_*` requests are blocked before arming. The FL Studio 2026 API 45 transport reports whether recording is active, and its documented controls provide no readback of the recording filter. The bridge cannot confirm that Automation is enabled with Audio, Notes, and Clips disabled. FL's manual recording workflow and filter settings remain available in FL Studio. [MIDI scripting reference](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm) · [Recording filter](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm)
+`automation_record_*` requests are blocked before arming. The FL Studio 2026 API 45 transport reports whether recording is active, and its documented controls provide no readback of the recording filter. The bridge cannot confirm that Automation is enabled with Audio, Notes, and Clips disabled. FL's manual recording workflow and filter settings remain available in FL Studio. Ordinary bridge playback refuses to start when the native recording state is armed. Explicit recording intent (`allow_audio_recording=true`) is required to arm Record or start playback while armed; disarming is allowed without it. This flag is a tool intent declaration, not authentication or proof of audio consent. The bridge does not certify the recording filter, manual recording markers or other independently configured native capture paths. [MIDI scripting reference](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm) · [Recording filter](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/toolbar_panels.htm)
 
 ### Colors
 - ✅ Set/read on patterns, channels, mixer and playlist tracks. FL stores colors

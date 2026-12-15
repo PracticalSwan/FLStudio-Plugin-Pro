@@ -30,47 +30,49 @@ def test_journal_strategies_and_history_filters():
     e7 = j.record("mixer_route", {"src_track": 1, "dst_track": 99}, ok=False, error="out of range")
     e8 = j.record("plugin_next_preset", {"index": 0, "slot": -1, "location": "channel"}, result={"ok": True})
 
-    assert e1.strategy == "inverse" and e1.inverse == ("mixer.setVolumeDb", {"track": 1, "db": 0.0})
+    assert e1.strategy == "manual" and e1.inverse is None
     assert e2.strategy == "noop"
-    assert e3.strategy == "checkpoint" and e3.checkpoint == "pre-intent-1"
-    assert e4.strategy == "inverse" and e4.inverse == ("mixer.setSlot", {"track": 2, "slot": 3, "enabled": False})
-    assert e5.strategy == "fl_undo"
+    assert e3.strategy == "manual" and e3.checkpoint == "pre-intent-1"
+    assert e4.strategy == "manual" and e4.inverse is None
+    assert e5.strategy == "manual"
     assert e6.strategy == "manual"
     assert e7.strategy == "noop" and not e7.ok
-    assert e8.strategy == "inverse" and e8.inverse == ("plugins.prevPreset", {"index": 0, "slot": -1, "location": "channel"})
+    assert e8.strategy == "manual" and e8.inverse is None
 
     hist = j.history(limit=20, include_failed=False)
     assert hist["returned"] == 7
-    assert hist["rollbackable_count"] == 5
+    assert hist["rollbackable_count"] == 0
     mixer_only = j.history(tool_prefix="mixer_")
     assert all(row["tool"].startswith("mixer_") for row in mixer_only["entries"])
 
 
 def test_journal_rollback_executes_in_reverse_order(monkeypatch):
+    identity = {"controller": "test", "project": 1}
+    monkeypatch.setattr(action_journal, "current_workflow_identity", lambda: identity)
     calls = []
-    restored = []
-    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(
-        call=lambda action, **params: calls.append((action, params)) or {"ok": True},
-    ))
-    monkeypatch.setattr(action_journal.mix_session, "restore", lambda name, dry_run=False: restored.append(name) or {"ok": True})
-
+    native = {"bpm": 128}
+    def call(action, **params):
+        if action == "meta.ping":
+            return {"identity": identity, "project_state": "ready"}
+        assert action == "transport.setTempo"
+        assert params["expected_tempo_milli"] == native["bpm"] * 1000
+        previous = native["bpm"]
+        native["bpm"] = params["bpm"]
+        calls.append(params)
+        return {"bpm": native["bpm"], "previous_bpm": previous}
+    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(call=call))
     j = ActionJournal()
-    e_cp = j.record("mixer_apply_chain", {"track": 1, "chain": "vocal_clean", "dry_run": False}, result={"ok": True, "checkpoint": "cp-1"})
-    j.record("pattern_move", {"direction": 1}, result={"ok": True})
-    j.record("channel_set_name", {"index": 0, "name": "Kick"}, result={"ok": True})
-
-    preview = j.rollback(steps=3, dry_run=True)
-    assert preview["ok"] and preview["dry_run"] and [s["strategy"] for s in preview["plan"]] == ["fl_undo", "inverse", "checkpoint"]
-    assert not calls and not restored
-
-    executed = j.rollback(entry_id=e_cp.id, dry_run=False, allow_global_undo=True)
-    assert executed["ok"] and executed["count"] == 3 and executed["skipped"] == []
-    assert calls == [("project.undo", {}), ("patterns.move", {"direction": -1})]
-    assert restored == ["cp-1"]
+    older = j.record("transport_set_tempo", {"bpm": 127}, result={"previous_bpm": 126, "bpm": 127})
+    j.record("transport_set_tempo", {"bpm": 128}, result={"previous_bpm": 127, "bpm": 128})
+    preview = j.rollback(steps=2)
+    assert all(row["actionable"] for row in preview["plan"]) and not calls
+    result = j.rollback(entry_id=older.id, dry_run=False)
+    assert result["ok"] and native["bpm"] == 126
+    assert calls == [{"bpm": 127, "expected_tempo_milli": 128000},
+                     {"bpm": 126, "expected_tempo_milli": 127000}]
     assert j.history(include_rolled_back=False)["returned"] == 0
-
     with pytest.raises(ValueError, match="not found"):
-        j.rollback(entry_id=e_cp.id, dry_run=True)
+        j.rollback(entry_id=older.id)
     with pytest.raises(ValueError, match="either steps or entry_id"):
         j.rollback(steps=1, entry_id=1)
 
@@ -82,24 +84,16 @@ def test_journal_skips_fl_undo_when_disabled():
     assert not out["ok"] and out["results"][0]["skipped"] is True
 
 
-def test_journal_partial_failure_with_checkpoint_is_rollbackable_and_empty_macro_is_noop(monkeypatch):
-    restored = []
-    monkeypatch.setattr(action_journal.mix_session, "restore", lambda name, dry_run=False: restored.append(name) or {"ok": True})
-
+def test_journal_partial_failure_retains_checkpoint_for_manual_recovery_and_empty_macro_is_noop(monkeypatch):
+    monkeypatch.setattr(action_journal, "get_client", lambda: pytest.fail("automatic checkpoint restore"))
     j = ActionJournal()
     empty = j.record("mixer_auto_fix", {"dry_run": False}, result={"ok": True, "dry_run": False, "planned": []})
     assert empty.strategy == "noop"
-
-    partial = j.record(
-        "mixer_apply_chain",
-        {"track": 2, "chain": "vocal_clean", "dry_run": False},
-        result={"ok": False, "checkpoint": "pre-chain-partial", "error": "step 2 failed"},
-    )
-    assert not partial.ok and partial.strategy == "checkpoint" and partial.checkpoint == "pre-chain-partial"
-    assert j.history()["rollbackable_count"] == 1
-
-    done = j.rollback(steps=1, dry_run=False)
-    assert done["ok"] and restored == ["pre-chain-partial"]
+    partial = j.record("mixer_apply_chain", {"track": 2}, result={"ok": False, "checkpoint": "pre-chain-partial", "error": "step 2 failed"})
+    assert not partial.ok and partial.strategy == "manual" and partial.checkpoint == "pre-chain-partial"
+    assert j.history()["rollbackable_count"] == 0
+    result = j.rollback(dry_run=False)
+    assert not result["ok"] and result["results"][0]["skipped"]
 
 
 def test_journal_middleware_records_live_mcp_writes_only(monkeypatch):
@@ -150,84 +144,44 @@ def test_journal_tool_lists_match_catalog_and_patch_morph_list_is_noop(monkeypat
     assert e_list.strategy == "noop"
     assert e_snap.strategy == "manual"
     assert e_eq_plan.strategy == "noop"
-    assert e_eq_apply.strategy == "checkpoint" and e_eq_apply.checkpoint == "pre-eq2-master-1"
-    assert j.history()["rollbackable_count"] == 1
+    assert e_eq_apply.strategy == "manual" and e_eq_apply.checkpoint == "pre-eq2-master-1"
+    assert j.history()["rollbackable_count"] == 0
 
 
-def test_fl_undo_requires_global_undo_opt_in(monkeypatch):
-    calls = []
-    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(
-        call=lambda action, **params: calls.append((action, params)) or {"ok": True},
-    ))
+def test_legacy_global_undo_cannot_be_authorized_by_journal_flags(monkeypatch):
+    monkeypatch.setattr(action_journal, "get_client", lambda: pytest.fail("global Undo dispatched"))
     j = ActionJournal()
-    e_undo = j.record("channel_set_name", {"index": 0, "name": "Lead"}, result={"ok": True})
-    e_inv = j.record("pattern_move", {"direction": 1}, result={"ok": True})
-    assert e_undo.strategy == "fl_undo"
-    # Still counted as rollbackable (FLBench task 36 relies on this).
-    assert j.history()["rollbackable_count"] == 2
-
-    preview = j.rollback(steps=2, dry_run=True)
-    undo_step = next(s for s in preview["plan"] if s["id"] == e_undo.id)
-    assert undo_step["actionable"] is False and undo_step["requires_opt_in"] is True
-    assert undo_step["reason"] == action_journal.GLOBAL_UNDO_REASON
-    assert "allow_global_undo=True" in preview["hint"]
-
-    out = j.rollback(steps=2, dry_run=False)
-    assert not out["ok"] and out["skipped"] == [e_undo.id]
-    assert calls == [("patterns.move", {"direction": -1})]  # no project.undo fired
-    skipped = next(r for r in out["results"] if r["id"] == e_undo.id)
-    assert skipped["skipped"] is True and skipped["reason"] == "global_undo_requires_opt_in"
-    assert "may undo manual edits" in skipped["hint"] and "allow_global_undo=True" in out["hint"]
-    entries = {e["id"]: e for e in j.history()["entries"]}
-    assert entries[e_inv.id]["rolled_back"] and not entries[e_undo.id]["rolled_back"]
-
-    opted = j.rollback(steps=1, dry_run=False, allow_global_undo=True)
-    assert opted["ok"] and calls[-1] == ("project.undo", {})
-    assert "hint" not in opted
-
-    # allow_fl_undo=False still wins over allow_global_undo=True.
-    j.record("channel_set_name", {"index": 1, "name": "Bass"}, result={"ok": True})
-    off = j.rollback(steps=1, dry_run=False, allow_fl_undo=False, allow_global_undo=True)
-    assert off["results"][0]["skipped"] and off["results"][0]["reason"].startswith("Requires manual revert")
-    assert calls[-1] == ("project.undo", {}) and len(calls) == 2
+    row = j.record("channel_set_name", {"index": 0, "name": "Lead"}, result={"ok": True})
+    assert row.strategy == "manual"
+    # Old persisted strategy labels must not re-enable the removed operation.
+    row.strategy = "fl_undo"
+    assert j.history()["rollbackable_count"] == 0
+    preview = j.rollback(dry_run=True, allow_global_undo=True)
+    assert not preview["plan"][0]["actionable"]
+    assert preview["plan"][0]["reason"] == action_journal.MANUAL_ROLLBACK_REASON
+    outcome = j.rollback(dry_run=False, allow_global_undo=True, allow_prior_session=True)
+    assert not outcome["ok"] and outcome["skipped"] == [row.id] and not row.rolled_back
 
 
 def test_rollback_stops_at_a_blocked_entry_unless_skip_blocked(monkeypatch):
+    identity = {"controller": "test", "project": 1}
+    monkeypatch.setattr(action_journal, "current_workflow_identity", lambda: identity)
     calls = []
-    restored = []
-    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(
-        call=lambda action, **params: calls.append((action, params)) or {"ok": True},
-    ))
-    monkeypatch.setattr(action_journal.mix_session, "restore",
-                        lambda name, dry_run=False: restored.append(name) or {"ok": True})
+    def call(action, **params):
+        if action == "meta.ping":
+            return {"identity": identity, "project_state": "ready"}
+        calls.append((action, params))
+        return {"previous_bpm": 127, "bpm": 126}
+    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(call=call))
     j = ActionJournal()
-    e_cp = j.record("mixer_apply_chain", {"track": 1, "chain": "x", "dry_run": False},
-                    result={"ok": True, "checkpoint": "cp-1"})
-    e_manual = j.record("project_save", {}, result={"ok": True})
-    e_inv = j.record("pattern_move", {"direction": 1}, result={"ok": True})
-    assert e_manual.strategy == "manual"
-
-    # Newest first: the inverse runs, the manual entry blocks, the checkpoint is left alone.
-    out = j.rollback(steps=3, dry_run=False)
-    assert not out["ok"] and out["skipped"] == [e_manual.id]
-    assert out["stopped_at"] == e_manual.id and out["not_attempted"] == [e_cp.id]
-    assert [r["id"] for r in out["results"]] == [e_inv.id, e_manual.id]
-    assert calls == [("patterns.move", {"direction": -1})] and restored == []
-    assert "skip_blocked=True" in out["hint"]
-    rolled = {e["id"]: e["rolled_back"] for e in j.history()["entries"]}
-    assert rolled == {e_inv.id: True, e_manual.id: False, e_cp.id: False}
-
-    # Opting in skips the blocked entry and keeps going.
+    older = j.record("transport_set_tempo", {"bpm": 127}, result={"previous_bpm": 126, "bpm": 127})
+    manual = j.record("project_save", {}, result={"ok": True})
+    out = j.rollback(steps=2, dry_run=False)
+    assert not out["ok"] and out["skipped"] == [manual.id]
+    assert out["stopped_at"] == manual.id and out["not_attempted"] == [older.id] and calls == []
     out = j.rollback(steps=2, dry_run=False, skip_blocked=True)
-    assert out["skipped"] == [e_manual.id] and restored == ["cp-1"]
-    assert "stopped_at" not in out and "skip_blocked" not in out.get("hint", "")
-
-    # A blocked entry that is the oldest target stops nothing: no stop hint.
-    j2 = ActionJournal()
-    j2.record("project_save", {}, result={"ok": True})
-    j2.record("pattern_move", {"direction": 1}, result={"ok": True})
-    tail = j2.rollback(steps=2, dry_run=False)
-    assert tail["skipped"] == [1] and "stopped_at" not in tail and "hint" not in tail
+    assert out["skipped"] == [manual.id] and older.rolled_back
+    assert calls == [("transport.setTempo", {"bpm": 126, "expected_tempo_milli": 127000})]
 
 
 def test_unreadable_journal_is_not_overwritten_and_merges_when_readable(monkeypatch, tmp_path):
@@ -275,45 +229,35 @@ def test_journal_is_memory_only_by_default(monkeypatch, tmp_path):
 
 def test_journal_persists_across_restarts(monkeypatch, tmp_path):
     monkeypatch.delenv("FLMCP_JOURNAL_PATH", raising=False)
-    restored = []
-    monkeypatch.setattr(action_journal.mix_session, "restore",
-                        lambda name, dry_run=False: restored.append(name) or {"ok": True})
+    identity = {"controller": "test", "project": 1}
+    monkeypatch.setattr(action_journal, "current_workflow_identity", lambda: identity)
     path = tmp_path / "sub" / "journal.json"
     j = ActionJournal(persist_path=path)
-    e1 = j.record("mixer_set_volume_db", {"track": 1, "db": -3.0}, result={"previous_db": 0.0})
-    e2 = j.record("mixer_apply_chain", {"track": 1, "chain": "x", "dry_run": False},
-                  result={"ok": True, "checkpoint": "cp-7"})
+    e1 = j.record("transport_set_tempo", {"bpm": 127}, result={"previous_bpm": 126, "bpm": 127})
+    e2 = j.record("mixer_apply_chain", {"track": 1}, result={"ok": True, "checkpoint": "cp-7"})
     j.record("project_save", {}, result={"ok": True})
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["version"] == 1 and data["next_id"] == 4 and len(data["entries"]) == 3
-    assert {p.name for p in path.parent.iterdir()} == {"journal.json", "journal.json.lock"}  # persistent lock; no temp files
-
+    assert {p.name for p in path.parent.iterdir()} == {"journal.json", "journal.json.lock"}
     j2 = ActionJournal(persist_path=path)
-    hist = j2.history()
-    assert hist["total_recorded"] == 3 and hist["rollbackable_count"] == 2
-    entries = {e.id: e for e in j2._entries}
-    assert entries[e1.id].inverse == ("mixer.setVolumeDb", {"track": 1, "db": 0.0})
-    assert entries[e2.id].checkpoint == "cp-7"
+    assert j2.history()["total_recorded"] == 3 and j2.history()["rollbackable_count"] == 1
+    assert j2._entries[1].checkpoint == "cp-7"
     assert j2.record("pattern_rename", {"index": 1}, result={"ok": True}).id == 4
-
-    # Persisted entries from a prior server session require explicit allow_prior_session=True.
-    blocked = j2.rollback(entry_id=e2.id, dry_run=False, skip_blocked=True)
-    assert not blocked["ok"] and blocked["skipped"] == [4, 3, e2.id] and restored == []
+    calls = []
+    def call(action, **params):
+        calls.append(action)
+        return {"identity": identity, "project_state": "ready"} if action == "meta.ping" else {"previous_bpm": 127, "bpm": 126}
+    monkeypatch.setattr(action_journal, "get_client", lambda: SimpleNamespace(call=call))
+    blocked = j2.rollback(entry_id=e1.id, dry_run=False, skip_blocked=True)
+    assert not blocked["ok"] and calls == []
     assert any(r.get("reason") == action_journal.PRIOR_SESSION_REASON for r in blocked["results"])
-
-    # The newer fl_undo row (4) can't be reverted without the global-undo opt-in, so the
-    # rollback stops there instead of restoring cp-7 underneath it.
-    stopped = j2.rollback(entry_id=e2.id, dry_run=False, allow_prior_session=True)
-    assert not stopped["ok"] and stopped["skipped"] == [4] and restored == []
-    assert stopped["stopped_at"] == 4 and stopped["not_attempted"] == [3, 2]
-    assert "skip_blocked=True" in stopped["hint"]
-    done = j2.rollback(entry_id=e2.id, dry_run=False, allow_prior_session=True, skip_blocked=True)
-    assert done["skipped"] == [4, 3] and restored == ["cp-7"] and "stopped_at" not in done
+    stopped = j2.rollback(entry_id=e1.id, dry_run=False, allow_prior_session=True)
+    assert stopped["stopped_at"] == 4 and stopped["not_attempted"] == [3, 2, 1]
+    done = j2.rollback(entry_id=e1.id, dry_run=False, allow_prior_session=True, skip_blocked=True)
+    assert done["skipped"] == [4, 3, e2.id] and calls == ["meta.ping", "transport.setTempo"]
     j3 = ActionJournal(persist_path=path)
-    assert {e["id"]: e["rolled_back"] for e in j3.history()["entries"]}[e2.id] is True
-    assert j3.mark_rolled_back(e1.id) and not j3.mark_rolled_back(999)
-    assert ActionJournal(persist_path=path).history(include_rolled_back=False)["returned"] == 2
-
+    assert {e["id"]: e["rolled_back"] for e in j3.history()["entries"]}[e1.id] is True
+    assert not j3.mark_rolled_back(999)
     assert j3.clear() == 4
     assert json.loads(path.read_text(encoding="utf-8"))["entries"] == []
     assert ActionJournal(persist_path=path).record("pattern_rename", {}, result={"ok": True}).id == 5
@@ -402,11 +346,12 @@ def test_mcp_fl_rollback_forwards_skip_blocked(monkeypatch):
             )).structured_content
             assert stopped["ok"] is False and stopped["stopped_at"] == hist["entries"][0]["id"]
             assert older_id in stopped["not_attempted"]
-            # Explicit skip_blocked=True skips the blocked entry and runs the older inverse.
+            # Even explicit skipping cannot authorize an unguarded older inverse.
             continued = (await client.call_tool(
                 "fl_rollback", {"entry_id": older_id, "dry_run": False, "skip_blocked": True},
             )).structured_content
-            assert ("patterns.move", {"direction": -1}) in calls
-            assert older_id not in continued.get("skipped", [])
+            assert ("patterns.move", {"direction": -1}) not in calls
+            assert older_id in continued.get("skipped", [])
+            assert continued["ok"] is False
 
     run(exercise)

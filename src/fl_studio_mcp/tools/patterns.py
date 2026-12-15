@@ -245,7 +245,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_move(
         direction: Annotated[
             int,
-            Field(description="Step direction in the pattern list: -1 moves up (lower index), +1 moves down (higher index)."),
+            Field(strict=True, description="Step direction in the pattern list: -1 moves up (lower index), +1 moves down (higher index)."),
         ],
     ) -> dict[str, Any]:
         """Reorder FL Studio's currently selected patterns one slot up or down in the pattern list.

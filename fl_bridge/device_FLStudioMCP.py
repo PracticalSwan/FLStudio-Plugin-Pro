@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch02.2"
+BRIDGE_VERSION = "1.0.0+batch02.3"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -526,7 +526,13 @@ def _with_refocus(result, refocused):
     return result
 
 
-def h_transport_start(_):
+def h_transport_start(p):
+    playing = transport.isPlaying()
+    recording = transport.isRecording()
+    if playing not in (0, 1) or recording not in (0, 1):
+        raise _RejectedBeforeDispatch("Transport state could not be verified")
+    if not playing and recording and p.get("allow_audio_recording") is not True:
+        raise _RejectedBeforeDispatch("Record is armed; explicit recording intent is required to start playback")
     refocused = _song_transport()
     # start() toggles play/pause, and isPlaying() still reports the old state
     # until the next callback, so report the state start() switched to.
@@ -541,7 +547,12 @@ def h_transport_stop(_):
     return _with_refocus({"stopped": True}, refocused)
 
 
-def h_transport_record(_):
+def h_transport_record(p):
+    recording = transport.isRecording()
+    if recording not in (0, 1):
+        raise _RejectedBeforeDispatch("Record arm state could not be verified")
+    if not recording and p.get("allow_audio_recording") is not True:
+        raise _RejectedBeforeDispatch("Arming Record requires explicit intent; the recording filter is not readable")
     refocused = _song_transport()
     transport.record()
     return _with_refocus({"is_recording": transport.isRecording() == 1}, refocused)
@@ -589,17 +600,18 @@ def h_transport_set_loop_mode(p):
 
 
 def h_transport_set_playback_speed(p):
-    speed = float(p.get("speed", 1.0))
+    speed = p.get("speed")
+    if type(speed) not in (int, float) or not 0.25 <= speed <= 4:
+        raise _RejectedBeforeDispatch("Expected playback speed between 0.25 and 4")
     transport.setPlaybackSpeed(speed)
     return {"speed": speed}
 
 
 def h_transport_set_tempo(p):
-    try:
-        bpm = float(p.get("bpm", 140.0))
-        native_tempo = int(round(bpm * 1000))
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise _RejectedBeforeDispatch("Expected a finite numeric tempo") from exc
+    bpm = p.get("bpm")
+    if type(bpm) not in (int, float) or not 10 <= bpm <= 522:
+        raise _RejectedBeforeDispatch("Expected a numeric BPM between 10 and 522")
+    native_tempo = round(bpm * 1000)
     previous = mixer.getCurrentTempo()
     if "expected_tempo_milli" in p:
         expected = p["expected_tempo_milli"]
@@ -616,8 +628,8 @@ def h_transport_set_tempo(p):
     )
     applied = mixer.getCurrentTempo()
     result = {"bpm": applied / 1000.0, "previous_bpm": previous / 1000.0}
-    if "expected_tempo_milli" in p and applied != native_tempo:
-        result.update(ok=False, status="unknown", error="Tempo restore could not be verified")
+    if applied != native_tempo:
+        result.update(ok=False, status="unknown", error="Requested tempo could not be verified")
     return result
 
 
@@ -917,9 +929,9 @@ def h_patterns_set_length(p):
 def h_patterns_move(p):
     if not hasattr(patterns, "movePattern"):
         return _unsupported("Moving patterns", "FL API 39")
-    direction = int(p.get("direction", 1))
-    if direction not in (-1, 1):
-        raise ValueError("direction must be -1 or 1")
+    direction = p.get("direction")
+    if type(direction) is not int or direction not in (-1, 1):
+        raise _RejectedBeforeDispatch("direction must be -1 or 1")
     patterns.movePattern(direction)
     return h_patterns_current({})
 

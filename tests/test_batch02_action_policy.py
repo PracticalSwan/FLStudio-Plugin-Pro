@@ -85,3 +85,28 @@ def test_dynamic_tool_enable_and_project_metadata_do_not_authorize_denied_action
             exchange.assert_called_once_with("project.metadata", {"action": "project.metadata", "params": {}})
 
     run(exercise)
+
+
+@pytest.mark.parametrize("bpm", [True, "127", None, 0, 523])
+def test_invalid_tempo_interfaces_never_publish(monkeypatch, tmp_path, bpm):
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all,compact,meta")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR", str(tmp_path))
+    monkeypatch.delenv("FLMCP_DISABLE_ACTIONS", raising=False)
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    exchange = Mock()
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    monkeypatch.setattr(meta, "get_client", lambda: bridge)
+    monkeypatch.setattr(transport, "get_client", lambda: bridge)
+    async def exercise():
+        async with Client(build_app()) as app:
+            for name, args in [
+                ("transport_set_tempo", {"bpm": bpm}),
+                ("fl_transport", {"action": "set_tempo", "args": {"bpm": bpm}}),
+                ("fl_call_raw", {"action": "transport.setTempo", "params": {"bpm": bpm}}),
+                ("fl_batch", {"actions": [{"action": "transport.status"},
+                                          {"action": "transport.setTempo", "params": {"bpm": bpm}}]}),
+            ]:
+                response = await app.call_tool(name, args)
+                assert response.is_error, (name, response)
+    run(exercise)
+    exchange.assert_not_called()

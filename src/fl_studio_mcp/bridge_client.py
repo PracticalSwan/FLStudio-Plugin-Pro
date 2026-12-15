@@ -219,11 +219,14 @@ def _check_action_policy(actions) -> None:
     """Restrict exact canonical native RPC names before publishing any batch."""
     disabled = {name.strip().casefold() for name in
                 os.environ.get("FLMCP_DISABLE_ACTIONS", "").split(",") if name.strip()}
-    for action, _ in actions:
+    for action, params in actions:
         if not isinstance(action, str) or not action:
             raise ValueError("Expected a non-empty native action name")
         if action.casefold() in disabled:
             raise RPCError(action, "native action disabled by FLMCP_DISABLE_ACTIONS")
+        if action == "transport.setTempo" and (
+                not isinstance(params, dict) or _tempo_milli(params.get("bpm")) is None):
+            raise RPCError(action, "Expected a numeric BPM between 10 and 522")
 
 
 def _try_wake(sender: Callable[[], bool] | None) -> None:
@@ -658,7 +661,7 @@ class BridgeClient:
                     "batch_count": len(payload["batch"]) if "batch" in payload else -1,
                 }
                 if action == "transport.setTempo":
-                    expected = _tempo_milli(payload["params"].get("bpm", 140.0))
+                    expected = _tempo_milli(payload["params"].get("bpm"))
                     if expected is not None:
                         record["expected_tempo_milli"] = expected
                 if tracked:

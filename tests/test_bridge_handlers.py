@@ -33,6 +33,58 @@ def _load_bridge():
 bridge = _load_bridge()
 
 
+@pytest.mark.parametrize("params", [
+    {}, {"bpm": True}, {"bpm": "127"}, {"bpm": None}, {"bpm": []},
+    {"bpm": float("nan")}, {"bpm": float("inf")}, {"bpm": 0},
+    {"bpm": 9.999}, {"bpm": 522.001}, {"bpm": 1000},
+])
+def test_tempo_invalid_input_rejected_before_dispatch(monkeypatch, params):
+    setter = Mock()
+    monkeypatch.setattr(bridge.general, "processRECEvent", setter)
+    reply = bridge._action_response({"action": "transport.setTempo", "params": params})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    setter.assert_not_called()
+
+
+@pytest.mark.parametrize("bpm,applied,ok", [(10,10000,True), (522,522000,True),
+    (127.1234,127123,True), (127,126000,False)])
+def test_ordinary_tempo_checks_native_readback(monkeypatch, bpm, applied, ok):
+    setter = Mock()
+    monkeypatch.setattr(bridge.general, "processRECEvent", setter)
+    monkeypatch.setattr(bridge.mixer, "getCurrentTempo", Mock(side_effect=[126000,applied]))
+    result = bridge._execute("transport.setTempo", {"bpm": bpm})
+    assert result.get("ok", True) is ok
+    if not ok:
+        assert result["status"] == "unknown"
+    setter.assert_called_once_with(bridge.midi.REC_Tempo, round(bpm*1000),
+                                   bridge.midi.REC_Control | bridge.midi.REC_UpdateControl)
+
+
+@pytest.mark.parametrize("action,armed,playing,params,allowed", [
+    ("transport.start", 1, 0, {}, False),
+    ("transport.start", 1, 0, {"allow_audio_recording": "true"}, False),
+    ("transport.start", 1, 0, {"allow_audio_recording": True}, True),
+    ("transport.start", 0, 0, {}, True),
+    ("transport.start", 1, 1, {}, True),
+    ("transport.record", 0, 0, {}, False),
+    ("transport.record", 0, 1, {"allow_audio_recording": 1}, False),
+    ("transport.record", 0, 0, {"allow_audio_recording": True}, True),
+    ("transport.record", 1, 0, {}, True),
+])
+def test_transport_recording_intent_boundary(monkeypatch, action, armed, playing, params, allowed):
+    fake = Mock()
+    fake.isRecording.return_value = armed
+    fake.isPlaying.return_value = playing
+    monkeypatch.setattr(bridge, "transport", fake)
+    monkeypatch.setattr(bridge, "_song_transport", lambda: None)
+    reply = bridge._action_response({"action": action, "params": params})
+    assert reply["ok"] is allowed
+    if not allowed:
+        assert reply["status"] == "rejected"
+        fake.start.assert_not_called()
+        fake.record.assert_not_called()
+
+
 @pytest.mark.parametrize(("native_tempo", "playing", "recording"), [
     (128000, False, False), (127000, True, False), (127000, False, True),
 ])
@@ -1499,3 +1551,17 @@ def test_step_edit_passthrough_false_swallows_notes(monkeypatch):
     note = _midi_event(0x90)
     bridge.OnMidiMsg(note)
     assert note.handled is False
+
+
+@pytest.mark.parametrize("action,params", [
+    ("transport.setPlaybackSpeed", {}), ("transport.setPlaybackSpeed", {"speed": True}),
+    ("transport.setPlaybackSpeed", {"speed": "1"}), ("transport.setPlaybackSpeed", {"speed": 5}),
+    ("patterns.move", {}), ("patterns.move", {"direction": True}), ("patterns.move", {"direction": "1"}),
+])
+def test_required_mutation_arguments_have_no_implicit_defaults(monkeypatch, action, params):
+    setter = Mock()
+    monkeypatch.setattr(bridge.transport, "setPlaybackSpeed", setter)
+    monkeypatch.setattr(bridge.patterns, "movePattern", setter, raising=False)
+    reply = bridge._action_response({"action": action, "params": params})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    setter.assert_not_called()
