@@ -939,11 +939,11 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
     def mixer_set_name(
         track: Annotated[
             int,
-            Field(description="Mixer track index to rename (0 = Master, 1..N = insert tracks)."),
+            Field(strict=True, description="Mixer track index to rename (0 = Master, 1..N = insert tracks)."),
         ],
         name: Annotated[
             str,
-            Field(description="New display label for the Mixer track (e.g. 'Drum Bus', 'Lead Vocal', 'Reverb Send')."),
+            Field(strict=True, description="New display label for the Mixer track (e.g. 'Drum Bus', 'Lead Vocal', 'Reverb Send')."),
         ],
     ) -> dict[str, Any]:
         """Rename an FL Studio Mixer track by index (0 = Master, 1..N = inserts).
@@ -1205,19 +1205,19 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
     def mixer_set_slot(
         track: Annotated[
             int,
-            Field(description="Mixer track index (0 = Master, 1..N = insert tracks)."),
+            Field(strict=True, description="Mixer track index (0 = Master, 1..N = insert tracks)."),
         ],
         slot: Annotated[
             int,
-            Field(description="0-based FX slot index within the track's current capacity (inspect loaded slots with `mixer_fx_slots`)."),
+            Field(strict=True, description="0-based FX slot index within the track's current capacity (inspect loaded slots with `mixer_fx_slots`)."),
         ],
         enabled: Annotated[
             Optional[bool],
-            Field(description="True to enable the FX slot, False to bypass it, or None/omit to leave unchanged."),
+            Field(strict=True, description="True to enable the FX slot, False to bypass it, or None/omit to leave unchanged."),
         ] = None,
         mix: Annotated[
             Optional[float],
-            Field(description="Wet/dry Mix knob from 0.0 (fully dry) to 1.0 (fully wet), or None/omit to leave unchanged."),
+            Field(strict=True, description="Wet/dry Mix knob from 0.0 (fully dry) to 1.0 (fully wet), or None/omit to leave unchanged."),
         ] = None,
     ) -> dict[str, Any]:
         """Enable/bypass a single loaded Mixer FX slot (0-based) and/or set its wet/dry Mix knob (0.0..1.0).

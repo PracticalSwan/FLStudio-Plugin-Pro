@@ -46,7 +46,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_select(
         index: Annotated[
             int,
-            Field(description="1-based pattern number to select (1..999; check `pattern_list` for active patterns)."),
+            Field(strict=True, description="1-based pattern number to select (1..999; check `pattern_list` for active patterns)."),
         ],
     ) -> dict[str, Any]:
         """Switch FL Studio's active pattern selection to a 1-based pattern index.
@@ -76,7 +76,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_rename(
         index: Annotated[
             int,
-            Field(description="1-based pattern number to rename (e.g. 1 for Pattern 1)."),
+            Field(strict=True, description="1-based pattern number to rename (e.g. 1 for Pattern 1)."),
         ],
         name: Annotated[
             str,
@@ -95,7 +95,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_set_color(
         index: Annotated[
             int,
-            Field(description="1-based pattern number whose color will be updated."),
+            Field(strict=True, description="1-based pattern number whose color will be updated."),
         ],
         color: Annotated[
             str,
@@ -141,7 +141,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_delete(
         index: Annotated[
             int,
-            Field(description="1-based pattern index whose custom name will be cleared."),
+            Field(strict=True, description="1-based pattern index whose custom name will be cleared."),
         ],
     ) -> dict[str, Any]:
         """Clear a 1-based pattern's custom name (FL's scripting API cannot remove pattern slots).
@@ -187,7 +187,7 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_clear(
         index: Annotated[
             int,
-            Field(description="1-based pattern index to wipe clean of all notes and step-sequencer hits."),
+            Field(strict=True, description="1-based pattern index to wipe clean of all notes and step-sequencer hits."),
         ],
     ) -> dict[str, Any]:
         """Remove all notes and step-sequencer hits from a 1-based pattern while keeping the pattern slot (FL Studio 2026+).

@@ -70,7 +70,7 @@ def register(tools: ToolRegistrar) -> None:
     def playlist_set_track_name(
         track: Annotated[
             int,
-            Field(description="1-based Playlist track lane index to rename."),
+            Field(strict=True, description="1-based Playlist track lane index to rename."),
         ],
         name: Annotated[
             str,
@@ -225,11 +225,11 @@ def register(tools: ToolRegistrar) -> None:
     def playlist_add_marker(
         position_bars: Annotated[
             float,
-            Field(description="0-based bar offset from the start of the Playlist timeline (4 quarter notes per bar; e.g. 0.0 = bar 1, 8.0 = bar 9)."),
+            Field(strict=True, description="0-based bar offset from the start of the Playlist timeline (4 quarter notes per bar; e.g. 0.0 = bar 1, 8.0 = bar 9)."),
         ],
         name: Annotated[
             str,
-            Field(description="Display label for the new timeline marker (e.g. 'Chorus', 'Drop', 'Bridge')."),
+            Field(strict=True, description="Display label for the new timeline marker (e.g. 'Chorus', 'Drop', 'Bridge')."),
         ] = "",
     ) -> dict[str, Any]:
         """Insert a named time marker on FL Studio's Playlist timeline at a bar offset.

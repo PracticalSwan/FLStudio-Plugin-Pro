@@ -172,16 +172,16 @@ def register(tools: ToolRegistrar) -> None:
 
     @tools.write("Set Plugin Parameter", idempotent=True)
     def plugin_set_param(
-        index: Annotated[int, Field(description=_IndexDesc)],
+        index: Annotated[int, Field(strict=True, description=_IndexDesc)],
         param: Annotated[
             int,
-            Field(description="0-based automatable parameter index (discover via `plugin_find_param` or `plugin_params`)."),
+            Field(strict=True, description="0-based automatable parameter index (discover via `plugin_find_param` or `plugin_params`)."),
         ],
         value: Annotated[
             float,
-            Field(description="Normalized parameter value between 0.0 and 1.0 (clamped to 0.0..1.0)."),
+            Field(strict=True, ge=0, le=1, allow_inf_nan=False, description="Normalized parameter value between 0.0 and 1.0; invalid values rejected."),
         ],
-        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        slot: Annotated[int, Field(strict=True, description=_SlotDesc)] = -1,
         location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
     ) -> dict[str, Any]:
         """Set a plugin parameter using a raw normalized float between 0.0 and 1.0.
@@ -197,16 +197,16 @@ def register(tools: ToolRegistrar) -> None:
 
     @tools.write("Set Plugin Parameter in Real Units", idempotent=True)
     def plugin_set_param_value(
-        index: Annotated[int, Field(description=_IndexDesc)],
+        index: Annotated[int, Field(strict=True, description=_IndexDesc)],
         param: Annotated[
             int,
-            Field(description="0-based automatable parameter index (discover via `plugin_find_param` or `plugin_params`)."),
+            Field(strict=True, description="0-based automatable parameter index (discover via `plugin_find_param` or `plugin_params`)."),
         ],
         target: Annotated[
             str,
-            Field(description="Desired parameter value in FL Studio's displayed units (e.g. '-6 dB', '2.5 kHz', '120 ms', '35%', or a bare number)."),
+            Field(strict=True, description="Desired parameter value in FL Studio's displayed units (e.g. '-6 dB', '2.5 kHz', '120 ms', '35%', or a bare number)."),
         ],
-        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        slot: Annotated[int, Field(strict=True, description=_SlotDesc)] = -1,
         location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
     ) -> dict[str, Any]:
         """Set a plugin parameter directly in its displayed real-world units (dB, Hz, ms, %) via binary search.

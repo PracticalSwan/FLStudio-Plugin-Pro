@@ -275,7 +275,7 @@ def test_resolve_refuses_mru_mismatch(tmp_path):
     res = flp_transaction.resolve_live_project_path(
         window_title="MyBeat.flp - FL Studio 2026", recent_paths=[other]
     )
-    assert res == {**res, "ok": False, "error": "unsaved_project", "reason": "not_in_recent_projects"}
+    assert res == {**res, "ok": False, "error": "project_path_unverified", "reason": "not_in_recent_projects"}
 
 
 def test_resolve_refuses_missing_file(tmp_path):

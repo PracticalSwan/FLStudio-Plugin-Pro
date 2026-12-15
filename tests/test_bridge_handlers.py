@@ -1565,3 +1565,72 @@ def test_required_mutation_arguments_have_no_implicit_defaults(monkeypatch, acti
     reply = bridge._action_response({"action": action, "params": params})
     assert reply["ok"] is False and reply["status"] == "rejected"
     setter.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [None, "invalid", True, 0, [], "Song"])
+def test_loop_mode_invalid_never_toggles(monkeypatch, mode):
+    t = Mock()
+    t.getLoopMode.return_value = 1
+    monkeypatch.setattr(bridge, "transport", t)
+    params = {} if mode is None else {"mode": mode}
+    result = bridge._action_response({"action":"transport.setLoopMode", "params":params})
+    assert result["ok"] is False and result["status"] == "rejected"
+    t.setLoopMode.assert_not_called()
+
+
+@pytest.mark.parametrize("start,target,end", [(1,"song",1),(0,"song",1),(1,"pattern",0),(1,"pattern",1)])
+def test_loop_mode_observed_not_echoed(monkeypatch,start,target,end):
+    t = Mock()
+    t.getLoopMode.side_effect = [start,end]
+    monkeypatch.setattr(bridge,"transport",t)
+    r = bridge._execute("transport.setLoopMode",{"mode":target})
+    assert r["mode"] == ("song" if end == 1 else "pattern")
+    assert r.get("ok",True) is (end == (1 if target == "song" else 0))
+    assert t.setLoopMode.call_count == int(start != (1 if target == "song" else 0))
+
+
+@pytest.mark.parametrize("action,params", [
+    ("transport.setPosition",{}),("transport.setPosition",{"position":True}),
+    ("transport.setPosition",{"position":"0"}),("transport.setPosition",{"position":0,"unit":"invalid"}),
+    ("transport.setPosition",{"position":-1}),("transport.setPosition",{"position":float("inf")}),
+    ("transport.setTimeSignature",{}),("transport.setTimeSignature",{"numerator":4}),
+    ("transport.setTimeSignature",{"numerator":"4","denominator":4}),
+    ("transport.setTimeSignature",{"numerator":True,"denominator":4}),
+    ("transport.setTimeSignature",{"numerator":4,"denominator":3}),
+])
+def test_required_transport_parameters_reject_before_native_edit(monkeypatch,action,params):
+    t=Mock()
+    g=Mock()
+    monkeypatch.setattr(bridge,"transport",t)
+    monkeypatch.setattr(bridge,"general",g)
+    result=bridge._action_response({"action":action,"params":params})
+    assert result["ok"] is False and result["status"]=="rejected"
+    t.setSongPos.assert_not_called()
+    g.setNumerator.assert_not_called()
+    g.setDenominator.assert_not_called()
+    g.processRECEvent.assert_not_called()
+
+
+@pytest.mark.parametrize("action,params", [
+    ("patterns.select",{}),("patterns.rename",{"index":1}),
+    ("patterns.setColor",{"index":1}),("patterns.clear",{"index":True}),
+    ("patterns.delete",{"index":"1"}),("channels.setName",{"index":0}),
+    ("mixer.setName",{"track":1}),("playlist.setTrackName",{"track":1}),
+    ("playlist.addMarker",{"name":"new"}),
+    ("plugins.setParam",{"index":0,"param":0,"value":True}),
+    ("plugins.setParam",{"index":0,"param":0,"value":0.5,"location":"invalid"}),
+    ("mixer.setSlot",{"track":1,"slot":0,"enabled":False,"mix":"invalid"}),
+])
+def test_other_confirmed_raw_mutation_input_gaps(monkeypatch,action,params):
+    setter=Mock()
+    for module,name in [(bridge.patterns,"jumpToPattern"),(bridge.patterns,"setPatternName"),
+                        (bridge.patterns,"setPatternColor"),(bridge.patterns,"clearPattern"),
+                        (bridge.channels,"setChannelName"),(bridge.mixer,"setTrackName"),
+                        (bridge.playlist,"setTrackName"),(bridge.arrangement,"addAutoTimeMarker"),
+                        (bridge.plugins,"setParamValue"),(bridge.general,"processRECEvent")]:
+        monkeypatch.setattr(module,name,setter,raising=False)
+    monkeypatch.setattr(bridge.plugins,"isValid",lambda *_:True)
+    monkeypatch.setattr(bridge,"_check_slot",lambda *_:0)
+    result=bridge._action_response({"action":action,"params":params})
+    assert result["ok"] is False and result["status"]=="rejected"
+    setter.assert_not_called()

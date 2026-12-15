@@ -267,7 +267,11 @@ def recent_flp_paths(*, reg_xml: str | Path | None = None) -> list[Path]:
 
 
 def _unsaved(reason: str, **extra: Any) -> dict[str, Any]:
-    return {"ok": False, "error": "unsaved_project", "reason": reason, "hint": UNSAVED_HINT, **extra}
+    error = "project_path_unverified" if reason == "not_in_recent_projects" else "unsaved_project"
+    hint = ("The current file path is not verified. Inspect FL Studio and reopen the known file "
+            "or use native Save As; do not guess its destination."
+            if error == "project_path_unverified" else UNSAVED_HINT)
+    return {"ok": False, "error": error, "reason": reason, "hint": hint, **extra}
 
 
 def resolve_live_project_path(
@@ -284,7 +288,8 @@ def resolve_live_project_path(
     names an FL version ("FL Studio 2026") and that version's list has the name, only
     its entries count. `expected_save_ts` (epoch seconds) must be within
     `max_mtime_skew_sec` of the file's mtime, and it picks the file when several share
-    the name. Returns `error="unsaved_project"` when nothing fits and
+    the name. Returns `error="project_path_unverified"` for a named file absent from recent projects,
+    `error="unsaved_project"` for other unresolved saved-file signals and
     `error="ambiguous_project"` (with `candidates`) when several files still do: this
     never guesses between same-named projects.
     """

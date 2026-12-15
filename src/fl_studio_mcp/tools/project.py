@@ -518,6 +518,10 @@ def register(tools: ToolRegistrar) -> None:
         client = get_client()
         info = client.call("meta.ping")  # Pin the controller/project before resolving the filename.
         pid = info.get("pid")
+        recovery = client.recovery_status()
+        if recovery["status"] in {"pending", "unknown", "partial", "invalid", "dispatched"} and (
+                recovery.get("action") == "project.save" or recovery["status"] != "dispatched"):
+            return {"ok": False, "status": "unknown", "error": "Unresolved prior mutation; inspect locally before Save"}
         title = fl_windows.fl_main_window_title(expected_pid=pid) if type(pid) is int and pid > 0 else None
         if not title:
             return {"ok": False, "status": "unverified", "error": "Cannot bind FL window to the controller"}
@@ -548,8 +552,10 @@ def register(tools: ToolRegistrar) -> None:
                 after = flp_transaction._sha256_file(path)
                 if (type(flag.get("flag")) is int and flag["flag"] == 0
                         and after != before and flp_parser.inspect_flp(path).get("ok") is True):
-                    return {"ok": True, "status": "saved", "path": str(path),
-                            "sha256": after, "verified": True}
+                    request_id = result.get("request_id")
+                    if not isinstance(request_id, str):
+                        break
+                    return client.finish_verified_save(request_id, path, before)
                 time.sleep(0.1)
         except (OSError, RPCError):
             pass

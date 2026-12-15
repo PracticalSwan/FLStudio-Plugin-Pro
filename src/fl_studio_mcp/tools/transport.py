@@ -84,7 +84,7 @@ def register(tools: ToolRegistrar) -> None:
     def transport_set_position(
         position: Annotated[
             float,
-            Field(description="Target offset from the start of the song or pattern in the chosen `unit` (0 = beginning; clamped to >= 0)."),
+            Field(strict=True, ge=0, le=2147483647, allow_inf_nan=False, description="Nonnegative target offset from the start of the song or pattern in the chosen unit."),
         ],
         unit: Annotated[
             Literal["seconds", "bars", "ticks"],
@@ -169,18 +169,20 @@ def register(tools: ToolRegistrar) -> None:
     def transport_set_time_signature(
         numerator: Annotated[
             int,
-            Field(description="Beats per bar (time signature top number, e.g. 4 for 4/4, 3 for 3/4, 7 for 7/8; 1..16)."),
+            Field(strict=True, ge=1, le=32, description="Beats per bar (integer 1..32)."),
         ],
         denominator: Annotated[
             int,
-            Field(description="Beat subdivision / note value (bottom number, e.g. 4 for quarter-note beat or 8 for eighth-note beat)."),
+            Field(strict=True, description="Beat subdivision: one of 1, 2, 4, 8, 16, 32."),
         ],
     ) -> dict[str, Any]:
         """Set the FL Studio project's time signature numerator and denominator.
 
         Affects bar-to-tick conversions across `piano_roll_*`, `pattern_set_length`, and
         `arrangement_set_selection`. On FL versions where direct time-signature setters are
-        restricted, returns `ok=False` with a hint; verify with `project_metadata`.
+        restricted, returns `ok=False`. Even a dispatched write cannot prove both meter
+        values through the native API; inspect them in FL Studio and reconcile locally
+        before another mutation.
         """
         return get_client().call("transport.setTimeSignature", numerator=numerator, denominator=denominator)
 

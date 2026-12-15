@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch02.3"
+BRIDGE_VERSION = "1.0.0+batch02.4"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -418,8 +418,54 @@ _UNVERIFIED_AUTOMATION_RECORDING = frozenset({
 })
 
 
+def _mutation_input_error(action, p):
+    """Validate selected high-impact native mutation arguments before any edit."""
+    if action in ("patterns.select", "patterns.rename", "patterns.setColor", "patterns.clear", "patterns.delete"):
+        if type(p.get("index")) is not int or p["index"] < 1:
+            return "Expected an explicit positive integer pattern index"
+    if action in ("patterns.rename", "channels.setName", "mixer.setName", "playlist.setTrackName"):
+        if not isinstance(p.get("name"), str):
+            return "Expected an explicit string name"
+        if action != "patterns.rename":
+            key = "index" if action == "channels.setName" else "track"
+            if type(p.get(key)) is not int or p[key] < (1 if action == "playlist.setTrackName" else 0):
+                return "Expected an explicit integer target index"
+    if action == "patterns.setColor" and type(p.get("color")) not in (str, int, list, tuple):
+        return "Invalid color: expected an explicit color"
+    if action == "playlist.addMarker":
+        pos = p.get("position_bars")
+        if type(pos) not in (int, float) or not 0 <= pos <= 2147483647:
+            return "Expected a finite nonnegative marker position"
+        if not isinstance(p.get("name", ""), str):
+            return "Expected a string marker name"
+    if action in ("plugins.setParam", "plugins.setParamValue"):
+        if (p.get("location", "channel") not in ("channel", "mixer")
+                or type(p.get("index")) is not int or p["index"] < 0
+                or type(p.get("param")) is not int or p["param"] < 0
+                or type(p.get("slot", -1)) is not int or p.get("slot", -1) < -1
+                or (p.get("location") == "mixer" and p.get("slot", -1) < 0)):
+            return "Expected explicit integer plugin target and valid location"
+        if action == "plugins.setParam":
+            value = p.get("value")
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                return "Expected a finite normalized plugin value from 0 to 1"
+    if action == "mixer.setSlot":
+        if any(type(p.get(key)) is not int or p[key] < 0 for key in ("track", "slot")):
+            return "Expected explicit nonnegative integer track and slot"
+        if p.get("enabled") is not None and type(p["enabled"]) is not bool:
+            return "Expected Boolean slot enabled state"
+        mix = p.get("mix")
+        if mix is not None and (type(mix) not in (int, float)
+                                or not -float("inf") < mix < float("inf")):
+            return "Expected a finite numeric slot mix"
+    return None
+
+
 def _execute(action, params):
     """Dispatch action -> result dict. Raises on error."""
+    invalid = _mutation_input_error(action, params)
+    if invalid:
+        raise _RejectedBeforeDispatch(invalid)
     if isinstance(action, str) and action.startswith("pianoroll."):
         raise _RejectedBeforeDispatch("Legacy Piano Roll staging disabled; use the typed Piano Roll workflow")
     if action in _UNVERIFIED_AUTOMATION_RECORDING:
@@ -577,7 +623,12 @@ def h_transport_status(_):
 
 def h_transport_set_position(p):
     unit = p.get("unit", "bars")
-    transport.setSongPos(p.get("position", 0), _position_unit(unit))
+    position = p.get("position")
+    if unit not in ("bars", "seconds", "ticks"):
+        raise _RejectedBeforeDispatch("Expected bars, seconds or ticks")
+    if type(position) not in (int, float) or not 0 <= position <= 2147483647:
+        raise _RejectedBeforeDispatch("Expected a finite nonnegative position")
+    transport.setSongPos(position, _position_unit(unit))
     return {"position_bars": transport.getSongPos(3)}
 
 
@@ -592,11 +643,20 @@ def h_transport_length(_):
 
 
 def h_transport_set_loop_mode(p):
-    mode = p.get("mode", "pattern")
+    mode = p.get("mode")
+    if mode not in ("song", "pattern"):
+        raise _RejectedBeforeDispatch("Expected song or pattern mode")
     target = 1 if mode == "song" else 0
-    if transport.getLoopMode() != target:
+    before = transport.getLoopMode()
+    if before not in (0, 1):
+        raise _RejectedBeforeDispatch("Current loop mode unavailable")
+    if before != target:
         transport.setLoopMode()
-    return {"mode": mode}
+    observed = transport.getLoopMode()
+    result = {"mode": {0: "pattern", 1: "song"}.get(observed)}
+    if observed != target:
+        result.update(ok=False, status="unknown", error="Loop mode readback differs from request")
+    return result
 
 
 def h_transport_set_playback_speed(p):
@@ -647,14 +707,16 @@ def h_transport_tap_tempo(_):
 
 
 def h_transport_set_time_signature(p):
-    num = int(p.get("numerator", 4))
-    den = int(p.get("denominator", 4))
-    if not 1 <= num <= 32 or den not in (1, 2, 4, 8, 16, 32):
-        raise ValueError("Expected numerator 1..32 and a power-of-two denominator 1..32")
+    num = p.get("numerator")
+    den = p.get("denominator")
+    if type(num) is not int or type(den) is not int or not 1 <= num <= 32 or den not in (1, 2, 4, 8, 16, 32):
+        raise _RejectedBeforeDispatch("Expected numerator 1..32 and a power-of-two denominator 1..32")
     if hasattr(general, "setNumerator") and hasattr(general, "setDenominator"):
         general.setNumerator(num)
         general.setDenominator(den)
-        return {"numerator": num, "denominator": den}
+        return {"ok": False, "status": "unknown", "dispatched": True, "verified": False,
+                "requested_numerator": num, "requested_denominator": den,
+                "error": "Time signature dispatched; inspect both values in FL Studio before another mutation"}
     rec_num = getattr(midi, "REC_MainTimeSigNum", None)
     rec_den = getattr(midi, "REC_MainTimeSigDen", None)
     if rec_num is None or rec_den is None:
@@ -663,7 +725,9 @@ def h_transport_set_time_signature(p):
     flags = midi.REC_Control | midi.REC_UpdateControl
     general.processRECEvent(rec_num, num, flags)
     general.processRECEvent(rec_den, den, flags)
-    return {"numerator": num, "denominator": den}
+    return {"ok": False, "status": "unknown", "dispatched": True, "verified": False,
+            "requested_numerator": num, "requested_denominator": den,
+            "error": "Time signature dispatched; inspect both values in FL Studio before another mutation"}
 
 
 def h_transport_toggle_metronome(_):

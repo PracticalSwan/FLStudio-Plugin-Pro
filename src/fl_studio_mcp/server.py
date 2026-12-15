@@ -124,6 +124,11 @@ def _latest_console_telemetry() -> dict[str, Any]:
 
 
 def build_app() -> MCPServer:
+    profile = os.environ.get("FLMCP_REMOTE_PROFILE", "")
+    if profile:
+        from .remote_profile import build_remote_app
+
+        return build_remote_app(profile)
     fl_state_lock = Lock()
     journal = _make_journal()
 

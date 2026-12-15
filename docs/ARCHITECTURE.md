@@ -32,3 +32,7 @@ Python and upstream SDK/bridge/FLP/DSP dependencies first. Evaluate NumPy/SciPy/
 
 ## Known boundaries
 FLP format undocumented for universal writing; some VST state and GUI functions inaccessible; plugin licenses and editions vary; audio capture depends on drivers; client perceptual audio access must be proven; exact Figma tokens not inspected. Preserve upstream history/attribution and verify licenses before reuse. No public plugin-directory distribution implied by a public Git repo; verify eligible private tunnel access.
+
+## Restricted remote preflight
+
+Use the dedicated fl_studio_mcp.remote_profile stdio module, not the full local server, as the eventual official tunnel subprocess. It defaults to read-only discovery and no approved target. The startup-only remote profile, generation selection and optional tempo pair are enforced at registration, invocation and the native BridgeClient boundary. No dynamic toolsets, compact/raw/batch routes, arbitrary paths, resources, prompts, capture or receipt-disposition calls. Both remote and local clients reuse the same native controller, workflow serialization, cross-process lock and durable receipt; metadata is untrusted bounded data, not instructions. A generation change requires a new locally approved configuration. No remote lifecycle or official tunnel is provisioned at this checkpoint. See BATCH03.md.

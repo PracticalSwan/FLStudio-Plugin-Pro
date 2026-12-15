@@ -18,6 +18,13 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
     changed = True
 
     class Client:
+        def recovery_status(self):
+            return {"status":"none"}
+        def finish_verified_save(self, request_id, path, before):
+            assert request_id == "123" and path == target
+            assert before != flp_transaction._sha256_file(path) and not changed
+            return {"ok":True,"status":"saved","path":str(path),
+                    "sha256":flp_transaction._sha256_file(path),"verified":True}
         def call(self, action, **params):
             nonlocal changed
             if action == "meta.ping":
@@ -28,7 +35,7 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
             if persist:
                 target.write_bytes(updated.read_bytes())
                 changed = False
-            return {"ok": False, "dispatched": True, "status": "dispatched"}
+            return {"ok": False, "dispatched": True, "status": "dispatched", "request_id":"123"}
 
     monkeypatch.setattr(project, "get_client", Client)
     monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda **kw: "work.flp - FL Studio 2026")
@@ -60,6 +67,8 @@ def test_save_refuses_wrong_or_ambiguous_controller_window(monkeypatch, windows)
     monkeypatch.setattr(fl_windows, "_windows", lambda *_a, **_kw: windows)
 
     class Client:
+        def recovery_status(self):
+            return {"status":"none"}
         def call(self, action, **params):
             assert action == "meta.ping"
             return {"ok": True, "pid": 10}
@@ -77,6 +86,8 @@ def test_save_refuses_unidentified_target(monkeypatch):
     monkeypatch.setattr(flp_transaction, "resolve_live_project_path", lambda **kw: {"ok": False})
 
     class Client:
+        def recovery_status(self):
+            return {"status":"none"}
         def call(self, action, **params):
             assert action == "meta.ping"
             return {"ok": True, "pid": 10}

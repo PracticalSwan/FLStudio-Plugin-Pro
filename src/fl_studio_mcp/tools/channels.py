@@ -214,7 +214,7 @@ def register(tools: ToolRegistrar) -> None:
     def channel_set_name(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index to rename."),
+            Field(strict=True, description="0-based global Channel Rack index to rename."),
         ],
         name: Annotated[
             str,

@@ -214,3 +214,13 @@ Older FL versions that call `OnIdle` answer without it, at FL's idle rate.
 Some FL functions open a modal dialog (arming Record asks what to record, and
 `pattern_clear` has been seen to ask for confirmation). While it is open FL's UI thread, and with it the bridge, waits.
 Calls time out until the user answers it in FL.
+
+### Final-audit transport and persistence boundaries
+
+Loop-mode requests require explicit song or pattern. When native callback readback is delayed, standalone requests use an independent correlated status read before reporting success. An unmatched outcome blocks subsequent mutations; do not retry the toggle. A valid meter dispatch remains unknown until local inspection and reconciliation because both meter values are not authoritatively readable through the qualified API. Use standalone operations for changes requiring separate verification. A named project not found in recent projects reports project_path_unverified. Save never guesses a destination. Save dispatch (including a legacy dispatched receipt) blocks writers until verified disk persistence or explicit local disposition; byte-identical or unverified saves require inspection. Save As remains manual.
+
+### Stop and recovery boundary for restricted remote stdio
+
+The remote profile exposes no playback, stop, Record, capture, Save, Undo, arbitrary RPC or recovery. If an interrupted operation leaves a local project playing or recording, first identify the original FL instance and project. Use the local FL transport Stop control, independently verify playback and recording activity, and disarm Record only after confirming its current armed state. Inspect actual native state and file persistence as applicable. Preserve the unresolved receipt; only then use local flmcp recover --acknowledge-inspected REQUEST_ID for the same generation, or the existing explicitly reviewed changed-target abandonment procedure. A disposition is not evidence of successful execution. Never replay the previous toggle or mutation blindly. Remote playback/recording remains unavailable.
+
+See [restricted remote preflight](BATCH03.md). Windows is the initial qualified environment; the dedicated remote entrypoint is not yet qualified on macOS.

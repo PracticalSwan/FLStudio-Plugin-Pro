@@ -110,3 +110,34 @@ def test_invalid_tempo_interfaces_never_publish(monkeypatch, tmp_path, bpm):
                 assert response.is_error, (name, response)
     run(exercise)
     exchange.assert_not_called()
+
+
+@pytest.mark.parametrize("typed,compact,action,args", [
+    ("transport_set_loop_mode", "set_loop_mode", "transport.setLoopMode", {"mode":"invalid"}),
+    ("transport_set_loop_mode", "set_loop_mode", "transport.setLoopMode", {}),
+    ("transport_set_position", "set_position", "transport.setPosition", {"position":True}),
+    ("transport_set_position", "set_position", "transport.setPosition", {}),
+    ("transport_set_time_signature", "set_time_signature", "transport.setTimeSignature", {"numerator":4}),
+    ("transport_set_time_signature", "set_time_signature", "transport.setTimeSignature", {"numerator":4,"denominator":3}),
+])
+def test_invalid_transport_intents_rejected_at_all_interfaces(monkeypatch,tmp_path,typed,compact,action,args):
+    monkeypatch.setenv("FLMCP_TOOLSETS","all,compact,meta")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR",str(tmp_path))
+    monkeypatch.delenv("FLMCP_DISABLE_ACTIONS",raising=False)
+    bridge=BridgeClient(bridge_dir=tmp_path)
+    dispatch=Mock()
+    monkeypatch.setattr(bridge,"_exchange",dispatch)
+    monkeypatch.setattr(meta,"get_client",lambda:bridge)
+    monkeypatch.setattr(transport,"get_client",lambda:bridge)
+    async def exercise():
+        async with Client(build_app()) as app:
+            for name, payload in [
+                (typed,args),
+                ("fl_transport",{"action":compact,"args":args}),
+                ("fl_call_raw",{"action":action,"params":args}),
+                ("fl_batch",{"actions":[{"action":"transport.setTempo","params":{"bpm":126}},
+                                       {"action":action,"params":args}]}),
+            ]:
+                assert (await app.call_tool(name,payload)).is_error,name
+    run(exercise)
+    dispatch.assert_not_called()

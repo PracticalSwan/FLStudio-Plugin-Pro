@@ -111,6 +111,17 @@ UNAVAILABLE = (
 
 _request_lock = threading.Lock()
 _workflow_identity: ContextVar[dict | None] = ContextVar("flmcp_workflow_identity", default=None)
+_remote_policy: ContextVar[tuple[frozenset[str], dict | None, frozenset[int]] | None] = ContextVar("flmcp_remote_policy", default=None)
+
+
+@contextmanager
+def restricted_native_scope(actions: frozenset[str], identity: dict | None, tempos: frozenset[int] = frozenset()):
+    """Pin the operator-selected native allowlist and target for one remote call."""
+    marker = _remote_policy.set((actions, identity, tempos))
+    try:
+        yield
+    finally:
+        _remote_policy.reset(marker)
 
 
 def current_workflow_identity() -> dict[str, Any] | None:
@@ -215,6 +226,49 @@ async def workflow_scope(directory: Path, timeout: float = 30.0):
             await to_thread.run_sync(lock.__exit__, None, None, None)
 
 
+def _mutation_input_error(action, p):
+    """Validate selected high-impact native mutation arguments before any edit."""
+    if action in ("patterns.select", "patterns.rename", "patterns.setColor", "patterns.clear", "patterns.delete"):
+        if type(p.get("index")) is not int or p["index"] < 1:
+            return "Expected an explicit positive integer pattern index"
+    if action in ("patterns.rename", "channels.setName", "mixer.setName", "playlist.setTrackName"):
+        if not isinstance(p.get("name"), str):
+            return "Expected an explicit string name"
+        if action != "patterns.rename":
+            key = "index" if action == "channels.setName" else "track"
+            if type(p.get(key)) is not int or p[key] < (1 if action == "playlist.setTrackName" else 0):
+                return "Expected an explicit integer target index"
+    if action == "patterns.setColor" and type(p.get("color")) not in (str, int, list, tuple):
+        return "Invalid color: expected an explicit color"
+    if action == "playlist.addMarker":
+        pos = p.get("position_bars")
+        if type(pos) not in (int, float) or not 0 <= pos <= 2147483647:
+            return "Expected a finite nonnegative marker position"
+        if not isinstance(p.get("name", ""), str):
+            return "Expected a string marker name"
+    if action in ("plugins.setParam", "plugins.setParamValue"):
+        if (p.get("location", "channel") not in ("channel", "mixer")
+                or type(p.get("index")) is not int or p["index"] < 0
+                or type(p.get("param")) is not int or p["param"] < 0
+                or type(p.get("slot", -1)) is not int or p.get("slot", -1) < -1
+                or (p.get("location") == "mixer" and p.get("slot", -1) < 0)):
+            return "Expected explicit integer plugin target and valid location"
+        if action == "plugins.setParam":
+            value = p.get("value")
+            if type(value) not in (int, float) or not 0 <= value <= 1:
+                return "Expected a finite normalized plugin value from 0 to 1"
+    if action == "mixer.setSlot":
+        if any(type(p.get(key)) is not int or p[key] < 0 for key in ("track", "slot")):
+            return "Expected explicit nonnegative integer track and slot"
+        if p.get("enabled") is not None and type(p["enabled"]) is not bool:
+            return "Expected Boolean slot enabled state"
+        mix = p.get("mix")
+        if mix is not None and (type(mix) not in (int, float)
+                                or not -float("inf") < mix < float("inf")):
+            return "Expected a finite numeric slot mix"
+    return None
+
+
 def _check_action_policy(actions) -> None:
     """Restrict exact canonical native RPC names before publishing any batch."""
     disabled = {name.strip().casefold() for name in
@@ -222,11 +276,37 @@ def _check_action_policy(actions) -> None:
     for action, params in actions:
         if not isinstance(action, str) or not action:
             raise ValueError("Expected a non-empty native action name")
+        policy = _remote_policy.get()
+        if policy is not None and action not in policy[0]:
+            raise RPCError(action, "Native action excluded from remote profile")
         if action.casefold() in disabled:
             raise RPCError(action, "native action disabled by FLMCP_DISABLE_ACTIONS")
-        if action == "transport.setTempo" and (
-                not isinstance(params, dict) or _tempo_milli(params.get("bpm")) is None):
+        if not isinstance(params, dict):
+            raise RPCError(action, "Expected an object of native arguments")
+        if policy is not None:
+            if action == "transport.setTempo":
+                expected = params.get("expected_tempo_milli")
+                desired = _tempo_milli(params.get("bpm"))
+                if (set(params) != {"bpm", "expected_tempo_milli"} or type(expected) is not int
+                        or expected == desired or {expected, desired} != policy[2]):
+                    raise RPCError(action, "Tempo transition excluded from remote profile")
+            elif params:
+                raise RPCError(action, "Unexpected remote native arguments")
+        invalid = _mutation_input_error(action, params)
+        if invalid:
+            raise RPCError(action, invalid)
+        if action == "transport.setTempo" and _tempo_milli(params.get("bpm")) is None:
             raise RPCError(action, "Expected a numeric BPM between 10 and 522")
+        if action == "transport.setLoopMode" and params.get("mode") not in ("song", "pattern"):
+            raise RPCError(action, "Expected song or pattern mode")
+        if action == "transport.setPosition" and (
+                params.get("unit", "bars") not in ("bars", "seconds", "ticks")
+                or not _bounded_duration(params.get("position"), 2147483647)):
+            raise RPCError(action, "Expected finite nonnegative position in bars, seconds or ticks")
+        if action == "transport.setTimeSignature":
+            num, den = params.get("numerator"), params.get("denominator")
+            if type(num) is not int or type(den) is not int or not 1 <= num <= 32 or den not in (1, 2, 4, 8, 16, 32):
+                raise RPCError(action, "Expected integer numerator 1..32 and power-of-two denominator 1..32")
 
 
 def _try_wake(sender: Callable[[], bool] | None) -> None:
@@ -425,6 +505,8 @@ class BridgeClient:
 
     def reserve_piano_roll(self, identity, target) -> dict[str, Any]:
         """Reserve the shared mutation slot before publishing a GUI callback."""
+        if _remote_policy.get() is not None:
+            raise RPCError(_PIANO_ROLL_ACTION, "Piano Roll excluded from remote profile")
         deadline = time.monotonic() + self.timeout
         with self._operation_lock(_PIANO_ROLL_ACTION, deadline):
             previous = self._prepare_recovery(deadline)
@@ -441,6 +523,8 @@ class BridgeClient:
 
     def finish_piano_roll(self, record, status) -> None:
         """Record the outcome only while this callback owns the shared slot."""
+        if _remote_policy.get() is not None:
+            raise RPCError(_PIANO_ROLL_ACTION, "Piano Roll excluded from remote profile")
         deadline = time.monotonic() + self.timeout
         with self._operation_lock(_PIANO_ROLL_ACTION, deadline):
             if record.get("status") != "pending" or self.recovery_status() != record:
@@ -452,6 +536,10 @@ class BridgeClient:
         record = self.recovery_status()
         if record["status"] == "invalid":
             raise RPCError("recovery", record["error"])
+        # Older clients treated an asynchronous Save dispatch as terminal.
+        # It is not proof of persistence. Retain the original request identity.
+        if record.get("action") == "project.save" and record["status"] == "dispatched":
+            self._persist_operation(record, "unknown", deadline)
         if record["status"] not in _BLOCKING_STATES or record["action"] == _PIANO_ROLL_ACTION:
             return record
         rid = int(record["request_id"])
@@ -482,8 +570,51 @@ class BridgeClient:
             self._persist_operation(record, state, deadline)
         return record
 
+    def finish_verified_save(self, request_id: str, path: Path, before_digest: str) -> dict[str, Any]:
+        """Complete only the exact Save receipt after fresh, bound disk verification."""
+        if _remote_policy.get() is not None:
+            raise RPCError("project.save", "Save excluded from remote profile")
+        from . import fl_windows, flp_parser, flp_transaction
+
+        deadline = time.monotonic() + self.timeout
+        with self._operation_lock("project.save", deadline):
+            record = self._prepare_recovery(deadline)
+            if (record.get("action") != "project.save" or record.get("status") != "unknown"
+                    or record.get("request_id") != request_id or record.get("batch_count") != -1):
+                raise RPCError("project.save", "Save recovery receipt changed")
+            heartbeat = self._require_heartbeat("project.save", deadline)
+            identity = record["identity"]
+            if heartbeat["identity"] != identity or heartbeat["project_state"] != "ready":
+                raise RPCError("project.save", "Controller/project changed during Save")
+            def verify_path():
+                title = fl_windows.fl_main_window_title(expected_pid=heartbeat["pid"])
+                current = flp_transaction.resolve_live_project_path(window_title=title) if title else {}
+                if current.get("ok") is not True or Path(current["path"]) != path:
+                    raise RPCError("project.save", "Saved destination is no longer verified")
+            verify_path()
+            _check_action_policy((("project.changedFlag", {}),))
+            probe_id = self._next_id(heartbeat, after=int(request_id))
+            self._write_command(encode_command(probe_id, {"action": "project.changedFlag"}, identity=identity), deadline)
+            response = self._wait_for_response("project.changedFlag", probe_id, deadline, identity)
+            result = response.get("result")
+            if (not valid_response_record(response) or response["ok"] is not True
+                    or not isinstance(result, dict) or type(result.get("flag")) is not int or result["flag"] != 0):
+                raise RPCError("project.save", "Fresh native dirty-flag readback did not establish persistence")
+            after = flp_transaction._sha256_file(path)
+            if after == before_digest or flp_parser.inspect_flp(path).get("ok") is not True:
+                raise RPCError("project.save", "Save file bytes or structure could not be verified")
+            verify_path()
+            if (flp_transaction._sha256_file(path) != after
+                    or self._require_heartbeat("project.save", deadline)["identity"] != identity):
+                raise RPCError("project.save", "Destination or generation changed during verification")
+            record.update(readback_request_id=str(probe_id), disposition_identity=identity)
+            self._persist_operation(record, "reconciled", deadline)
+            return {"ok": True, "status": "saved", "path": str(path), "sha256": after, "verified": True}
+
     def acknowledge_recovery(self, request_id: str, *, operator_disposition: str | None = None) -> dict[str, Any]:
         """Verify a native postcondition, or record a local operator's disposition."""
+        if _remote_policy.get() is not None:
+            raise RPCError("recovery", "Receipt disposition excluded from remote profile")
         if operator_disposition not in (None, "operator_acknowledged", "abandoned"):
             raise ValueError("Invalid operator disposition")
         if operator_disposition is not None:
@@ -644,6 +775,9 @@ class BridgeClient:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
                 identity = heartbeat["identity"]
+                policy = _remote_policy.get()
+                if policy is not None and action != "meta.ping" and identity != policy[1]:
+                    raise RPCError(action, "Remote target is not the operator-selected generation")
                 pinned = _workflow_identity.get()
                 # Load status is a read-only reconciliation operation after an
                 # intentional reopen; it does not authorize new project edits.
@@ -712,7 +846,32 @@ class BridgeClient:
                             if state == "unknown" and isinstance(result, dict):
                                 result.setdefault("status", "unknown")
                         final_state = "dispatched" if state == "pending" else state or "acknowledged"
+                        if action == "project.save":
+                            # Native dispatch alone cannot unblock another writer.
+                            final_state = "unknown"
+                            if isinstance(results[0], dict):
+                                results[0]["request_id"] = str(request_id)
                         self._persist_operation(record, final_state, deadline)
+                        # FL applies setLoopMode after the MIDI callback returns.
+                        # A fresh read, not another toggle, can prove the outcome.
+                        if (action == "transport.setLoopMode" and final_state == "unknown"
+                                and isinstance(results[0], dict)):
+                            _check_action_policy((("transport.status", {}),))
+                            probe_id = self._next_id(heartbeat, after=request_id)
+                            self._write_command(encode_command(
+                                probe_id, {"action": "transport.status"}, identity=identity), deadline)
+                            proof = self._wait_for_response("transport.status", probe_id, deadline, identity)
+                            observed = proof.get("result")
+                            desired = payload["params"]["mode"]
+                            current = self._require_heartbeat(action, deadline)
+                            if (valid_response_record(proof) and proof["ok"] is True
+                                    and isinstance(observed, dict) and observed.get("ok", True) is True
+                                    and incomplete_status(observed) is None
+                                    and observed.get("loop_mode") == desired
+                                    and current["identity"] == identity and current["project_state"] == "ready"):
+                                record.update(readback_request_id=str(probe_id), disposition_identity=identity)
+                                self._persist_operation(record, "reconciled", deadline)
+                                response["result"] = {"ok": True, "mode": desired, "verified": True}
                 except (OSError, RPCError) as exc:
                     if tracked and record.get("status") == "rejected":
                         raise
@@ -748,8 +907,12 @@ class BridgeClient:
 
     def call_batch(self, actions: list[tuple[str, dict]]) -> list[dict[str, Any]]:
         """Run up to 32 actions in order, returning one success/error record per action."""
+        if _remote_policy.get() is not None:
+            raise RPCError("batch", "Batch dispatch excluded from remote profile")
         if len(actions) > MAX_BATCH_ACTIONS:
             raise RPCError("batch", f"expected at most {MAX_BATCH_ACTIONS} actions")
+        if any(action == "project.save" for action, _ in actions):
+            raise RPCError("batch", "Save requires its own verified persistence workflow")
         _check_action_policy(actions)
         payload = {"batch": [{"action": action, "params": params} for action, params in actions]}
         with guard_piano_roll_actions(actions):
