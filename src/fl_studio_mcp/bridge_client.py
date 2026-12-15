@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import logging
 import math
@@ -98,11 +99,39 @@ def native_batch_status(actions: list[str | None], records: Any) -> str | None:
 
 def _tempo_milli(value: Any) -> int | None:
     # The bridge writes an integer in thousandths of a BPM through the REC API.
-    # Use its ordinary FL range for automated proof. Out-of-range and legacy
+    # Reject unsupported precision at the host dispatch boundary. Out-of-range and legacy
     # requests still support explicit local operator disposition.
     if type(value) in (int, float) and 10 <= value <= 522:
-        return round(value * 1000)
+        milli = round(value * 1000)
+        if value == milli / 1000:
+            return milli
     return None
+
+
+def parse_approved_tempos(raw: str) -> tuple[int, int]:
+    """Parse an exact local millibpm pair without float normalization."""
+    values = []
+    for part in raw.split(","):
+        match = re.fullmatch(r"([0-9]{1,3})(?:[.]([0-9]{1,32}))?", part.strip())
+        if match is None:
+            raise ValueError("Expected decimal BPM values at millibpm precision")
+        fraction = match[2] or ""
+        if any(c != "0" for c in fraction[3:]):
+            raise ValueError("Expected decimal BPM values at millibpm precision")
+        value = int(match[1]) * 1000 + int(fraction[:3].ljust(3, "0"))
+        if not 10000 <= value <= 522000:
+            raise ValueError("Expected BPM between 10 and 522")
+        values.append(value)
+    if len(values) != 2 or values[0] == values[1]:
+        raise ValueError("Expected two distinct BPM values")
+    return values[0], values[1]
+
+
+def _mutation_revision(identity: dict, receipt: dict) -> str:
+    """Opaque precondition, not an authorization or a client request identity."""
+    data = json.dumps([identity, receipt], sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
 
 UNAVAILABLE = (
     "bridge unavailable: FL Studio not running or fLMCP Bridge script not enabled"
@@ -111,13 +140,14 @@ UNAVAILABLE = (
 
 _request_lock = threading.Lock()
 _workflow_identity: ContextVar[dict | None] = ContextVar("flmcp_workflow_identity", default=None)
-_remote_policy: ContextVar[tuple[frozenset[str], dict | None, frozenset[int]] | None] = ContextVar("flmcp_remote_policy", default=None)
+_remote_policy: ContextVar[tuple[frozenset[str], dict | None, frozenset[int], str | None] | None] = ContextVar("flmcp_remote_policy", default=None)
 
 
 @contextmanager
-def restricted_native_scope(actions: frozenset[str], identity: dict | None, tempos: frozenset[int] = frozenset()):
+def restricted_native_scope(actions: frozenset[str], identity: dict | None, tempos: frozenset[int] = frozenset(),
+                            *, expected_revision: str | None = None):
     """Pin the operator-selected native allowlist and target for one remote call."""
-    marker = _remote_policy.set((actions, identity, tempos))
+    marker = _remote_policy.set((actions, identity, tempos, expected_revision))
     try:
         yield
     finally:
@@ -296,7 +326,7 @@ def _check_action_policy(actions) -> None:
         if invalid:
             raise RPCError(action, invalid)
         if action == "transport.setTempo" and _tempo_milli(params.get("bpm")) is None:
-            raise RPCError(action, "Expected a numeric BPM between 10 and 522")
+            raise RPCError(action, "Expected numeric BPM between 10 and 522 at millibpm precision")
         if action == "transport.setLoopMode" and params.get("mode") not in ("song", "pattern"):
             raise RPCError(action, "Expected song or pattern mode")
         if action == "transport.setPosition" and (
@@ -781,13 +811,16 @@ class BridgeClient:
                 pinned = _workflow_identity.get()
                 # Load status is a read-only reconciliation operation after an
                 # intentional reopen; it does not authorize new project edits.
+                if (policy is not None and action == "transport.setTempo"
+                        and policy[3] != _mutation_revision(identity, recovery)):
+                    raise RPCError(action, "Remote mutation revision is stale; do not replay")
                 if pinned is not None and action != "project.loadStatus":
                     previous = pinned.setdefault("identity", identity)
                     if previous != identity:
                         raise RPCError(action, "controller/project identity changed within workflow")
                 if heartbeat["project_state"] != "ready" and action not in {"meta.ping", "project.loadStatus"}:
                     raise RPCError(action, "project is loading or failed to load")
-                request_id = self._next_id(heartbeat)
+                request_id = self._next_id(heartbeat, after=int(recovery.get("request_id", "0")))
                 body = encode_command(request_id, payload, identity=identity)
                 record = {
                     "protocol": PROTOCOL, "request_id": str(request_id), "identity": identity,
@@ -890,6 +923,8 @@ class BridgeClient:
                         raise RPCError(action, f"{exc}; request {request_id} execution status unknown") from exc
                     raise
 
+                if policy is not None and action == "transport.status" and isinstance(response.get("result"), dict):
+                    response["result"]["mutation_revision"] = _mutation_revision(identity, recovery)
                 idle_calls = heartbeat.get("idle_calls")
                 self._start_async_wake_pump(results, idle_calls if type(idle_calls) is int else 0)
                 return response

@@ -5,6 +5,8 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Hardened the restricted remote tempo contract with a generation-bound mutation revision, exact millibpm validation and stale replay rejection. Added Windows per-tunnel lifecycle ownership, authenticated-readiness credential commit, explicit local configuration and conservative completed-profile retention. Corrected ChatGPT write-schema qualification remains pending.
+
 - Imported the pinned upstream 1.0.0 baseline, retained both MIT notices and disabled upstream publishing automation.
 - Bound FLP inspection allocation to actual file size and reject changing-size reads.
 - Fixed registry-path test isolation and strict live-check result validation.

@@ -68,7 +68,7 @@ def test_stdio_scrubs_environment_before_import(monkeypatch):
             "OPENAI_API_KEY":"synthetic","FLMCP_REMOTE_PROFILE":"read",
             "FLMCP_TOOLSETS":"all","FLMCP_BRIDGE_DIR":"unrelated"},clear=True):
         def observe():
-            assert dict(os.environ)=={"FLMCP_REMOTE_PROFILE":"read"}
+            assert dict(os.environ)=={"FLMCP_REMOTE_PROFILE":"read","FLMCP_BRIDGE_DIR":"unrelated"}
         monkeypatch.setattr(remote_profile,"main",observe)
         launch.server_main()
 
@@ -213,11 +213,13 @@ def test_authenticated_launch_reuses_enrollment(monkeypatch,tmp_path):
         calls.append(args[1])
     monkeypatch.setattr(launch,"read_runtime_key",prompt)
     monkeypatch.setattr(launch.subprocess,"run",run)
+    monkeypatch.setattr(launch.subprocess,"Popen",lambda args,env: FakeRuntime(calls,args,env,key))
+    monkeypatch.setattr(launch,"await_runtime_ready",lambda *a: calls.append("ready"))
     env={}
     launch.run_authenticated("client",tmp_path,env,credential)
     launch.run_authenticated("client",tmp_path,env,credential)
     assert prompts==[True]
-    assert calls==["doctor","run","doctor","run"]
+    assert calls==["doctor","run","ready","doctor","run","ready"]
     assert launch._KEY_ENV not in env
     assert key.encode() not in credential.read_bytes()
 
@@ -239,3 +241,209 @@ def test_failed_doctor_preserves_original_credential(monkeypatch,tmp_path):
         launch.run_authenticated("client",tmp_path,env,path,replace_key=True)
     assert path.read_bytes()==original
     assert launch._KEY_ENV not in env
+
+
+@pytest.mark.parametrize("pair", ["126.0004,127", "126,127.0004", "126.0000000000000001,127", "126,inf", "9.999,127", "126,523"])
+def test_pair_rejects_unsupported_precision(pair):
+    with pytest.raises(ValueError):
+        launch.remote_environment({}, "tempo", '{"controller":"123:test","project":0}', pair)
+
+
+def test_explicit_custom_configuration(tmp_path):
+    user_data = tmp_path / "FL user data é"
+    bridge = tmp_path / "bridge é"
+    user_data.mkdir()
+    bridge.mkdir()
+    env = launch.remote_environment({"FLMCP_BRIDGE_DIR":"ignored"}, "read", None, None,
+                                    user_data_dir=user_data, bridge_dir=bridge, midi_port="Custom MIDI")
+    assert env["FLMCP_USER_DATA_DIR"] == str(user_data)
+    assert env["FLMCP_BRIDGE_DIR"] == str(bridge)
+    assert env["FLMCP_MIDI_PORT"] == "Custom MIDI"
+    assert launch.clean_environment(env, server=True) == env
+    with pytest.raises(ValueError):
+        launch.remote_environment({}, "read", None, None, bridge_dir=tmp_path / "missing")
+    with pytest.raises(ValueError):
+        launch.remote_environment({}, "read", None, None, midi_port=" ")
+
+
+def test_failed_publication_removes_only_owned_temporary(monkeypatch, tmp_path):
+    import errno
+    path = tmp_path / "credential.dpapi"
+    path.write_bytes(b"old-encrypted")
+    unrelated = tmp_path / ".credential-other"
+    unrelated.write_bytes(b"unrelated")
+    monkeypatch.setattr(launch, "_dpapi", lambda *a, **kw: b"new-encrypted")
+    def reject(*args):
+        raise OSError(errno.EACCES, "synthetic publish failure")
+    monkeypatch.setattr(launch.os, "replace", reject)
+    with pytest.raises(OSError):
+        launch.store_runtime_key(path, "sk-synthetic", replace=True)
+    assert path.read_bytes() == b"old-encrypted"
+    assert unrelated.read_bytes() == b"unrelated"
+    assert set(tmp_path.iterdir()) == {path, unrelated}
+
+class FakeRuntime:
+    def __init__(self, calls, args, env, key):
+        assert env[launch._KEY_ENV] == key and key not in args
+        calls.append(args[1])
+        self.returncode = None
+        self.pid = 123
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        pass
+    def wait(self, timeout=None):
+        self.returncode = 0
+        return 0
+    def poll(self):
+        return self.returncode
+    def terminate(self):
+        self.returncode = 1
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("fault", ["spawn", "readiness", "cancel", None])
+def test_credential_publish_only_after_authenticated_readiness(monkeypatch, tmp_path, existing, fault):
+    path = tmp_path / "credential.dpapi"
+    old = b"previous-protected"
+    if existing:
+        path.write_bytes(old)
+    key = "sk-synthetic-replacement"
+    calls = []
+    monkeypatch.setattr(launch, "read_runtime_key", lambda: key)
+    monkeypatch.setattr(launch, "load_runtime_key", lambda p: None)
+    monkeypatch.setattr(launch, "_dpapi", lambda *a, **kw: b"replacement-protected")
+    monkeypatch.setattr(launch.subprocess, "run", lambda *a, **kw: calls.append("doctor"))
+    def spawn(args, env):
+        if fault == "spawn":
+            raise OSError("synthetic startup error")
+        return FakeRuntime(calls, args, env, key)
+    def readiness(*args):
+        assert path.read_bytes() == old if existing else not path.exists()
+        calls.append("ready")
+        if fault == "readiness":
+            raise TimeoutError("not authenticated")
+        if fault == "cancel":
+            raise KeyboardInterrupt
+    monkeypatch.setattr(launch.subprocess, "Popen", spawn)
+    monkeypatch.setattr(launch, "await_runtime_ready", readiness)
+    env = {}
+    if fault:
+        with pytest.raises((OSError, TimeoutError, KeyboardInterrupt)):
+            launch.run_authenticated("client", tmp_path, env, path, replace_key=existing)
+        assert path.read_bytes() == old if existing else not path.exists()
+    else:
+        launch.run_authenticated("client", tmp_path, env, path, replace_key=existing)
+        assert path.read_bytes() == b"replacement-protected"
+    assert launch._KEY_ENV not in env
+
+
+def test_readiness_probe_requires_poll_and_omits_key(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    key = "sk-synthetic"
+    health = tmp_path / "health.url"
+    health.write_text("http://127.0.0.1:1234")
+    (tmp_path / "runtime.pid").write_text("123")
+    process = FakeRuntime([], ["client","run"], {launch._KEY_ENV:key}, key)
+    calls = []
+    def probe(args, **kwargs):
+        assert launch._KEY_ENV not in kwargs["env"]
+        assert "--require-control-plane-poll" in args
+        assert args[args.index("--pid")+1] == str(process.pid)
+        calls.append(args)
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(launch.subprocess, "run", probe)
+    launch.await_runtime_ready("client", tmp_path, process, {launch._KEY_ENV:key})
+    assert len(calls) == 1
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Job Object lifecycle")
+def test_windows_lifecycle_duplicate_and_abrupt_owner_exit(tmp_path):
+    import subprocess
+    import time
+    import uuid
+
+    identity = "tunnel_" + uuid.uuid4().hex
+    source = str(Path(launch.__file__).resolve().parents[1])
+    child_lock = tmp_path / "child.lock"
+    marker = tmp_path / "ready"
+    base = sys._base_executable
+    prefix = "import sys; sys.path.insert(0, sys.argv[1]); "
+    claim = prefix + (
+        "from fl_studio_mcp.tunnel_launch import claim_lifecycle; "
+        "claim_lifecycle(sys.argv[2]); "
+    )
+    child = prefix + (
+        "import time, msvcrt; from pathlib import Path; "
+        "lock = open(sys.argv[2], 'a+b'); lock.seek(0); "
+        "msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1); "
+        "Path(sys.argv[3]).write_text('ready'); time.sleep(60)"
+    )
+    owner_code = claim + (
+        "import subprocess; subprocess.run([sys.executable,'-c',sys.argv[3],"
+        "sys.argv[1],sys.argv[4],sys.argv[5]],check=True)"
+    )
+    contender = [base, "-c", claim, source, identity]
+    owner = subprocess.Popen([base, "-c", owner_code, source, identity, child,
+                              str(child_lock), str(marker)])
+    try:
+        deadline = time.monotonic() + 20
+        while not marker.exists() and owner.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert marker.exists() and owner.poll() is None
+        duplicate = subprocess.run(contender, capture_output=True, timeout=10)
+        assert duplicate.returncode != 0 and b"already owned" in duplicate.stderr
+        owner.terminate()  # Exact Popen handle for this disposable owner only.
+        owner.wait(timeout=10)
+        from fl_studio_mcp.bridge_client import _process_lock
+        with _process_lock(child_lock, time.monotonic()+10):
+            pass  # Descendant has released its lock without a PID-based kill.
+        # A new owner must be possible after the kernel disposes of the job.
+        subprocess.run(contender, check=True, timeout=10)
+    finally:
+        if owner.poll() is None:
+            owner.terminate()
+            owner.wait(timeout=10)
+
+@pytest.mark.parametrize("url", ["http://192.0.2.1:1234", "https://127.0.0.1:1234", "http://127.0.0.1:65536"])
+def test_readiness_refuses_unapproved_endpoint(monkeypatch, tmp_path, url):
+    (tmp_path / "health.url").write_text(url)
+    (tmp_path / "runtime.pid").write_text("123")
+    process = FakeRuntime([], ["client", "run"], {launch._KEY_ENV:"sk-synthetic"}, "sk-synthetic")
+    def unexpected_probe(*args, **kwargs):
+        pytest.fail("unapproved readiness URL")
+    monkeypatch.setattr(launch.subprocess, "run", unexpected_probe)
+    with pytest.raises(RuntimeError, match="loopback"):
+        launch.await_runtime_ready("client", tmp_path, process, {}, timeout=1)
+
+
+def test_completed_retention_preserves_unknown_and_changed_profiles(tmp_path):
+    completed = []
+    for n in range(7):
+        directory = tmp_path / f"run-clean{n}"
+        directory.mkdir()
+        (directory / "fl-studio-plugin-pro.yaml").write_text("nonsecret profile")
+        launch.mark_completed(directory)
+        marker = directory / launch._COMPLETED
+        os.utime(marker, (1000+n, 1000+n))
+        completed.append(directory)
+    active = tmp_path / "run-active"
+    active.mkdir()
+    (active / "runtime.pid").write_text("not a live pid")
+    modified = tmp_path / "run-modified"
+    modified.mkdir()
+    config = modified / "fl-studio-plugin-pro.yaml"
+    config.write_text("original")
+    launch.mark_completed(modified)
+    config.write_text("changed after completion")
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    launch.prune_completed_profiles(tmp_path)
+    assert not completed[0].exists() and not completed[1].exists()
+    assert all(p.exists() for p in completed[2:])
+    assert active.exists() and modified.exists() and unrelated.exists()
+    assert config.read_text() == "changed after completion"
+
+@pytest.mark.parametrize("pair,expected", [("10,522","10.0,522.0"),("126.125,127.0000","126.125,127.0")])
+def test_pair_accepts_exact_native_values(pair, expected):
+    target = '{"controller":"123:test","project":0}'
+    assert launch.remote_environment({}, "tempo", target, pair)["FLMCP_REMOTE_TEMPOS"] == expected

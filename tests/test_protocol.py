@@ -916,21 +916,51 @@ def test_remote_profile_with_actual_native_protocol_harness(idle, monkeypatch):
             r=await client.call_tool("remote_project_metadata",{})
             assert not r.is_error and "199" in r.structured_content["title"]
             assert "private" not in str(r.structured_content)
+            tools=(await client.list_tools()).tools
+            setter=next(t for t in tools if t.name=="remote_set_tempo")
+            assert setter.annotations.idempotent_hint is False
+            async def revision():
+                result=await client.call_tool("remote_transport_status",{})
+                assert not result.is_error
+                return result.structured_content["mutation_revision"]
+            token=await revision()
             for args in [{"bpm":199,"expected_bpm":126},{"bpm":True,"expected_bpm":126},
+                         {"bpm":"127","expected_bpm":126},{"bpm":127.0004,"expected_bpm":126},
                          {"bpm":127,"expected_bpm":125},
                          {"bpm":127,"expected_bpm":126,"path":"unapproved.flp"}]:
-                assert (await client.call_tool("remote_set_tempo",args)).is_error
-            assert native["writes"]==[]
-            r=await client.call_tool("remote_set_tempo",{"bpm":127,"expected_bpm":126})
-            assert not r.is_error and r.structured_content["verified"]
+                assert (await client.call_tool("remote_set_tempo",{**args,"expected_revision":token})).is_error
             assert (await client.call_tool("remote_set_tempo",{"bpm":127,"expected_bpm":126})).is_error
-            r=await client.call_tool("remote_set_tempo",{"bpm":126,"expected_bpm":127})
+            assert native["writes"]==[]
+            first={"bpm":127,"expected_bpm":126,"expected_revision":await revision()}
+            r=await client.call_tool("remote_set_tempo",first)
+            assert not r.is_error and r.structured_content["verified"]
+            assert (await client.call_tool("remote_set_tempo",first)).is_error
+            r=await client.call_tool("remote_set_tempo",{
+                "bpm":126,"expected_bpm":127,"expected_revision":await revision()})
             assert not r.is_error and r.structured_content["bpm"]==126
+            assert (await client.call_tool("remote_set_tempo",first)).is_error
             assert native["writes"]==[127000,126000]
+        async with Client(build_app()) as client:
+            assert (await client.call_tool("remote_set_tempo",first)).is_error
+            r=await client.call_tool("remote_transport_status",{})
+            fresh={"bpm":127,"expected_bpm":126,
+                   "expected_revision":r.structured_content["mutation_revision"]}
+            assert not (await client.call_tool("remote_set_tempo",fresh)).is_error
+            r=await client.call_tool("remote_transport_status",{})
+            restore={"bpm":126,"expected_bpm":127,
+                     "expected_revision":r.structured_content["mutation_revision"]}
+            assert not (await client.call_tool("remote_set_tempo",restore)).is_error
+            r=await client.call_tool("remote_transport_status",{})
+            stale={"bpm":127,"expected_bpm":126,
+                   "expected_revision":r.structured_content["mutation_revision"]}
+            local.call("transport.setTempo",bpm=127)
+            local.call("transport.setTempo",bpm=126)
+            assert (await client.call_tool("remote_set_tempo",stale)).is_error
+            assert native["writes"]==[127000,126000]*3
             idle.OnProjectLoad(0)
             idle.OnProjectLoad(100)
-            assert (await client.call_tool("remote_set_tempo",{"bpm":127,"expected_bpm":126})).is_error
-            assert native["writes"]==[127000,126000]
+            assert (await client.call_tool("remote_set_tempo",stale)).is_error
+            assert native["writes"]==[127000,126000]*3
     run(exercise)
     assert local.call("transport.status")["bpm"]==126
 

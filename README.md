@@ -2,11 +2,11 @@
 
 Open-source MCP integration for agent-driven music production in FL Studio.
 
-**Status:** Batches 01–03 representative qualification is complete within the documented restricted scope; the private ChatGPT tunnel has been qualified on one Windows installation. The additional final-candidate Codex Desktop adversarial test is deferred. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for acceptance evidence and operating limitations.
+**Status:** Batches 01–02 representative qualification and the original restricted Batch 03 qualification passed on one Windows installation. Batch 03 corrective preflight is implemented; updated ChatGPT mutation-schema acceptance is pending. The additional final-candidate Codex Desktop adversarial test is deferred. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for acceptance evidence and operating limitations.
 
 The local qualification build is `1.0.0+batch02.4`. Build or install it from this checkout and install the FL scripts from the same build.
 
-For the experimental private ChatGPT connection, see [Batch 03 per-user setup and restrictions](docs/BATCH03.md). Each user must provision their own official tunnel and runtime credential. The Windows launcher supports protected one-time credential enrollment; it does not grant access to a new FL project automatically.
+For the experimental private ChatGPT connection, see [Batch 03 per-user setup and restrictions](docs/BATCH03.md). Each user must provision their own official tunnel and runtime credential. The Windows launcher supports protected one-time credential enrollment after authenticated readiness and one launcher per tunnel identity. It does not grant access to a new FL project automatically.
 
 ## Planned features
 

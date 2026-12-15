@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Start from an allowlist, never from the existing tunnel's environment.
@@ -21,7 +22,7 @@ _OS_ENV = frozenset({
 })
 _REMOTE_ENV = frozenset({
     "FLMCP_REMOTE_PROFILE", "FLMCP_REMOTE_TARGET", "FLMCP_REMOTE_TEMPOS",
-    "FLMCP_MIDI_PORT",
+    "FLMCP_MIDI_PORT", "FLMCP_USER_DATA_DIR", "FLMCP_BRIDGE_DIR",
 })
 _KEY_ENV = "FLSP_TUNNEL_RUNTIME_KEY"
 _PROFILE = "fl-studio-plugin-pro"
@@ -32,14 +33,27 @@ def clean_environment(source, *, server=False):
     return {key: value for key, value in source.items() if key.upper() in allowed}
 
 
-def remote_environment(source, profile, target, tempos):
-    from .bridge_client import _tempo_milli
+def remote_environment(source, profile, target, tempos, *, user_data_dir=None, bridge_dir=None,
+                       midi_port="fLMCP"):
+    from .bridge_client import parse_approved_tempos
     from .protocol import decode_object, valid_identity
 
     env = clean_environment(source)
     if profile not in ("read", "tempo"):
         raise ValueError("Unsupported remote profile")
-    env.update(FLMCP_REMOTE_PROFILE=profile, FLMCP_MIDI_PORT="fLMCP")
+    if (not isinstance(midi_port, str) or not midi_port.strip()
+            or len(midi_port) > 256 or any(ord(c) < 32 for c in midi_port)):
+        raise ValueError("Expected an explicit MIDI port name")
+    env.update(FLMCP_REMOTE_PROFILE=profile, FLMCP_MIDI_PORT=midi_port)
+    for name, value in (("FLMCP_USER_DATA_DIR", user_data_dir), ("FLMCP_BRIDGE_DIR", bridge_dir)):
+        if value is not None:
+            directory = Path(value)
+            if (not directory.is_absolute() or ".." in directory.parts or not directory.is_dir()
+                    or os.path.expandvars(str(directory)) != str(directory)
+                    or "$" in str(directory) or "%" in str(directory)):
+                raise ValueError("Explicit FL configuration must be an existing absolute directory")
+            regular_path(directory)
+            env[name] = str(directory)
     if target:
         identity = decode_object(target.encode("utf-8"))
         if not valid_identity(identity):
@@ -48,9 +62,7 @@ def remote_environment(source, profile, target, tempos):
     if profile == "tempo":
         if not target or not tempos:
             raise ValueError("Tempo profile requires an explicit target and approved pair")
-        values = [_tempo_milli(float(v)) for v in tempos.split(",")]
-        if len(values) != 2 or None in values or values[0] == values[1]:
-            raise ValueError("Expected two distinct BPM values")
+        values = parse_approved_tempos(tempos)
         env["FLMCP_REMOTE_TEMPOS"] = ",".join(str(v / 1000) for v in values)
     elif tempos:
         raise ValueError("Read profile does not accept an approved tempo pair")
@@ -211,15 +223,193 @@ def store_runtime_key(path, key, *, replace=False):
             raise FileExistsError("Protected credential already exists")
     encrypted = _dpapi(key.encode("ascii"), context=path.name)
     # A unique same-directory file prevents partial credential publication.
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".credential-", delete=False) as output:
-        temporary = Path(output.name)
-        output.write(encrypted)
-        output.flush()
-        os.fsync(output.fileno())
-    if replace:
-        os.replace(temporary, path)
-    else:
-        os.rename(temporary, path)  # Windows refuses an existing destination.
+    temporary = None
+    owned = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".credential-", delete=False) as output:
+            temporary = Path(output.name)
+            owned = os.fstat(output.fileno())
+            output.write(encrypted)
+            output.flush()
+            os.fsync(output.fileno())
+        if replace:
+            os.replace(temporary, path)
+        else:
+            os.rename(temporary, path)  # Windows refuses an existing destination.
+    finally:
+        if temporary is not None and owned is not None and os.path.lexists(temporary):
+            regular_path(temporary)
+            current = temporary.stat()
+            if (temporary.parent == path.parent and temporary.name.startswith(".credential-")
+                    and stat.S_ISREG(current.st_mode) and os.path.samestat(owned, current)):
+                temporary.unlink()
+
+
+
+# Keep the non-inheritable job handle open until this launcher process exits.
+# Closing it while the launcher belongs to the job terminates the launcher too.
+_lifecycle_job = None
+
+
+def claim_lifecycle(tunnel_id):
+    """Atomically own one tunnel lifecycle and all descendants on Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    global _lifecycle_job
+    if re.fullmatch(r"tunnel_[a-z0-9]{32}", tunnel_id) is None:
+        raise ValueError("Invalid tunnel identity")
+    if _lifecycle_job is not None:
+        raise RuntimeError("Launcher already owns a tunnel lifecycle")
+
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                    ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t),
+                    ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", BasicLimits),
+                    ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.GetCurrentProcess.argtypes = []
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    # The same name also refuses a competing launcher during orphan cleanup.
+    ctypes.set_last_error(0)
+    job = kernel.CreateJobObjectW(None, r"Global\FLStudioPluginPro-" + tunnel_id)
+    error = ctypes.get_last_error()
+    if not job:
+        raise OSError("Could not acquire dedicated Windows tunnel lifecycle")
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        kernel.CloseHandle(job)
+        raise RuntimeError("Dedicated tunnel lifecycle is already owned")
+    limits = ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        kernel.CloseHandle(job)
+        raise OSError("Could not configure dedicated Windows tunnel lifecycle")
+    if not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+        kernel.CloseHandle(job)
+        raise OSError("Could not bind launcher to its dedicated Windows lifecycle")
+    _lifecycle_job = job
+
+
+# Only normal, successfully authenticated exits get this marker. Failed,
+# interrupted, legacy and unexpected profiles are retained for diagnosis.
+_RUN_FILES = frozenset({_PROFILE + ".yaml", "health.url", "runtime.pid"})
+_COMPLETED = ".completed.json"
+_KEEP_COMPLETED = 5
+
+
+def mark_completed(directory):
+    regular_path(directory)
+    entries = list(directory.iterdir())
+    if not entries or not all(item.name in _RUN_FILES for item in entries):
+        return
+    manifest = {}
+    for item in entries:
+        regular_path(item)
+        info = item.stat()
+        if not stat.S_ISREG(info.st_mode):
+            return
+        manifest[item.name] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+    with (directory / _COMPLETED).open("x", encoding="utf-8") as output:
+        json.dump(manifest, output)
+
+
+def completed_profile(directory):
+    """Return exact previously marked file identities, or refuse cleanup."""
+    try:
+        regular_path(directory)
+        if not directory.is_dir() or re.fullmatch(r"run-[a-z0-9_]+", directory.name) is None:
+            return None
+        marker = directory / _COMPLETED
+        regular_path(marker)
+        marker_info = marker.stat()
+        if not stat.S_ISREG(marker_info.st_mode) or not 0 < marker_info.st_size <= 4096:
+            return None
+        manifest = json.loads(marker.read_text(encoding="utf-8"))
+        if (not isinstance(manifest, dict) or not manifest
+                or not set(manifest) <= _RUN_FILES
+                or {p.name for p in directory.iterdir()} != set(manifest) | {_COMPLETED}):
+            return None
+        identities = {marker: marker_info}
+        for name, recorded in manifest.items():
+            item = directory / name
+            regular_path(item)
+            info = item.stat()
+            if (not stat.S_ISREG(info.st_mode)
+                    or recorded != [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]):
+                return None
+            identities[item] = info
+        return identities
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def prune_completed_profiles(root, *, keep=_KEEP_COMPLETED, preserve=None):
+    """Bound clean-run retention in this tunnel's directory only, under its job."""
+    regular_path(root)
+    candidates = []
+    for directory in root.iterdir():
+        if directory != preserve and completed_profile(directory) is not None:
+            candidates.append(directory)
+    # Newest marker first. Do not touch unmarked, linked or changed directories.
+    candidates.sort(key=lambda p: (p / _COMPLETED).stat().st_mtime_ns, reverse=True)
+    for directory in candidates[max(0, keep - (preserve is not None)):]:
+        directory_info = directory.stat()
+        identities = completed_profile(directory)
+        if identities is None or directory.parent != root:
+            continue
+        # Revalidate the entire set before unlinking; never recurse or follow links.
+        regular_path(directory)
+        if not os.path.samestat(directory_info, directory.stat()):
+            continue
+        for item, info in identities.items():
+            regular_path(item)
+            current = item.stat()
+            if (not os.path.samestat(info, current) or current.st_size != info.st_size
+                    or current.st_mtime_ns != info.st_mtime_ns):
+                break
+        else:
+            if set(directory.iterdir()) != set(identities):
+                continue
+            ordered = [p for p in identities if p.name != _COMPLETED] + [directory / _COMPLETED]
+            for item in ordered:
+                regular_path(item)
+                current = item.stat()
+                info = identities[item]
+                if (not os.path.samestat(directory_info, directory.stat())
+                        or not os.path.samestat(info, current)
+                        or current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns):
+                    raise RuntimeError("Completed run changed during cleanup")
+                item.unlink()
+                if os.path.lexists(item):
+                    raise RuntimeError("Completed run file remained after cleanup")
+            if list(directory.iterdir()) or not os.path.samestat(directory_info, directory.stat()):
+                raise RuntimeError("Completed run directory changed during cleanup")
+            directory.rmdir()
+            if os.path.lexists(directory):
+                raise RuntimeError("Completed run directory remained after cleanup")
 
 
 def main():
@@ -232,6 +422,9 @@ def main():
     parser.add_argument("--profile", choices=("read", "tempo"), default="read")
     parser.add_argument("--target", help="Explicit locally approved controller/project identity JSON")
     parser.add_argument("--tempos", help="Two approved BPM values, required only for tempo profile")
+    parser.add_argument("--user-data-dir", type=Path, help="Explicit existing FL user-data directory")
+    parser.add_argument("--bridge-dir", type=Path, help="Explicit existing shared bridge directory")
+    parser.add_argument("--midi-port", default="fLMCP", help="Explicit local MIDI wake port")
     parser.add_argument("--prepare-only", action="store_true", help="Create a nonsecret local profile; no network or key")
     parser.add_argument("--replace-key", action="store_true", help="Prompt for and validate a replacement runtime key")
     args = parser.parse_args()
@@ -239,11 +432,15 @@ def main():
         parser.error("The dedicated launcher is currently qualified on Windows only")
     client = args.client.absolute()
     regular_path(client)
-    if not client.is_file():
-        parser.error("Official tunnel-client executable missing")
-    env = remote_environment(os.environ, args.profile, args.target, args.tempos)
+    if not client.is_file() or client.suffix.casefold() != ".exe":
+        parser.error("Verified official tunnel-client executable required")
+    env = remote_environment(os.environ, args.profile, args.target, args.tempos,
+                             user_data_dir=args.user_data_dir, bridge_dir=args.bridge_dir,
+                             midi_port=args.midi_port)
     if re.fullmatch(r"tunnel_[a-z0-9]{32}", args.tunnel_id) is None:
         parser.error("Expected a newly provisioned official tunnel ID")
+    # Claim before creating profiles, prompting, rotating or launching children.
+    claim_lifecycle(args.tunnel_id)
     # Match the native preflight to the child environment, not inherited overrides.
     os.environ.clear()
     os.environ.update(env)
@@ -253,6 +450,12 @@ def main():
     regular_path(root.parent)
     root.mkdir(exist_ok=True)
     regular_path(root)
+    # The new per-tunnel subdirectory isolates retention from older unmarked
+    # run directories and other products. Never remove legacy evidence.
+    root = root / args.tunnel_id
+    root.mkdir(exist_ok=True)
+    regular_path(root)
+    prune_completed_profiles(root)
     directory = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     regular_path(directory)
     init = profile_arguments(client, directory, args.tunnel_id, sys.executable)
@@ -263,13 +466,54 @@ def main():
         return
     if args.target:
         from .bridge_client import BridgeClient
+        from . import __version__
+        from .midi_wake import midi_output_names, wake_port_name
         from .protocol import PROTOCOL
+        if wake_port_name(midi_output_names()) is None:
+            raise SystemExit("Selected MIDI wake port is unavailable; refusing to start")
         ping = BridgeClient().ping()
         if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
-                or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL):
+                or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
+                or ping.get("bridge_version") != __version__):
             raise SystemExit("Selected project generation is not ready; refusing to start")
     run_authenticated(client, directory, env, stored_key_path(args.tunnel_id),
                       replace_key=args.replace_key)
+    mark_completed(directory)
+    prune_completed_profiles(root, preserve=directory)
+
+
+def await_runtime_ready(client, directory, process, env, *, timeout=90):
+    """Require the official health probe and an authenticated control-plane poll."""
+    deadline = time.monotonic() + timeout
+    # Do not pass the runtime credential to the independent health subprocess.
+    probe_env = clean_environment(env)
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Dedicated runtime exited before readiness")
+        health = directory / "health.url"
+        pid_file = directory / "runtime.pid"
+        if health.is_file() and pid_file.is_file():
+            regular_path(health)
+            regular_path(pid_file)
+            if health.stat().st_size > 256 or pid_file.stat().st_size > 32:
+                raise RuntimeError("Invalid runtime readiness locator")
+            url = health.read_text(encoding="ascii").strip()
+            port = re.fullmatch(r"http://127[.]0[.]0[.]1:([0-9]{1,5})/?", url)
+            if port is None or not 1 <= int(port[1]) <= 65535:
+                raise RuntimeError("Invalid loopback runtime readiness URL")
+            if pid_file.read_text(encoding="ascii").strip() == str(process.pid):
+                try:
+                    result = subprocess.run(
+                        [str(client), "health", "--url", url, "--pid", str(process.pid),
+                         "--require-control-plane-poll"],
+                        env=probe_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=min(10, max(1, deadline-time.monotonic())), check=False)
+                    if result.returncode == 0 and process.poll() is None:
+                        return
+                except subprocess.TimeoutExpired:
+                    pass  # Read-only readiness probe, not a mutation retry.
+        time.sleep(0.25)
+    raise TimeoutError("Dedicated runtime did not become authenticated and ready")
 
 
 def run_authenticated(client, directory, env, credential, *, replace_key=False):
@@ -282,11 +526,24 @@ def run_authenticated(client, directory, env, credential, *, replace_key=False):
     env[_KEY_ENV] = key
     try:
         subprocess.run(runtime_arguments(client, directory, "doctor"), env=env, check=True)
-        if enroll:
-            store_runtime_key(credential, key, replace=replace_key)
-            print("Dedicated runtime credential stored using Windows current-user protection.", flush=True)
-        del key
-        subprocess.run(runtime_arguments(client, directory, "run"), env=env, check=True)
+        with subprocess.Popen(runtime_arguments(client, directory, "run"), env=env) as process:
+            try:
+                await_runtime_ready(client, directory, process, env)
+                if process.poll() is not None:
+                    raise RuntimeError("Dedicated runtime exited before credential publication")
+                if enroll:
+                    store_runtime_key(credential, key, replace=replace_key)
+                    print("Dedicated runtime credential stored using Windows current-user protection.", flush=True)
+                del key
+                env.pop(_KEY_ENV, None)
+                exit_code = process.wait()
+                if exit_code:
+                    raise subprocess.CalledProcessError(exit_code, "dedicated tunnel runtime")
+            finally:
+                if process.poll() is None:
+                    # The Popen handle is owned by this invocation, never an arbitrary PID.
+                    process.terminate()
+                    process.wait(timeout=10)
     finally:
         env.pop(_KEY_ENV, None)
 
