@@ -131,3 +131,111 @@ def test_masked_input_rejects_invalid_characters_without_silent_truncation(inval
     with pytest.raises(SystemExit,match="Invalid character"):
         launch._masked_input(lambda:next(keys),out)
     assert out.getvalue()=="*\n"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows current-user DPAPI")
+def test_dpapi_roundtrip_and_fresh_process(tmp_path):
+    import subprocess
+    import uuid
+    synthetic = "sk-" + uuid.uuid4().hex
+    path = tmp_path / "credential.dpapi"
+    assert launch.load_runtime_key(path) is None
+    launch.store_runtime_key(path, synthetic)
+    assert synthetic.encode() not in path.read_bytes()
+    assert launch.load_runtime_key(path) == synthetic
+    # The child validates a digest, never emits or receives plaintext in argv.
+    import hashlib
+    digest = hashlib.sha256(synthetic.encode()).hexdigest()
+    code = ("import hashlib,sys; from pathlib import Path; "
+            "from fl_studio_mcp.tunnel_launch import load_runtime_key; "
+            "assert hashlib.sha256(load_runtime_key(Path(sys.argv[1])).encode()).hexdigest()==sys.argv[2]")
+    subprocess.run([sys.executable,"-I","-c",code,str(path),digest],check=True)
+    original = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        launch.store_runtime_key(path, "sk-"+uuid.uuid4().hex)
+    assert path.read_bytes()==original
+    replacement = "sk-"+uuid.uuid4().hex
+    launch.store_runtime_key(path,replacement,replace=True)
+    assert launch.load_runtime_key(path)==replacement
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows current-user DPAPI")
+def test_dpapi_corruption_fails_closed(tmp_path):
+    path=tmp_path/"corrupt.dpapi"
+    data=b"not a protected credential"
+    path.write_bytes(data)
+    with pytest.raises(OSError,match="credential protection"):
+        launch.load_runtime_key(path)
+    assert path.read_bytes()==data
+
+
+def test_independent_tunnel_credential_paths(monkeypatch,tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA",str(tmp_path))
+    first=launch.stored_key_path("tunnel_"+"0"*32)
+    second=launch.stored_key_path("tunnel_"+"1"*32)
+    assert first!=second and first.parent==second.parent==tmp_path/"FLStudioPluginPro"
+    with pytest.raises(ValueError):
+        launch.stored_key_path("../other")
+
+
+def test_invalid_credential_never_replaces_existing(monkeypatch,tmp_path):
+    path=tmp_path/"existing.dpapi"
+    path.write_bytes(b"opaque")
+    with pytest.raises(ValueError):
+        launch.store_runtime_key(path,"invalid",replace=True)
+    assert path.read_bytes()==b"opaque"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows current-user DPAPI")
+def test_dpapi_record_cannot_be_reassigned_to_another_tunnel(tmp_path):
+    import uuid
+    first=tmp_path/("tunnel_"+"0"*32+".dpapi")
+    second=tmp_path/("tunnel_"+"1"*32+".dpapi")
+    launch.store_runtime_key(first,"sk-"+uuid.uuid4().hex)
+    second.write_bytes(first.read_bytes())
+    with pytest.raises(OSError,match="credential protection"):
+        launch.load_runtime_key(second)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows current-user DPAPI")
+def test_authenticated_launch_reuses_enrollment(monkeypatch,tmp_path):
+    import uuid
+    key="sk-"+uuid.uuid4().hex
+    credential=tmp_path/"credential.dpapi"
+    calls=[]
+    prompts=[]
+    def prompt():
+        prompts.append(True)
+        return key
+    def run(args,*,env,check):
+        assert env[launch._KEY_ENV]==key and check
+        assert key not in args
+        calls.append(args[1])
+    monkeypatch.setattr(launch,"read_runtime_key",prompt)
+    monkeypatch.setattr(launch.subprocess,"run",run)
+    env={}
+    launch.run_authenticated("client",tmp_path,env,credential)
+    launch.run_authenticated("client",tmp_path,env,credential)
+    assert prompts==[True]
+    assert calls==["doctor","run","doctor","run"]
+    assert launch._KEY_ENV not in env
+    assert key.encode() not in credential.read_bytes()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows current-user DPAPI")
+def test_failed_doctor_preserves_original_credential(monkeypatch,tmp_path):
+    import subprocess
+    import uuid
+    path=tmp_path/"credential.dpapi"
+    launch.store_runtime_key(path,"sk-"+uuid.uuid4().hex)
+    original=path.read_bytes()
+    monkeypatch.setattr(launch,"read_runtime_key",lambda:"sk-"+uuid.uuid4().hex)
+    def run(args,**kwargs):
+        assert args[1]=="doctor"
+        raise subprocess.CalledProcessError(1,args)
+    monkeypatch.setattr(launch.subprocess,"run",run)
+    env={}
+    with pytest.raises(subprocess.CalledProcessError):
+        launch.run_authenticated("client",tmp_path,env,path,replace_key=True)
+    assert path.read_bytes()==original
+    assert launch._KEY_ENV not in env

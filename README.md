@@ -6,6 +6,8 @@ Open-source MCP integration for agent-driven music production in FL Studio.
 
 The local qualification build is `1.0.0+batch02.4`. Build or install it from this checkout and install the FL scripts from the same build.
 
+For the experimental private ChatGPT connection, see [Batch 03 per-user setup and restrictions](docs/BATCH03.md). Each user must provision their own official tunnel and runtime credential. The Windows launcher supports protected one-time credential enrollment; it does not grant access to a new FL project automatically.
+
 ## Planned features
 
 - Compose, arrange, design sounds, edit audio, mix, master and render in FL Studio.

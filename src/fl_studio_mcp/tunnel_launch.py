@@ -143,6 +143,85 @@ def read_runtime_key():
     return _masked_input(msvcrt.getwch, sys.stderr)
 
 
+def stored_key_path(tunnel_id):
+    if re.fullmatch(r"tunnel_[a-z0-9]{32}", tunnel_id) is None:
+        raise ValueError("Invalid tunnel identity")
+    return Path(os.environ["LOCALAPPDATA"]) / "FLStudioPluginPro" / (tunnel_id + ".dpapi")
+
+
+def _dpapi(data, *, context, decrypt=False):
+    """Current-user Windows DPAPI; no plaintext credential file."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    buffer = ctypes.create_string_buffer(data)
+    source = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    # Bind the encrypted record to this product and tunnel identity. A blob
+    # copied to a different tunnel's credential path must not authenticate it.
+    entropy_bytes = ("FLStudioPluginPro:runtime:v1:" + context).encode("utf-8")
+    entropy_buffer = ctypes.create_string_buffer(entropy_bytes)
+    entropy = Blob(len(entropy_bytes), ctypes.cast(entropy_buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    output = Blob()
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    method = crypt.CryptUnprotectData if decrypt else crypt.CryptProtectData
+    method.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+                       ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    method.restype = wintypes.BOOL
+    try:
+        if not method(ctypes.byref(source), None, ctypes.byref(entropy), None, None, 1, ctypes.byref(output)):
+            raise OSError("Windows credential protection failed")
+        return ctypes.string_at(output.data, output.size)
+    finally:
+        ctypes.memset(buffer, 0, len(buffer))
+        if output.data:
+            ctypes.memset(output.data, 0, output.size)
+            kernel.LocalFree(output.data)
+
+
+def valid_key(key):
+    return isinstance(key, str) and key.startswith("sk-") and re.fullmatch(r"[A-Za-z0-9_-]+", key) is not None
+
+
+def load_runtime_key(path):
+    regular_path(path.parent)
+    if not os.path.lexists(path):
+        return None
+    regular_path(path)
+    if not path.is_file() or not 0 < path.stat().st_size <= 65536:
+        raise ValueError("Invalid protected credential file")
+    key = _dpapi(path.read_bytes(), context=path.name, decrypt=True).decode("ascii")
+    if not valid_key(key):
+        raise ValueError("Stored runtime credential invalid")
+    return key
+
+
+def store_runtime_key(path, key, *, replace=False):
+    if not valid_key(key):
+        raise ValueError("Invalid runtime API key format")
+    regular_path(path.parent)
+    if os.path.lexists(path):
+        regular_path(path)
+        if not replace or not path.is_file():
+            raise FileExistsError("Protected credential already exists")
+    encrypted = _dpapi(key.encode("ascii"), context=path.name)
+    # A unique same-directory file prevents partial credential publication.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".credential-", delete=False) as output:
+        temporary = Path(output.name)
+        output.write(encrypted)
+        output.flush()
+        os.fsync(output.fileno())
+    if replace:
+        os.replace(temporary, path)
+    else:
+        os.rename(temporary, path)  # Windows refuses an existing destination.
+
+
 def main():
     if sys.argv[1:] == ["--stdio"]:
         server_main()
@@ -154,6 +233,7 @@ def main():
     parser.add_argument("--target", help="Explicit locally approved controller/project identity JSON")
     parser.add_argument("--tempos", help="Two approved BPM values, required only for tempo profile")
     parser.add_argument("--prepare-only", action="store_true", help="Create a nonsecret local profile; no network or key")
+    parser.add_argument("--replace-key", action="store_true", help="Prompt for and validate a replacement runtime key")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("The dedicated launcher is currently qualified on Windows only")
@@ -164,8 +244,6 @@ def main():
     env = remote_environment(os.environ, args.profile, args.target, args.tempos)
     if re.fullmatch(r"tunnel_[a-z0-9]{32}", args.tunnel_id) is None:
         parser.error("Expected a newly provisioned official tunnel ID")
-    if not args.prepare_only and not sys.stdin.isatty():
-        raise SystemExit("Use a local interactive terminal for the protected key prompt")
     # Match the native preflight to the child environment, not inherited overrides.
     os.environ.clear()
     os.environ.update(env)
@@ -190,13 +268,24 @@ def main():
         if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
                 or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL):
             raise SystemExit("Selected project generation is not ready; refusing to start")
-    key = read_runtime_key()
-    if not key.startswith("sk-") or re.fullmatch(r"[A-Za-z0-9_-]+", key) is None:
+    run_authenticated(client, directory, env, stored_key_path(args.tunnel_id),
+                      replace_key=args.replace_key)
+
+
+def run_authenticated(client, directory, env, credential, *, replace_key=False):
+    key = None if replace_key else load_runtime_key(credential)
+    enroll = key is None
+    if enroll:
+        key = read_runtime_key()
+    if not valid_key(key):
         raise SystemExit("Invalid runtime API key format")
     env[_KEY_ENV] = key
-    del key
     try:
         subprocess.run(runtime_arguments(client, directory, "doctor"), env=env, check=True)
+        if enroll:
+            store_runtime_key(credential, key, replace=replace_key)
+            print("Dedicated runtime credential stored using Windows current-user protection.", flush=True)
+        del key
         subprocess.run(runtime_arguments(client, directory, "run"), env=env, check=True)
     finally:
         env.pop(_KEY_ENV, None)
