@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
 import re
@@ -10,7 +9,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import warnings
 from pathlib import Path
 
 # Start from an allowlist, never from the existing tunnel's environment.
@@ -103,6 +101,48 @@ def server_main():
     main()
 
 
+def _masked_input(read_char, stream):
+    """Read console characters without ever echoing their values."""
+    chars = []
+    try:
+        while True:
+            char = read_char()
+            if char in ("\r", "\n"):
+                return "".join(chars)
+            if char in ("\x03", "\x1a", "\x1b"):
+                raise KeyboardInterrupt
+            if char in ("\x00", "\xe0"):
+                read_char()  # Consume the Windows extended-key scan code.
+                continue
+            if char == "\b":
+                if chars:
+                    chars.pop()
+                    stream.write("\b \b")
+                    stream.flush()
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_-]", char):
+                raise SystemExit("Invalid character in runtime API key")
+            chars.append(char)
+            stream.write("*")
+            stream.flush()
+    finally:
+        chars.clear()
+        stream.write("\n")
+        stream.flush()
+
+
+def read_runtime_key():
+    """Require the local Windows console; never fall back to visible input."""
+    if (os.name != "nt" or not sys.stdin.isatty() or not sys.stderr.isatty()
+            or sys.stdin is not sys.__stdin__):
+        raise SystemExit("Use a local interactive terminal for the protected key prompt")
+    import msvcrt
+
+    sys.stderr.write("Dedicated FL Studio runtime API key (masked): ")
+    sys.stderr.flush()
+    return _masked_input(msvcrt.getwch, sys.stderr)
+
+
 def main():
     if sys.argv[1:] == ["--stdio"]:
         server_main()
@@ -150,9 +190,7 @@ def main():
         if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
                 or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL):
             raise SystemExit("Selected project generation is not ready; refusing to start")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        key = getpass.getpass("Dedicated FL Studio runtime API key (hidden): ")
+    key = read_runtime_key()
     if not key.startswith("sk-") or re.fullmatch(r"[A-Za-z0-9_-]+", key) is None:
         raise SystemExit("Invalid runtime API key format")
     env[_KEY_ENV] = key

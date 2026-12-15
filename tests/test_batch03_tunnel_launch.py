@@ -95,3 +95,39 @@ def test_real_isolated_stdio_uses_only_read_profile():
                 result=await client.call_tool(name,args)
                 assert result.is_error and "synthetic-not-a-real-key" not in str(result.content)
     run(exercise)
+
+
+def test_masked_input_echoes_only_stars_and_supports_backspace():
+    import io
+    keys=iter(["a","b","\b","c","\x00","K","d","\r"])
+    out=io.StringIO()
+    assert launch._masked_input(lambda:next(keys),out)=="acd"
+    assert out.getvalue()=="**\b \b**\n"
+
+
+@pytest.mark.parametrize("key",["\x03","\x1a","\x1b"])
+def test_masked_input_cancellation_never_returns_partial_key(key):
+    import io
+    keys=iter(["a",key])
+    out=io.StringIO()
+    with pytest.raises(KeyboardInterrupt):
+        launch._masked_input(lambda:next(keys),out)
+    assert out.getvalue()=="*\n"
+
+
+def test_masked_prompt_refuses_redirected_streams(monkeypatch):
+    import io
+    monkeypatch.setattr(sys,"stdin",io.StringIO())
+    monkeypatch.setattr(sys,"stderr",io.StringIO())
+    with pytest.raises(SystemExit,match="interactive"):
+        launch.read_runtime_key()
+
+
+@pytest.mark.parametrize("invalid",["\t","é"," "])
+def test_masked_input_rejects_invalid_characters_without_silent_truncation(invalid):
+    import io
+    keys=iter(["a",invalid,"b","\r"])
+    out=io.StringIO()
+    with pytest.raises(SystemExit,match="Invalid character"):
+        launch._masked_input(lambda:next(keys),out)
+    assert out.getvalue()=="*\n"
