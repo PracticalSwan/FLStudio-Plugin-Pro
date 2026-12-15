@@ -267,3 +267,81 @@ def test_audition_duration_sends_note_off_on_server(monkeypatch):
     assert [p["velocity"] for a, p in client.calls] == [100, 0, 100, 0, 100, 0]
     assert all(a == "channels.triggerNote" and (p["index"], p["note"]) == (3, 42)
                for a, p in client.calls)
+
+
+def _fake_script_menu(monkeypatch, tmp_path, *, vanish=False, existing=False):
+    """Capture publication order without sending any desktop input."""
+    from fl_studio_mcp import paths
+
+    w = fl_windows
+    monkeypatch.setattr(paths, "user_data_dir", lambda: tmp_path)
+    events = []
+    menus = {90} if existing else set()
+    main = (10, w.MAIN_FORM_CLASS, "FL", 7)
+    form = (20, w.PIANO_ROLL_FORM_CLASS, "Piano roll - Test", 7)
+    caption = (30, w.CAPTION_CLASS, "", 7)
+
+    class User32:
+        def GetParent(self, hwnd):
+            assert hwnd == 30
+            return 20
+
+        def PostMessageW(self, hwnd, msg, wp, lp):
+            events.append(("message", hwnd, msg))
+            if msg == w.WM_LBUTTONUP:
+                menus.add(40)
+            return True
+
+    monkeypatch.setattr(w.sys, "platform", "win32")
+    monkeypatch.setattr(w, "_user32", User32)
+    monkeypatch.setattr(w, "_windows", lambda u, parent=None: (
+        [main] if parent is None else [form] if parent == 10 else [caption]))
+    monkeypatch.setattr(w, "_find_piano_roll", lambda *_: 20)
+    monkeypatch.setattr(w, "_rect", lambda *_: (0, 0, 200, 23))
+    monkeypatch.setattr(w, "_popup_menus", lambda *_: set(menus))
+    monkeypatch.setattr(w, "_fl_dialogs", lambda *_: [])
+    monkeypatch.setattr(w, "_process_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(w, "piano_roll_scripts", lambda *_: ["ComposeWithLLM", "Zed"])
+    (tmp_path / "System" / "Config" / "Piano roll scripts").mkdir(parents=True)
+
+    def post(u, hwnd, keys):
+        events.append(("keys", hwnd, tuple(keys)))
+        if vanish and tuple(keys) == (w.VK_UP, w.VK_UP):
+            menus.clear()
+
+    monkeypatch.setattr(w, "_post_keys", post)
+    monkeypatch.setattr(w.time, "sleep", lambda delay: events.append(("settle", delay)))
+    # Bound the pre-existing-menu wait without spending real time.
+    clock = iter(range(100))
+    if existing:
+        monkeypatch.setattr(w.time, "monotonic", lambda: next(clock))
+    return events
+
+
+def test_script_navigation_settles_before_publication_and_enter(monkeypatch, tmp_path):
+    events = _fake_script_menu(monkeypatch, tmp_path)
+    w = fl_windows
+    result = w.run_piano_roll_script("ComposeWithLLM", tmp_path, expected_pid=7,
+                                     publish=lambda: events.append(("publish",)))
+    assert result["ok"]
+    nav = events.index(("keys", 40, (w.VK_UP, w.VK_UP)))
+    publication = events.index(("publish",))
+    enter = events.index(("keys", 40, (w.VK_RETURN,)))
+    assert nav < publication < enter
+    assert any(e[0] == "settle" and e[1] > 0 for e in events[nav+1:publication])
+
+
+def test_disappearing_script_menu_never_publishes_or_enters(monkeypatch, tmp_path):
+    events = _fake_script_menu(monkeypatch, tmp_path, vanish=True)
+    result = fl_windows.run_piano_roll_script("ComposeWithLLM", tmp_path, expected_pid=7,
+                                              publish=lambda: events.append(("publish",)))
+    assert not result["ok"]
+    assert ("publish",) not in events
+    assert not any(e[0] == "keys" and fl_windows.VK_RETURN in e[2] for e in events)
+
+
+def test_existing_popup_is_not_dismissed_by_read(monkeypatch, tmp_path):
+    events = _fake_script_menu(monkeypatch, tmp_path, existing=True)
+    result = fl_windows.run_piano_roll_script("ComposeWithLLM", tmp_path)
+    assert not result["ok"]
+    assert not any(e[0] in ("keys", "message") for e in events)

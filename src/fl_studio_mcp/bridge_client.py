@@ -268,6 +268,11 @@ def _mutation_input_error(action, p):
             key = "index" if action == "channels.setName" else "track"
             if type(p.get(key)) is not int or p[key] < (1 if action == "playlist.setTrackName" else 0):
                 return "Expected an explicit integer target index"
+    if action == "channels.routeToMixer":
+        if any(type(p.get(key)) is not int or p[key] < 0 for key in ("index", "mixer_track")):
+            return "Expected explicit nonnegative integer channel and mixer track indices"
+        if p.get("expected_name") is not None and not isinstance(p["expected_name"], str):
+            return "Expected an explicit string channel name"
     if action == "patterns.setColor" and type(p.get("color")) not in (str, int, list, tuple):
         return "Invalid color: expected an explicit color"
     if action == "playlist.addMarker":

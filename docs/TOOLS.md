@@ -107,7 +107,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `channel_solo` | index, solo? | write | Solo, unsolo, or toggle solo on a Channel Rack instrument by 0-based global index. |
 | `channel_set_name` | index, name | write | Rename a Channel Rack instrument by its 0-based global index. |
 | `channel_set_color` | index, color | write | Set the display color of a Channel Rack instrument by its 0-based global index. |
-| `channel_route_to_mixer` | index, mixer_track | write | Assign a Channel Rack instrument's audio output to a target Mixer track index. |
+| `channel_route_to_mixer` | index, mixer_track, expected_name? | write | Assign a Channel Rack instrument's audio output to a target Mixer track index. |
 | `channel_trigger_note` | index, note, velocity?, duration_ms? | write | Trigger a live preview note on a 0-based Channel Rack instrument without editing patterns. |
 | `channel_get_step_params` | index, step | read | Read Graph Editor per-step parameters (velocity, pitch, pan, shift, repeat) for one step. |
 | `channel_set_step_param` | index, step, param, value | write ⚠ | Set a Graph Editor parameter (velocity, pitch, pan, shift, or hi-hat repeat) on one sequencer step. |

@@ -1,6 +1,6 @@
 # Batch 04 — native API qualification checkpoint
 
-**Disposition: BLOCKED, partial verified implementation.** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
+**Disposition: BLOCKED, expanded verified checkpoint; the original Piano Roll callback blocker is resolved in the tested fixture.** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
 
 ## Installed API and scope
 
@@ -20,13 +20,36 @@
 | Invalid Playlist Boolean/fractional/empty ranges | PASS, rejected without receipt change |
 | Six invalid Piano Roll write requests | PASS, actual local stdio; queue bytes and recovery receipt unchanged |
 | Current fixture channel 0 to mixer insert 1 | PASS, actual stdio plus independent native channel/track reads; no route mutation |
-| Note-field schema, timing aliases, replacement staging and tick reconstruction | PASS, automated simulated bridge/native tests; actual positive note operation not qualified |
-| Actual explicit Piano Roll read | BLOCKED: Tools menu trigger reported success, but no matching state receipt within five seconds; previous state file unchanged, queue empty and controller receipt acknowledged. No note mutation attempted. Exact GUI cause not established. |
+| Note-field schema, timing aliases, replacement staging and tick reconstruction | PASS, automated simulated bridge/native tests; positive native cases verified below |
+| Actual explicit Piano Roll read | Initial attempt timed out without a matching receipt and made no note mutation. Subsequent trigger correction: three consecutive actual stdio reads, matching request IDs, verified selected target, identical 16-note score and empty queue. |
 | Existing approved ChatGPT profile | PASS, actual health/transport read, matching generation/build, 126 BPM idle; no remote writes or runtime restart |
 | Affected regression | PASS, 268 tests; Ruff, generated-tool-doc check and real offline stdio smoke passed |
 
 The selection work used the existing disposable in-memory qualification project, not an original project or a new generation. It remains unsaved; no save, project reload, new target authorization or change of credential was performed. Original saved fixtures are protected.
 
+## Callback correction and native continuation
+
+On the same approved FL generation, the host observed a correct Tools menu at both virtual and physical DPI coordinates. The merged sorted menu selected ComposeWithLLM after five Up presses. A separately inspected navigation/activation sequence produced a fresh score receipt. The trigger now separates navigation from activation, allows 250 ms for selection to settle, checks message-post success and revalidates the bound form, process and exact popup before publication and Enter. Existing unrelated menus/dialogs are not dismissed. Three actual subsequent stdio reads passed without a diagnostic patch. This qualifies the correction on the tested host; the precise cause of the original asynchronous failure and all possible GUI races are not proven.
+
+Strict note matching, edit filters, positive duration, target indices, chord/arpeggio pitch and count bounds reject malformed values before staging. The routing tool accepts an optional exact channel name guard; raw/batch and typed routes reject coercive indices. No installed native script or remote profile changes were needed.
+
+| Native test | Observed result |
+| --- | --- |
+| Isolated new pattern 2 | Empty initial score; pitches 0, 60 and 127, off-grid starts 1/97/192 ticks, lengths 1/23/96; velocity, pan, color, mute and slide verified |
+| Filtered edit and replacement | MIDI 60 duration 48 ticks, velocity .5, slide false; unrelated notes unchanged; replacement MIDI 64 at tick 1, length 95 |
+| MIDI exchange | Export independently parsed at 96 PPQ, 4/4; 480 PPQ, 7/8 source mapped by bar into 96 PPQ, 4/4 target (start 384, length 192, pitch 67, color 5) |
+| Note transforms | Chord/arpeggio exact entry, quantize, +12-semitone transpose, duplication at +384 ticks, bounded humanize, targeted delete and clear |
+| Piano Roll timeline | Set 1–385 and collapse to 0; native getter verified in same callback |
+| Channel step grid | Four hits, repeat 7, velocity 75, grid bit set/clear; independent readback and cleared score |
+| Routing | Insert 1→2→1, independent channel/track readback; observed-name guard succeeds |
+| Invalid input | Ten additional actual stdio malformed note/filter/route/meter calls rejected before dispatch; queue and recovery receipt unchanged |
+| Additional native reads | 18 structured responses across channel, mixer, Playlist, transport, project and arrangement; arrangement.current is a placeholder, marker positions/track height not exposed by these responses |
+| Regression | 323 affected tests passed; 101-test follow-up including server discovery, compact and restricted remote profiles, and portable fixture isolation passed; counts overlap |
+| Final state | Original pattern 1 notes identical, selection restored, channel 0 routed to insert 1, 126 BPM idle; queue empty, receipt acknowledged, original generation retained |
+| Protection | Four saved artifacts, two installed scripts and FL executable SHA-256 unchanged; both tunnel processes unchanged; actual ChatGPT health/status online, matching build and target |
+
+The new pattern slot remains in memory as empty default-named Pattern 2: FL does not provide native pattern deletion. Step metadata and undo history may remain, so this is not a claim of byte-identical in-memory project restoration. The disposable project was not saved, reloaded or replaced. The original saved fixtures remain unchanged. Target selection is verified; the score script cannot independently authenticate pattern/channel identity. MIDI octave convention: FL labels MIDI 60 C5 (standard MIDI pitch number is unchanged); +12 was verified. Native project meter/PPQ were not changed.
+
 ## Remaining gate
 
-Diagnose the Piano Roll callback mismatch using the exact bound FL window and verified script/menu identity without sending uncontrolled desktop input. Reproduce and verify a fresh read before attempting note writes. Complete positive/negative note and routing changes on isolated fixtures, real PPQ/meter/octave/index/boundary tests, marker/group/repeat and documented-only capability classification, and remaining native operation qualification or justified restrictions. Source presence and simulated tests are not substitutes for actual FL execution. Preserve the previously qualified restricted remote surface and operator-approved generation. No advancement until the Batch 04 gate passes.
+Complete official-manual discrepancy mapping and applicable remaining operation qualification or justified restrictions, with separate safe fixtures for actual alternate native PPQ/meter, multiple channel/index changes, remaining mixer/plugin/device actions and GUI/race cases. Cross-timebase MIDI import is not native alternate-meter qualification. Preserve the approved generation and installed scripts; no project-global changes, structural operations, recording or arbitrary API dispatch merely for coverage. Score markers, groups, per-note repeats, scale/default properties remain unexposed or unqualified; step repeats are separately verified. The [inventory](BATCH04_API_INVENTORY.md) distinguishes exercised operations, limited responses, prior representative evidence and pending operations. Full Batch 04 gate remains blocked; no Batch 05, merge, tag or release.

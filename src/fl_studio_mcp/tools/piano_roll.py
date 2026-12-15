@@ -70,25 +70,25 @@ class PianoRollNote(NoteFields):
 
 class NoteUpdates(NoteFields):
     velocity_delta: float | None = Field(default=None, description="Relative change added to each matching note's normalized velocity (applied after `velocity` if both are set).")
-    duration_bars: float | None = Field(default=None, description="Replacement note duration in project bars (> 0).")
+    duration_bars: float | None = Field(default=None, gt=0, le=2_147_483_647, description="Replacement note duration in project bars (> 0).")
     time_delta_bars: float | None = Field(default=None, description="Relative timing shift in project bars (positive = later, negative = earlier).")
     transpose: int | None = Field(default=None, description="Relative pitch shift in semitones (positive = up, negative = down).")
 
 
 class NoteMatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    midi: int = Field(description="Exact MIDI pitch number (0..127) to match.")
-    time_bars: float = Field(description="0-based note start time in project bars (matched within a small tolerance).")
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    midi: int = Field(ge=0, le=127, description="Exact MIDI pitch number (0..127) to match.")
+    time_bars: float = Field(ge=0, le=2_147_483_647, description="0-based note start time in project bars (matched within a small tolerance).")
 
 
 class NoteFilter(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    midi: int | None = Field(default=None, description="Match only notes with this exact MIDI pitch (0..127).")
-    midi_min: int | None = Field(default=None, description="Match notes with MIDI pitch >= `midi_min` (0..127).")
-    midi_max: int | None = Field(default=None, description="Match notes with MIDI pitch <= `midi_max` (0..127).")
-    start_bars: float | None = Field(default=None, description="Inclusive start of bar range filter (0-based project bars).")
-    end_bars: float | None = Field(default=None, description="Exclusive end of bar range filter (0-based project bars).")
-    color: int | None = Field(default=None, description="Match only notes in this FL color group (0..15).")
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    midi: int | None = Field(default=None, ge=0, le=127, description="Match only notes with this exact MIDI pitch (0..127).")
+    midi_min: int | None = Field(default=None, ge=0, le=127, description="Match notes with MIDI pitch >= `midi_min` (0..127).")
+    midi_max: int | None = Field(default=None, ge=0, le=127, description="Match notes with MIDI pitch <= `midi_max` (0..127).")
+    start_bars: float | None = Field(default=None, ge=0, le=2_147_483_647, description="Inclusive start of bar range filter (0-based project bars).")
+    end_bars: float | None = Field(default=None, ge=0, le=2_147_483_647, description="Exclusive end of bar range filter (0-based project bars).")
+    color: int | None = Field(default=None, ge=0, le=15, description="Match only notes in this FL color group (0..15).")
     matches: list[NoteMatch] | None = Field(default=None, description="Explicit list of `{midi, time_bars}` targets to match.")
 
 
@@ -164,7 +164,7 @@ def register(tools: ToolRegistrar) -> None:
         """
         # Replacement uses the existing native import transaction: construct
         # the new notes before clearing and attempt rollback on insertion failure.
-        pyscript_notes = [note.model_dump(exclude_none=True) for note in notes]
+        pyscript_notes = [PianoRollNote.model_validate(note).model_dump(exclude_none=True) for note in notes]
         actions = ([{"action": "import_notes", "clear_first": True, "notes": pyscript_notes}]
                    if clear_first else [{"action": "add_notes", "notes": pyscript_notes}])
         return stage_and_run(actions, channel=channel, pattern=pattern)
@@ -172,23 +172,23 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Add Piano Roll Chord")
     def piano_roll_add_chord(
         midi_notes: Annotated[
-            list[int],
-            Field(description="List of simultaneous MIDI note pitches 0..127 forming the chord (e.g. [60, 64, 67] for C major; preview voicings with `gen_chord_notes`)."),
+            list[Annotated[int, Field(strict=True, ge=0, le=127)]],
+            Field(min_length=1, max_length=midi_io.MAX_NOTES, description="List of simultaneous MIDI note pitches 0..127 forming the chord (e.g. [60, 64, 67] for C major; preview voicings with `gen_chord_notes`)."),
         ],
         time_bars: Annotated[
             float,
-            Field(description="0-based chord start position in project bars (e.g. 0.0 = bar 1 beat 1, 1.0 = bar 2 beat 1)."),
+            Field(strict=True, ge=0, le=2_147_483_647, description="0-based chord start position in project bars (e.g. 0.0 = bar 1 beat 1, 1.0 = bar 2 beat 1)."),
         ] = 0.0,
         duration_bars: Annotated[
             float,
-            Field(description="Shared chord duration in project bars (default 1.0 = one full bar)."),
+            Field(strict=True, gt=0, le=2_147_483_647, description="Shared chord duration in project bars (default 1.0 = one full bar)."),
         ] = 1.0,
         velocity: Annotated[
             float,
-            Field(description="Shared normalized note velocity from 0.0 to 1.0 (default 0.8)."),
+            Field(strict=True, ge=0, le=1, description="Shared normalized note velocity from 0.0 to 1.0 (default 0.8)."),
         ] = 0.8,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
         attributes: Annotated[
             NoteFields | None,
             Field(description="Optional extra FL Studio native note properties (`pan`, `color`, `slide`, `porta`, `fcut`, `fres`, `pitchofs`, `release`, `muted`) applied to all notes in the chord."),
@@ -212,24 +212,24 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Add Piano Roll Arpeggio")
     def piano_roll_add_arpeggio(
         midi_notes: Annotated[
-            list[int],
-            Field(description="Ordered list of MIDI note pitches (0..127) to step through sequentially."),
+            list[Annotated[int, Field(strict=True, ge=0, le=127)]],
+            Field(min_length=1, max_length=midi_io.MAX_NOTES, description="Ordered list of MIDI note pitches (0..127) to step through sequentially."),
         ],
         time_bars: Annotated[
             float,
-            Field(description="0-based start offset in project bars (default 0.0)."),
+            Field(strict=True, ge=0, le=2_147_483_647, description="0-based start offset in project bars (default 0.0)."),
         ] = 0.0,
         step_bars: Annotated[
             float,
-            Field(description="Time spacing between consecutive arpeggio notes in project bars (e.g. 0.0625 = 16th notes in 4/4, 0.25 = quarter notes)."),
+            Field(strict=True, gt=0, le=2_147_483_647, description="Time spacing between consecutive arpeggio notes in project bars (e.g. 0.0625 = 16th notes in 4/4, 0.25 = quarter notes)."),
         ] = 0.25,
         note_duration_bars: Annotated[
             float,
-            Field(description="Duration of each individual arpeggio note in project bars (default 0.25)."),
+            Field(strict=True, gt=0, le=2_147_483_647, description="Duration of each individual arpeggio note in project bars (default 0.25)."),
         ] = 0.25,
         velocity: Annotated[
             float,
-            Field(description="Normalized velocity from 0.0 to 1.0 for every generated note (default 0.8)."),
+            Field(strict=True, ge=0, le=1, description="Normalized velocity from 0.0 to 1.0 for every generated note (default 0.8)."),
         ] = 0.8,
         direction: Annotated[
             Literal["up", "down", "updown", "random"],
@@ -237,10 +237,10 @@ def register(tools: ToolRegistrar) -> None:
         ] = "up",
         repeats: Annotated[
             int,
-            Field(description="Number of cycles to repeat the arpeggio sequence (>= 1, default 1)."),
+            Field(strict=True, ge=1, le=midi_io.MAX_NOTES, description="Number of cycles to repeat the arpeggio sequence (>= 1, default 1)."),
         ] = 1,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Append a sequenced arpeggio built from explicit MIDI pitches directly into a Piano Roll.
 
@@ -258,7 +258,9 @@ def register(tools: ToolRegistrar) -> None:
             random.shuffle(seq)
 
         pyscript_notes = []
-        total = len(seq) * max(1, int(repeats))
+        total = len(seq) * repeats
+        if total > midi_io.MAX_NOTES:
+            raise ValueError("Arpeggio exceeds the note count limit")
         for i in range(total):
             pyscript_notes.append({
                 "midi": int(seq[i % len(seq)]),
@@ -279,8 +281,8 @@ def register(tools: ToolRegistrar) -> None:
             NoteFilter | None,
             Field(description="Optional filter selecting which notes to modify (`midi`, `midi_min`/`midi_max`, `start_bars`/`end_bars`, `color`, `matches`); omit/None to update every note in the Piano Roll."),
         ] = None,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Modify velocity, timing, duration, pitch, or native FL attributes on filtered Piano Roll notes in place.
 
@@ -289,6 +291,13 @@ def register(tools: ToolRegistrar) -> None:
         semitones quickly, `piano_roll_quantize` for grid snapping, or
         `piano_roll_delete_notes` to remove notes. Raises if `updates` has no fields set.
         """
+        if filters is not None:
+            if (filters.midi_min is not None and filters.midi_max is not None
+                    and filters.midi_min > filters.midi_max):
+                raise ValueError("Expected midi_min <= midi_max")
+            if (filters.start_bars is not None and filters.end_bars is not None
+                    and filters.start_bars >= filters.end_bars):
+                raise ValueError("Expected start_bars < end_bars")
         changes = updates.model_dump(exclude_none=True)
         if not changes:
             raise ValueError("At least one note update is required")
@@ -299,11 +308,11 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Delete Matching Piano Roll Notes", destructive=True, idempotent=True)
     def piano_roll_delete_notes(
         notes: Annotated[
-            list[dict],
-            Field(description="List of `{midi: int, time_bars: float}` descriptors identifying notes to delete (matches notes within 1/16 quarter note of `time_bars`)."),
+            list[NoteMatch],
+            Field(max_length=midi_io.MAX_NOTES, description="List of `{midi: int, time_bars: float}` descriptors identifying notes to delete (matches notes within 1/16 quarter note of `time_bars`)."),
         ],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Remove specific notes matching `{midi, time_bars}` from a channel's Piano Roll.
 
@@ -311,16 +320,14 @@ def register(tools: ToolRegistrar) -> None:
         notes; use `piano_roll_clear` to erase every note in the channel's Piano Roll at
         once. Undoable via `project_undo`.
         """
-        converted = [{"midi": int(n["midi"]),
-                      "time_bars": float(n["time_bars"])}
-                     for n in notes]
+        converted = [NoteMatch.model_validate(n).model_dump() for n in notes]
         return stage_and_run([{"action": "delete_notes", "notes": converted}],
                              channel=channel, pattern=pattern)
 
     @tools.write("Clear Piano Roll", destructive=True, idempotent=True)
     def piano_roll_clear(
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Delete every note from a single channel's Piano Roll in the active or specified pattern.
 
@@ -352,8 +359,8 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Import MIDI File to Piano Roll", destructive=True)
     def piano_roll_import_midi(
         path: Annotated[str, Field(description="Local path to a Standard MIDI File (.mid), format 0 or 1.")],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
         track: Annotated[int | None, Field(description="Optional 0-based MIDI file track index; omit to combine all tracks.")] = None,
         channel_filter: Annotated[int | None, Field(description="Optional source MIDI channel 0..15; omit to import all source channels.")] = None,
         offset_bars: Annotated[float, Field(description="Signed offset in bars added to every note start; negative values shift notes earlier and clip at bar 0.")] = 0.0,
@@ -384,8 +391,8 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Export Piano Roll to MIDI File", destructive=True)
     def piano_roll_export_midi(
         output_path: Annotated[str, Field(description="Local destination .mid or .midi file path. Creates parent folders and replaces an existing MIDI file.")],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
         bpm: Annotated[float | None, Field(description="Optional tempo override in BPM; omit for the current FL project tempo, or 120 BPM with the controller offline.")] = None,
         track_name: Annotated[str | None, Field(description="Optional label embedded in the MIDI track, default 'fLMCP Export'.")] = None,
         include_muted: Annotated[bool, Field(description="Include muted FL notes in the file. By default muted notes are skipped.")] = False,
@@ -447,8 +454,8 @@ def register(tools: ToolRegistrar) -> None:
     def piano_roll_set_timeline_selection(
         start_bars: Annotated[float, Field(description="Inclusive selection start in 0-based project bars (>= 0).")],
         end_bars: Annotated[float, Field(description="Selection end in 0-based project bars; must be greater than or equal to start_bars.")],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Set the selected range on the FL Studio Piano Roll timeline using project bars.
 
@@ -479,8 +486,8 @@ def register(tools: ToolRegistrar) -> None:
             float,
             Field(description="Pull strength from 0.0 (no change) to 1.0 (hard snap onto grid; default 1.0)."),
         ] = 1.0,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Snap Piano Roll note start times toward a bar-based musical grid with configurable strength.
 
@@ -500,8 +507,8 @@ def register(tools: ToolRegistrar) -> None:
             int,
             Field(description="Signed pitch shift in semitones applied to every note (e.g. +12 = up one octave, -2 = down a whole step)."),
         ],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Transpose every note in a channel's Piano Roll up or down by an integer number of semitones.
 
@@ -523,8 +530,8 @@ def register(tools: ToolRegistrar) -> None:
             float,
             Field(description="Maximum random normalized velocity variation in 0.0..1.0 (default 0.1)."),
         ] = 0.1,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Add controlled random timing and velocity micro-variations to Piano Roll notes for natural feel.
 
@@ -552,8 +559,8 @@ def register(tools: ToolRegistrar) -> None:
             float,
             Field(description="0-based destination bar offset where the copied notes will be placed (e.g. 2.0)."),
         ],
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Copy all Piano Roll notes starting within `[source_time_bars, source_time_bars + length_bars)` to `dest_time_bars`.
 

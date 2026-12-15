@@ -550,176 +550,176 @@ Each mapped row shows static controller references (including availability check
 
 ## Bridge action to direct host references
 
-Source-level literal call references in the tool modules; helper functions are shown as well as registered tool names. Dynamic calls, wrappers, batch actions and indirect Python call paths are not fully resolved by this static map. Use [TOOLS.md](TOOLS.md) for registered tools and [Batch 04](BATCH04.md) for actual test disposition.
+Qualification labels apply to the tested fixture and parameter cases only, not every argument or code path. Live read response is not independent proof of every returned field. Legacy staging rows are not equivalent to the protected typed score callback. Source-level literal call references in the tool modules; helper functions are shown as well as registered tool names. Dynamic calls, wrappers, batch actions and indirect Python call paths are not fully resolved by this static map. Use [TOOLS.md](TOOLS.md) for registered tools and [Batch 04](BATCH04.md) for actual test disposition.
 
-| Native action | Handler | Direct host reference(s) |
-| --- | --- | --- |
-| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` |
-| `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` |
-| `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` |
-| `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` |
-| `arrangement.playTime` | `h_arr_play_time` | `arrangement_play_time`, `register` |
-| `arrangement.select` | `h_arr_select` | `arrangement_select`, `register` |
-| `arrangement.selectionStatus` | `h_arr_selection_status` | `_section`, `_selection_status` |
-| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` |
-| `automation.recordChannelPan` | `h_automation_record_channel_pan` | `automation_record_channel_pan`, `register` |
-| `automation.recordChannelVolume` | `h_automation_record_channel_volume` | `automation_record_channel_volume`, `register` |
-| `automation.recordMixerVolume` | `h_automation_record_mixer_volume` | `automation_record_mixer_volume`, `register` |
-| `automation.recordPluginParam` | `h_automation_record_plugin_param` | `automation_record_plugin_param`, `register` |
-| `automation.recordTempo` | `h_automation_record_tempo` | `automation_record_tempo`, `register` |
-| `channels.all` | `h_channels_all` | `channel_all`, `mixer_bulk`, `mixer_organize`, `read_channels`, `register` |
-| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` |
-| `channels.count` | `h_channels_count` | `channel_count`, `register` |
-| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` |
-| `channels.getGridBit` | `h_channels_get_grid_bit` | `channel_get_grid_bit`, `register` |
-| `channels.getStepParams` | `h_channels_get_step_params` | `channel_get_step_params`, `register` |
-| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` |
-| `channels.getSwing` | `h_channels_get_swing` | `channel_get_swing`, `register` |
-| `channels.info` | `h_channels_info` | `channel_info`, `register` |
-| `channels.mute` | `h_channels_mute` | `channel_mute`, `register` |
-| `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` |
-| `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` |
-| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` |
-| `channels.select` | `h_channels_select` | `channel_select`, `register` |
-| `channels.selected` | `h_channels_selected` | `channel_selected`, `register` |
-| `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` |
-| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` |
-| `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` |
-| `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` |
-| `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` |
-| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` |
-| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` |
-| `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` |
-| `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` |
-| `channels.solo` | `h_channels_solo` | `channel_solo`, `register` |
-| `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` |
-| `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` |
-| `meta.introspect` | `h_meta_introspect` | `fl_introspect`, `register` |
-| `meta.ping` | `h_meta_ping` | `project_save`, `register` |
-| `mixer.allTracks` | `h_mixer_all_tracks` | `mixer_all_tracks`, `mixer_bulk`, `mixer_compare_masking`, `mixer_organize`, `read_layout`, `register` |
-| `mixer.arm` | `h_mixer_arm` | `mixer_arm`, `register` |
-| `mixer.checkpointTrack` | `h_mixer_checkpoint_track` | — |
-| `mixer.colorValue` | `h_mixer_color_value` | `mixer_bulk`, `register` |
-| `mixer.count` | `h_mixer_count` | `mixer_count`, `register` |
-| `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` |
-| `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` |
-| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` |
-| `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` |
-| `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` |
-| `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` |
-| `mixer.route` | `h_mixer_route` | `mixer_route`, `register` |
-| `mixer.select` | `h_mixer_select` | `mixer_select`, `register` |
-| `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` |
-| `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` |
-| `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` |
-| `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` |
-| `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` |
-| `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` |
-| `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` |
-| `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` |
-| `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` |
-| `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` |
-| `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` |
-| `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` |
-| `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` |
-| `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` |
-| `patterns.clone` | `h_patterns_clone` | `pattern_clone`, `register` |
-| `patterns.count` | `h_patterns_count` | `pattern_count`, `register` |
-| `patterns.create` | `h_patterns_create` | `pattern_create`, `register` |
-| `patterns.current` | `h_patterns_current` | `pattern_current`, `register` |
-| `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` |
-| `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` |
-| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` |
-| `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` |
-| `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` |
-| `patterns.list` | `h_patterns_list` | `pattern_list`, `register` |
-| `patterns.move` | `h_patterns_move` | `pattern_move`, `register` |
-| `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` |
-| `patterns.select` | `h_patterns_select` | `pattern_select`, `register` |
-| `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` |
-| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` |
-| `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — |
-| `pianoroll.addChord` | `h_pianoroll_add_chord` | — |
-| `pianoroll.addNotes` | `h_pianoroll_add_notes` | — |
-| `pianoroll.clear` | `h_pianoroll_clear` | — |
-| `pianoroll.deleteNotes` | `h_pianoroll_delete_notes` | — |
-| `pianoroll.duplicate` | `h_pianoroll_duplicate` | — |
-| `pianoroll.humanize` | `h_pianoroll_humanize` | — |
-| `pianoroll.quantize` | `h_pianoroll_quantize` | — |
-| `pianoroll.read` | `h_pianoroll_read` | — |
-| `pianoroll.transpose` | `h_pianoroll_transpose` | — |
-| `playlist.addMarker` | `h_playlist_add_marker` | `playlist_add_marker`, `register` |
-| `playlist.allTracks` | `h_playlist_all_tracks` | `playlist_all_tracks`, `register` |
-| `playlist.deleteClip` | `h_playlist_delete_clip` | `playlist_delete_clip`, `register` |
-| `playlist.deleteMarker` | `h_playlist_delete_marker` | `playlist_delete_marker`, `register` |
-| `playlist.listClips` | `h_playlist_list_clips` | `playlist_list_clips`, `register` |
-| `playlist.listMarkers` | `h_playlist_list_markers` | `playlist_list_markers`, `register` |
-| `playlist.muteTrack` | `h_playlist_mute_track` | `playlist_mute_track`, `register` |
-| `playlist.placePattern` | `h_playlist_place_pattern` | `playlist_place_pattern`, `register` |
-| `playlist.refresh` | `h_playlist_refresh` | `playlist_refresh`, `register` |
-| `playlist.selectTool` | `h_playlist_select_tool` | `playlist_select_tool`, `register` |
-| `playlist.setTrackColor` | `h_playlist_set_track_color` | `playlist_set_track_color`, `register` |
-| `playlist.setTrackName` | `h_playlist_set_track_name` | `playlist_set_track_name`, `register` |
-| `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` |
-| `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` |
-| `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` |
-| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` |
-| `plugins.fpcPads` | `h_plugins_fpc_pads` | `plugin_fpc_pads`, `register` |
-| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` |
-| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` |
-| `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` |
-| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` |
-| `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` |
-| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` |
-| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` |
-| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` |
-| `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` |
-| `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` |
-| `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` |
-| `plugins.setPreset` | `h_plugins_set_preset` | `plugin_set_preset`, `register` |
-| `plugins.showEditor` | `h_plugins_show_editor` | `plugin_show_editor`, `register` |
-| `project.changedFlag` | `h_project_changed_flag` | `_changed_flag_check`, `check`, `project_changed_flag`, `project_save`, `register` |
-| `project.loadStatus` | `h_project_load_status` | `project_load_status`, `register` |
-| `project.metadata` | `h_project_metadata` | `_changed_flag_check`, `check`, `fl_session_console`, `piano_roll_export_midi`, `project_metadata`, `register`, `song_to_dnb_flip` |
-| `project.new` | `h_project_new` | `project_new`, `register` |
-| `project.open` | `h_project_open` | `project_open`, `register` |
-| `project.redo` | `h_project_redo` | `project_redo`, `register` |
-| `project.render` | `h_project_render` | — |
-| `project.save` | `h_project_save` | `project_save`, `register` |
-| `project.saveAs` | `h_project_save_as` | `project_save_as`, `register` |
-| `project.saveUndo` | `h_project_save_undo` | `_apply_eq2_limiter_plan`, `mixer_apply_intent`, `mixer_auto_fix`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_bulk`, `mixer_organize`, `mixer_setup_send`, `mixer_setup_sidechain`, `plugin_patch_morph`, `plugin_shape_sound`, `project_save_undo`, `register` |
-| `project.snapshot` | `h_project_snapshot` | `project_snapshot`, `register` |
-| `project.undo` | `h_project_undo` | `project_undo`, `register` |
-| `project.undoHistory` | `h_project_undo_history` | `project_undo_history`, `register` |
-| `project.version` | `h_project_version` | `project_version`, `register` |
-| `transport.jog` | `h_transport_jog` | `register`, `transport_jog` |
-| `transport.length` | `h_transport_length` | `register`, `transport_song_length` |
-| `transport.record` | `h_transport_record` | `register`, `transport_record` |
-| `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` |
-| `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` |
-| `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` |
-| `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` |
-| `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` |
-| `transport.setTempo` | `h_transport_set_tempo` | `register`, `transport_set_tempo` |
-| `transport.setTimeSignature` | `h_transport_set_time_signature` | `register`, `transport_set_time_signature` |
-| `transport.start` | `h_transport_start` | `_capture_solo`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_play` |
-| `transport.status` | `h_transport_status` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_apply_intent`, `mixer_compare_masking`, `mixer_listen`, `piano_roll_export_midi`, `register`, `transport_status` |
-| `transport.stepEdit` | `h_transport_step_edit` | `register`, `transport_step_edit` |
-| `transport.stop` | `h_transport_stop` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_stop` |
-| `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` |
-| `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` |
-| `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` |
-| `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` |
-| `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` |
-| `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` |
-| `ui.hideWindow` | `h_ui_hide_window` | `register`, `ui_hide_window` |
-| `ui.hint` | `h_ui_hint` | `register`, `ui_hint` |
-| `ui.openPianoRoll` | `h_ui_open_piano_roll` | `register`, `ui_open_piano_roll_for_channel` |
-| `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` |
-| `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` |
-| `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` |
-| `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` |
-| `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` |
+| Native action | Handler | Direct host reference(s) | Qualification status |
+| --- | --- | --- | --- |
+| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Live Batch 04 |
+| `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` | Placeholder only (live response) |
+| `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` | Pending/conditional; not live-qualified here |
+| `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` | Placeholder; enumeration unavailable |
+| `arrangement.playTime` | `h_arr_play_time` | `arrangement_play_time`, `register` | Live read response |
+| `arrangement.select` | `h_arr_select` | `arrangement_select`, `register` | Unsupported switching |
+| `arrangement.selectionStatus` | `h_arr_selection_status` | `_section`, `_selection_status` | Live Batch 04 |
+| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` | Live Batch 04 |
+| `automation.recordChannelPan` | `h_automation_record_channel_pan` | `automation_record_channel_pan`, `register` | Pending/conditional; not live-qualified here |
+| `automation.recordChannelVolume` | `h_automation_record_channel_volume` | `automation_record_channel_volume`, `register` | Pending/conditional; not live-qualified here |
+| `automation.recordMixerVolume` | `h_automation_record_mixer_volume` | `automation_record_mixer_volume`, `register` | Pending/conditional; not live-qualified here |
+| `automation.recordPluginParam` | `h_automation_record_plugin_param` | `automation_record_plugin_param`, `register` | Pending/conditional; not live-qualified here |
+| `automation.recordTempo` | `h_automation_record_tempo` | `automation_record_tempo`, `register` | Pending/conditional; not live-qualified here |
+| `channels.all` | `h_channels_all` | `channel_all`, `mixer_bulk`, `mixer_organize`, `read_channels`, `register` | Pending/conditional; not live-qualified here |
+| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` | Live Batch 04 |
+| `channels.count` | `h_channels_count` | `channel_count`, `register` | Live read response |
+| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` | Pending/conditional; not live-qualified here |
+| `channels.getGridBit` | `h_channels_get_grid_bit` | `channel_get_grid_bit`, `register` | Live Batch 04 |
+| `channels.getStepParams` | `h_channels_get_step_params` | `channel_get_step_params`, `register` | Live Batch 04 |
+| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Live Batch 04 |
+| `channels.getSwing` | `h_channels_get_swing` | `channel_get_swing`, `register` | Live read response |
+| `channels.info` | `h_channels_info` | `channel_info`, `register` | Live Batch 04 |
+| `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Pending/conditional; not live-qualified here |
+| `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Pending/conditional; not live-qualified here |
+| `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Pending/conditional; not live-qualified here |
+| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Live Batch 04 |
+| `channels.select` | `h_channels_select` | `channel_select`, `register` | Pending/conditional; not live-qualified here |
+| `channels.selected` | `h_channels_selected` | `channel_selected`, `register` | Live read response |
+| `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Live Batch 04 |
+| `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Live Batch 04 |
+| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Live Batch 04 |
+| `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Pending/conditional; not live-qualified here |
+| `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
+| `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Pending/conditional; not live-qualified here |
+| `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` | Pending/conditional; not live-qualified here |
+| `meta.introspect` | `h_meta_introspect` | `fl_introspect`, `register` | Live Batch 04 |
+| `meta.ping` | `h_meta_ping` | `project_save`, `register` | Live Batch 04 |
+| `mixer.allTracks` | `h_mixer_all_tracks` | `mixer_all_tracks`, `mixer_bulk`, `mixer_compare_masking`, `mixer_organize`, `read_layout`, `register` | Live read response |
+| `mixer.arm` | `h_mixer_arm` | `mixer_arm`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.checkpointTrack` | `h_mixer_checkpoint_track` | — | Pending/conditional; not live-qualified here |
+| `mixer.colorValue` | `h_mixer_color_value` | `mixer_bulk`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.count` | `h_mixer_count` | `mixer_count`, `register` | Live read response |
+| `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` | Live read response |
+| `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
+| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
+| `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` | Live Batch 04 |
+| `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.clone` | `h_patterns_clone` | `pattern_clone`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.count` | `h_patterns_count` | `pattern_count`, `register` | Live Batch 04 |
+| `patterns.create` | `h_patterns_create` | `pattern_create`, `register` | Live Batch 04 |
+| `patterns.current` | `h_patterns_current` | `pattern_current`, `register` | Live Batch 04 |
+| `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` | Soft rename only; no native deletion |
+| `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
+| `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
+| `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Pending/conditional; not live-qualified here |
+| `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.addChord` | `h_pianoroll_add_chord` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.addNotes` | `h_pianoroll_add_notes` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.clear` | `h_pianoroll_clear` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.deleteNotes` | `h_pianoroll_delete_notes` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.duplicate` | `h_pianoroll_duplicate` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.humanize` | `h_pianoroll_humanize` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.quantize` | `h_pianoroll_quantize` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.read` | `h_pianoroll_read` | — | Legacy staging; typed callback tested separately |
+| `pianoroll.transpose` | `h_pianoroll_transpose` | — | Legacy staging; typed callback tested separately |
+| `playlist.addMarker` | `h_playlist_add_marker` | `playlist_add_marker`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.allTracks` | `h_playlist_all_tracks` | `playlist_all_tracks`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.deleteClip` | `h_playlist_delete_clip` | `playlist_delete_clip`, `register` | Unsupported native deletion |
+| `playlist.deleteMarker` | `h_playlist_delete_marker` | `playlist_delete_marker`, `register` | Unsupported native deletion |
+| `playlist.listClips` | `h_playlist_list_clips` | `playlist_list_clips`, `register` | Unsupported native clip enumeration |
+| `playlist.listMarkers` | `h_playlist_list_markers` | `playlist_list_markers`, `register` | Live read response |
+| `playlist.muteTrack` | `h_playlist_mute_track` | `playlist_mute_track`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.placePattern` | `h_playlist_place_pattern` | `playlist_place_pattern`, `register` | Unsupported native placement |
+| `playlist.refresh` | `h_playlist_refresh` | `playlist_refresh`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.selectTool` | `h_playlist_select_tool` | `playlist_select_tool`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.setTrackColor` | `h_playlist_set_track_color` | `playlist_set_track_color`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.setTrackName` | `h_playlist_set_track_name` | `playlist_set_track_name`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` | Live read response |
+| `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` | Live read response |
+| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Pending/conditional; not live-qualified here |
+| `plugins.fpcPads` | `h_plugins_fpc_pads` | `plugin_fpc_pads`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.setPreset` | `h_plugins_set_preset` | `plugin_set_preset`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.showEditor` | `h_plugins_show_editor` | `plugin_show_editor`, `register` | Pending/conditional; not live-qualified here |
+| `project.changedFlag` | `h_project_changed_flag` | `_changed_flag_check`, `check`, `project_changed_flag`, `project_save`, `register` | Live read response |
+| `project.loadStatus` | `h_project_load_status` | `project_load_status`, `register` | Live read response |
+| `project.metadata` | `h_project_metadata` | `_changed_flag_check`, `check`, `fl_session_console`, `piano_roll_export_midi`, `project_metadata`, `register`, `song_to_dnb_flip` | Prior representative evidence |
+| `project.new` | `h_project_new` | `project_new`, `register` | Structural change; not exercised |
+| `project.open` | `h_project_open` | `project_open`, `register` | Structural change; not exercised |
+| `project.redo` | `h_project_redo` | `project_redo`, `register` | Pending/conditional; not live-qualified here |
+| `project.render` | `h_project_render` | — | Prior representative evidence |
+| `project.save` | `h_project_save` | `project_save`, `register` | Prior representative evidence |
+| `project.saveAs` | `h_project_save_as` | `project_save_as`, `register` | Rejected; native Save As unavailable |
+| `project.saveUndo` | `h_project_save_undo` | `_apply_eq2_limiter_plan`, `mixer_apply_intent`, `mixer_auto_fix`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_bulk`, `mixer_organize`, `mixer_setup_send`, `mixer_setup_sidechain`, `plugin_patch_morph`, `plugin_shape_sound`, `project_save_undo`, `register` | Pending/conditional; not live-qualified here |
+| `project.snapshot` | `h_project_snapshot` | `project_snapshot`, `register` | Pending/conditional; not live-qualified here |
+| `project.undo` | `h_project_undo` | `project_undo`, `register` | Pending/conditional; not live-qualified here |
+| `project.undoHistory` | `h_project_undo_history` | `project_undo_history`, `register` | Live read response |
+| `project.version` | `h_project_version` | `project_version`, `register` | Live read response |
+| `transport.jog` | `h_transport_jog` | `register`, `transport_jog` | Pending/conditional; not live-qualified here |
+| `transport.length` | `h_transport_length` | `register`, `transport_song_length` | Live read response |
+| `transport.record` | `h_transport_record` | `register`, `transport_record` | Recording authorization/fixture required |
+| `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` | Live read response |
+| `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` | Pending/conditional; not live-qualified here |
+| `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` | Pending/conditional; not live-qualified here |
+| `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Pending/conditional; not live-qualified here |
+| `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Pending/conditional; not live-qualified here |
+| `transport.setTempo` | `h_transport_set_tempo` | `register`, `transport_set_tempo` | Prior representative evidence |
+| `transport.setTimeSignature` | `h_transport_set_time_signature` | `register`, `transport_set_time_signature` | Invalid input rejected; positive change unqualified |
+| `transport.start` | `h_transport_start` | `_capture_solo`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_play` | Pending/conditional; not live-qualified here |
+| `transport.status` | `h_transport_status` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_apply_intent`, `mixer_compare_masking`, `mixer_listen`, `piano_roll_export_midi`, `register`, `transport_status` | Live Batch 04 |
+| `transport.stepEdit` | `h_transport_step_edit` | `register`, `transport_step_edit` | Pending/conditional; not live-qualified here |
+| `transport.stop` | `h_transport_stop` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_stop` | Pending/conditional; not live-qualified here |
+| `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` | Pending/conditional; not live-qualified here |
+| `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` | Pending/conditional; not live-qualified here |
+| `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Pending/conditional; not live-qualified here |
+| `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Pending/conditional; not live-qualified here |
+| `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` | Pending/conditional; not live-qualified here |
+| `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` | Pending/conditional; not live-qualified here |
+| `ui.hideWindow` | `h_ui_hide_window` | `register`, `ui_hide_window` | Pending/conditional; not live-qualified here |
+| `ui.hint` | `h_ui_hint` | `register`, `ui_hint` | Pending/conditional; not live-qualified here |
+| `ui.openPianoRoll` | `h_ui_open_piano_roll` | `register`, `ui_open_piano_roll_for_channel` | Live Batch 04 |
+| `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` | Pending/conditional; not live-qualified here |
+| `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` | Pending/conditional; not live-qualified here |
+| `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` | Pending/conditional; not live-qualified here |
+| `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` | Pending/conditional; not live-qualified here |
+| `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` | Pending/conditional; not live-qualified here |
 
 ## MIDI callback entry points
 
@@ -1296,9 +1296,9 @@ The installed factory reference is authoritative for the following documented me
 
 | Object | Documented members | Current bridge disposition |
 | --- | --- | --- |
-| Note | number, time, length, group, pan, velocity, release, color, fcut, fres, pitchofs, slide, porta, muted, selected, repeats, clone | Number/time/length and normalized fields mapped; selected exported; clone used in import rollback; group/repeats unqualified, not exposed by typed note-write schema. MIDI input range 0–127. |
+| Note | number, time, length, group, pan, velocity, release, color, fcut, fres, pitchofs, slide, porta, muted, selected, repeats, clone | Number/time/length and normalized fields mapped; selected exported; clone used in import rollback; group/repeats unqualified, not exposed by typed note-write schema. MIDI input range 0–127 (native documentation includes note 131; that is outside this MIDI contract). Live positive pitch, timing, velocity, pan, color, mute, slide and transpose cases passed; other fields remain conditional. |
 | Marker | time, name, mode, tsnum, tsden | No typed Piano Roll marker editing; separate from arrangement markers. Online manual additionally lists scale_root/scale_helper; not present in installed reference. |
-| Score | PPQ, tsnum, tsden, clear, clearNotes, clearMarkers, getTimelineSelection, setTimelineSelection, getDefaultNoteProperties, getNextFreeGroupIndex, noteCount, addNote, getNote, deleteNote, markerCount, addMarker, getMarker, deleteMarker, snap_root_note, snap_scale_helper | PPQ/meter, note enumeration and edit, timeline selection mapped. Clear uses per-note deletion (does not intentionally delete markers). Marker/group/scale/default-property operations unqualified. |
+| Score | PPQ, tsnum, tsden, clear, clearNotes, clearMarkers, getTimelineSelection, setTimelineSelection, getDefaultNoteProperties, getNextFreeGroupIndex, noteCount, addNote, getNote, deleteNote, markerCount, addMarker, getMarker, deleteMarker, snap_root_note, snap_scale_helper | PPQ/meter, note enumeration and edit, timeline selection mapped. Clear uses per-note deletion (does not intentionally delete markers). Live note transforms and timeline range set/get passed at 96 PPQ, 4/4; alternate native PPQ/meter and marker/group/scale/default-property operations remain unqualified. |
 | ScriptDialog | ScriptDialog, restoreFormValues, setText, addInput, addInputKnob, addInputKnobInt, addInputCombo, addInputCheckbox, addInputText, addInputSurface, getInputValue, setNormalizedValue, addGroup, endGroup, execute | Dialog UI construction, not a DAW editing RPC. |
 | TUtils / Utils | ProgressMsg, ShowMessage, log | Script diagnostics/UI, not exposed as editing operations. |
 | Script callbacks | createDialog, apply | Optional script UI lifecycle, not user-callable bridge operations. |

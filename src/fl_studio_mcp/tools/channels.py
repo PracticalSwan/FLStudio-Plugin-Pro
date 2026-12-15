@@ -252,12 +252,13 @@ def register(tools: ToolRegistrar) -> None:
     def channel_route_to_mixer(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index to route."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index to route."),
         ],
         mixer_track: Annotated[
             int,
-            Field(description="Destination Mixer track index (0 = Master, 1..N = insert tracks; verify max track via `mixer_count`)."),
+            Field(strict=True, ge=0, description="Destination Mixer track index (0 = Master, 1..N = insert tracks; verify max track via `mixer_count`)."),
         ],
+        expected_name: Annotated[str | None, Field(description="Optional exact current channel name from channel_info; rejects a stale channel identity.")] = None,
     ) -> dict[str, Any]:
         """Assign a Channel Rack instrument's audio output to a target Mixer track index.
 
@@ -266,7 +267,10 @@ def register(tools: ToolRegistrar) -> None:
         to create Mixer-to-Mixer bus sends. Out-of-range `mixer_track` raises a tool error
         (validated before calling FL, which otherwise clamps silently).
         """
-        return get_client().call("channels.routeToMixer", index=index, mixer_track=mixer_track)
+        params = {"index": index, "mixer_track": mixer_track}
+        if expected_name is not None:
+            params["expected_name"] = expected_name
+        return get_client().call("channels.routeToMixer", **params)
 
     @tools.write("Audition Channel Note")
     def channel_trigger_note(

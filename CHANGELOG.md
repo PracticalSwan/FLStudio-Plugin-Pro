@@ -5,7 +5,7 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
-- Batch 04 checkpoint: installed native API inventory, exact-tick Playlist selection/readback, strict typed note arrays and target indices, rollback-capable note replacement and optional exact-tick Piano Roll readback. Actual positive Piano Roll callback qualification remains blocked; no remote surface expansion.
+- Batch 04 checkpoint: installed native API inventory, exact-tick Playlist selection/readback, strict typed note arrays and target indices, rollback-capable note replacement and optional exact-tick Piano Roll readback. Subsequent callback sequencing correction passed native reads, note edits/transforms, step-grid and routing verification. Strict note-match/route validation and optional route-name guard added; alternate native PPQ/meter and broader coverage remain pending; no remote surface expansion.
 
 - Hardened the restricted remote tempo contract with a generation-bound mutation revision, exact millibpm validation and stale replay rejection. Added Windows per-tunnel lifecycle ownership, authenticated-readiness credential commit, explicit local configuration and conservative completed-profile retention. Qualified the corrected schema through actual ChatGPT guarded writes, stale replay rejection, competing local/remote mutations and controlled interruption/recovery.
 

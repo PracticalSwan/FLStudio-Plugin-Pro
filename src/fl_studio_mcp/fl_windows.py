@@ -473,8 +473,10 @@ def _rect(user32, hwnd: int) -> tuple[int, int, int, int]:
 
 def _post_keys(user32, hwnd: int, keys) -> None:
     for vk in keys:
-        user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x00000001)
-        user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC0000001)
+        if not user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x00000001):
+            raise OSError("Could not post Piano Roll menu key down")
+        if not user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC0000001):
+            raise OSError("Could not post Piano Roll menu key up")
 
 
 def _popup_menus(user32, pids) -> set[int]:
@@ -571,11 +573,9 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
             form = _find_piano_roll(user32, [hwnd for hwnd, _ in mains])
         if form is None:
             return {"ok": False, "reason": "no piano roll is open"}
-        form_snapshot = None
-        if expected_pid is not None:
-            form_snapshot = [entry for entry in _windows(user32, mains[0][0]) if entry[0] == form]
-            if len(form_snapshot) != 1 or form_snapshot[0][3] != expected_pid:
-                return {"ok": False, "reason": "Could not bind the Piano Roll form to the controller"}
+        form_snapshot = [entry for entry in _windows(user32, mains[0][0]) if entry[0] == form]
+        if len(form_snapshot) != 1 or form_snapshot[0][3] != mains[0][1]:
+            return {"ok": False, "reason": "Could not bind the Piano Roll form to FL Studio"}
 
         from .paths import fl_install_dir, user_data_dir
         exe_dir = _process_dir(mains[0][1]) or fl_install_dir()
@@ -602,43 +602,54 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
         x, y = round(TOOLS_ICON[0] * scale), round(TOOLS_ICON[1] * scale)
         lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
 
+        # Never dismiss an operator's menu. A previous callback may publish
+        # its receipt shortly before its own menu finishes closing.
         existing_menus = _popup_menus(user32, pids)
-        if expected_pid is not None:
-            # A preceding script can publish its receipt before FL finishes
-            # closing its menu. Let native cleanup complete without sending Escape.
-            menu_clear_deadline = time.monotonic() + 0.75
-            while existing_menus and time.monotonic() < menu_clear_deadline:
-                time.sleep(0.02)
-                existing_menus = _popup_menus(user32, pids)
-            if existing_menus:
-                return {"ok": False, "reason": "Another FL Studio menu is already open"}
-        for menu in existing_menus:  # a menu left open would take the keys
-            _post_keys(user32, menu, [VK_ESCAPE])
+        menu_clear_deadline = time.monotonic() + 0.75
+        while existing_menus and time.monotonic() < menu_clear_deadline:
+            time.sleep(0.02)
+            existing_menus = _popup_menus(user32, pids)
+        if existing_menus or _fl_dialogs(user32):
+            return {"ok": False, "reason": "Another FL Studio menu or dialog is already open"}
         before = _popup_menus(user32, pids)
-        user32.PostMessageW(caption, WM_MOUSEMOVE, 0, lparam)
-        user32.PostMessageW(caption, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
-        user32.PostMessageW(caption, WM_LBUTTONUP, 0, lparam)
+        if before:
+            return {"ok": False, "reason": "Another FL Studio menu opened"}
+        for message, button in ((WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, MK_LBUTTON), (WM_LBUTTONUP, 0)):
+            if not user32.PostMessageW(caption, message, button, lparam):
+                return {"ok": False, "reason": "Could not post the Piano Roll Tools menu click"}
         menu = None
         menu_deadline = time.monotonic() + 1.0
         while menu is None and time.monotonic() < menu_deadline:
             opened = _popup_menus(user32, pids) - before
-            if expected_pid is not None and len(opened) > 1:
+            if len(opened) > 1:
                 return {"ok": False, "reason": "Multiple FL Studio menus opened"}
             menu = next(iter(opened)) if opened else None
             if menu is None:
                 time.sleep(0.02)
         if menu is None:
             return {"ok": False, "reason": "the piano roll's Tools menu did not open"}
-        if expected_pid is not None:
+        def same_menu_and_form():
             current_mains = [(hwnd, pid) for hwnd, cls, _, pid in _windows(user32) if cls == MAIN_FORM_CLASS]
             current_form = [entry for entry in _windows(user32, mains[0][0]) if entry[0] == form]
-            if (current_mains != mains or current_form != form_snapshot
-                    or _find_piano_roll(user32, [mains[0][0]]) != form
-                    or menu not in _popup_menus(user32, {expected_pid})):
-                return {"ok": False, "reason": "Piano Roll process or window changed before dispatch"}
+            return (current_mains == mains and current_form == form_snapshot
+                    and _find_piano_roll(user32, [mains[0][0]]) == form
+                    and _popup_menus(user32, pids) == {menu}
+                    and not _fl_dialogs(user32))
+
+        if not same_menu_and_form():
+            return {"ok": False, "reason": "Piano Roll process or window changed before navigation"}
+        # FL's custom popup processes posted navigation asynchronously.
+        # Separate navigation from activation and allow the selected row to settle.
+        # A posted key is not proof of execution; the callback receipt remains required.
+        _post_keys(user32, menu, [VK_UP] * steps)
+        time.sleep(0.25)
+        if not same_menu_and_form():
+            return {"ok": False, "reason": "Piano Roll process or window changed during navigation"}
         if publish is not None:
             publish()
-        _post_keys(user32, menu, [VK_UP] * steps + [VK_RETURN])
+        if not same_menu_and_form():
+            return {"ok": False, "reason": "Piano Roll process or window changed before activation"}
+        _post_keys(user32, menu, [VK_RETURN])
         return {"ok": True, "steps": steps}
     except Exception as exc:
         log.debug("could not run %s from the piano roll", script, exc_info=True)

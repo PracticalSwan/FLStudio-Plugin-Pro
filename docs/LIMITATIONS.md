@@ -5,7 +5,7 @@ reference](https://il-group.github.io/FL-Studio-API-Stubs/)) and implementation-
 
 ## Tool verification status
 
-Tools are validated against the public API stubs. Legend:
+Tools are validated against the public API stubs. These labels describe API/stub coverage, not universal live execution. The [Batch 04 qualification](BATCH04.md) and [installed inventory](BATCH04_API_INVENTORY.md) record actual tested cases, pending operations and restrictions. Legend:
 
 - ✅ **verified** — function exists in the public stubs, signature matches,
   the bridge calls it correctly.

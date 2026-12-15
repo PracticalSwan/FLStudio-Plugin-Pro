@@ -25,7 +25,7 @@ Requirements not fully delivered by registry groups: R17 research-qualified skil
 
 ## Batch 04 checkpoint
 
-The current local catalog has 255 flat actions, including two new exact-tick Playlist selection actions (7 arrangement actions), while the default compact and restricted remote surfaces remain 14 and 4 respectively. See the [installed native API inventory](BATCH04_API_INVENTORY.md) and [qualification checkpoint](BATCH04.md). The table above remains the historical upstream baseline.
+The current local catalog has 255 flat actions, including two new exact-tick Playlist selection actions (7 arrangement actions), while the default compact and restricted remote surfaces remain 14 and 4 respectively. See the [installed native API inventory](BATCH04_API_INVENTORY.md) and [qualification checkpoint](BATCH04.md). Actual native Piano Roll reads, note insertion/edit/replacement/delete, MIDI exchange, chord/arpeggio, quantize, transpose, duplicate, humanize, timeline selection, step-grid and guarded routing passed on the 96 PPQ, 4/4 fixture. The per-handler status column distinguishes evidence from pending or restricted cases. Alternate native meter/PPQ are not qualified. The table above remains the historical upstream baseline.
 
 ## Baseline evidence and future inventory
 
