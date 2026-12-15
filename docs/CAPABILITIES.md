@@ -23,6 +23,10 @@ Source: upstream 1.0.0 `088ba4bc4806913b0ffe06336ffc6e112af697f8`, actual regist
 
 Requirements not fully delivered by registry groups: R17 research-qualified skills; R18 approved Figma and desktop app; R20 independent package and installer/distribution. R16 remote tunnel not implemented/qualified. R19 existing validations are not proof of complete policy enforcement; validate destructive actions, untrusted metadata, credentials, capture and tool permissions before release.
 
+## Batch 04 checkpoint
+
+The current local catalog has 255 flat actions, including two new exact-tick Playlist selection actions (7 arrangement actions), while the default compact and restricted remote surfaces remain 14 and 4 respectively. See the [installed native API inventory](BATCH04_API_INVENTORY.md) and [qualification checkpoint](BATCH04.md). The table above remains the historical upstream baseline.
+
 ## Baseline evidence and future inventory
 
 Every flat action and parameter is listed in TOOLS.md; the [API notes](FL_API_2026.md) identify post-stub changes and native API version differences. The initial unit/stub, DSP and offline tests exercised many components, but do not qualify every action individually. Batch 01 verified live stdio/MIDI communication, metadata/transport/channel/mixer reads, tempo and routing changes, mixer fader readback, Piano Roll notes, native save/reopen, and WAV rendering with a real sample source on FL 26.2.1 build 5875 (API 45). Other actions remain unverified, conditional or unavailable unless separately tested. Batch 04 must map every applicable documented Image-Line function to a typed implementation, supported version, restrictions and concrete test ID/receipt. Batch 05 onward handles additional project/DSP/GUI gaps.

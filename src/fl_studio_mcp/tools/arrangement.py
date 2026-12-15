@@ -7,10 +7,57 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from ..bridge_client import get_client
+from ..protocol import RPCError
 from ._meta import ToolRegistrar
 
 
+_MAX_TICK = 2_147_483_647
+_TICK = Annotated[int, Field(strict=True, ge=0, le=_MAX_TICK,
+                             description="Absolute 0-based Playlist tick in the project timebase.")]
+
+
+def _selection_status(client) -> dict[str, Any]:
+    result = client.call("arrangement.selectionStatus")
+    if (not isinstance(result, dict) or type(result.get("active")) is not bool
+            or type(result.get("can_set")) is not bool
+            or any(type(result.get(key)) is not int for key in ("start_tick", "end_tick", "ticks_per_bar"))
+            or result["ticks_per_bar"] <= 0
+            or (result["active"] and not 0 <= result["start_tick"] < result["end_tick"] <= _MAX_TICK)):
+        raise RPCError("arrangement.selectionStatus", "Invalid native selection readback")
+    return result
+
+
 def register(tools: ToolRegistrar) -> None:
+    @tools.read("Read Playlist Timeline Selection")
+    def arrangement_selection_status() -> dict[str, Any]:
+        """Read active Playlist selection bounds in absolute ticks and the current ticks per bar.
+
+        This reads the Playlist, not the Piano Roll editor. Inactive endpoints may be -1.
+        The can_set flag indicates whether the native range setter and clearer are available.
+        """
+        return _selection_status(get_client())
+
+    @tools.write("Select Playlist Tick Range", idempotent=True)
+    def arrangement_set_selection_ticks(start_tick: _TICK, end_tick: _TICK) -> dict[str, Any]:
+        """Set a nonempty Playlist loop range using exact project ticks, without bar rounding.
+
+        Read arrangement_selection_status first for the current timebase and selection.
+        Read back the actual native range; a mismatch is an error, not a verified edit.
+        """
+        if type(start_tick) is not int or type(end_tick) is not int or not 0 <= start_tick < end_tick <= _MAX_TICK:
+            raise ValueError("Selection requires 0 <= start_tick < end_tick <= 2147483647")
+        client = get_client()
+        if not _selection_status(client)["can_set"]:
+            raise RPCError("arrangement.setSelection", "Native Playlist selection is unavailable")
+        result = client.call("arrangement.setSelection", start_tick=start_tick, end_tick=end_tick)
+        if (not isinstance(result, dict) or result.get("ok") is False):
+            raise RPCError("arrangement.setSelection", "Native Playlist selection was rejected")
+        observed = _selection_status(client)
+        if (not observed["active"] or observed["start_tick"] != start_tick
+                or observed["end_tick"] != end_tick):
+            raise RPCError("arrangement.setSelection", "Native selection readback mismatch; inspect before retrying")
+        return {**observed, "verified": True}
+
     @tools.write("Select Playlist Section", idempotent=True)
     def arrangement_set_selection(
         start_bar: Annotated[

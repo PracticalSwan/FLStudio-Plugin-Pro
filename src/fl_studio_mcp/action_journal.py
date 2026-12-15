@@ -112,6 +112,7 @@ _MANUAL_TOOLS = frozenset({
     "playlist_refresh",
     "arrangement_jump_marker",
     "arrangement_set_selection",
+    "arrangement_set_selection_ticks",
     "arrangement_clear_selection",
     "mixer_select",
     "channel_select",

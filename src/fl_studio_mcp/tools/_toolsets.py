@@ -45,7 +45,7 @@ GROUPS = (
 
 PRESETS = {
     "compact": "10 domain router tools + 4 discovery tools = 14 tools (~7k tokens, 90% smaller; default)",
-    "all": "Every supported flat tool group (253 individual typed tools)",
+    "all": "Every supported flat tool group (255 individual typed tools)",
     "unsupported": "Opt in to legacy placeholders for actions the public API cannot perform",
     "mix": "Playback, mixer and plugin controls, live listening, checkpoints and reference mastering",
     "core": "Bridge tools, transport and essential project operations",
@@ -84,6 +84,7 @@ MIX_TOOLS = {
     "fl_bridge_info", "fl_batch", "fl_history", "fl_rollback",
     "transport_play", "transport_stop", "transport_status",
     "transport_set_position", "arrangement_set_selection", "arrangement_clear_selection",
+    "arrangement_selection_status", "arrangement_set_selection_ticks",
     "project_snapshot", "project_inspect_flp", "project_undo", "project_render",
     "project_memory_get", "project_memory_update",
     "audio_loudness_report", "audio_compare_reference", "audio_list_loopback_devices", "audio_capture_live",

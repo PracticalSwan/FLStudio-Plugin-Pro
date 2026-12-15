@@ -1,6 +1,6 @@
 """Compact domain router tools (default `FLMCP_TOOLSETS=compact`).
 
-Collapses the full 253-tool catalog into 10 domain router tools plus the 4 core
+Collapses the full 255-tool catalog into 10 domain router tools plus the 4 core
 discovery tools (14 tools total, ~7.3k tokens instead of ~76k — 90% smaller), while preserving
 strict Pydantic argument validation, JSON Schema `enum` discovery, accurate MCP
 annotations, `ToolError` reporting, and session action journaling.
@@ -229,11 +229,11 @@ ROUTER_DEFS: tuple[RouterDef, ...] = (
         ),
         behavior=(
             "Requires a live FL Studio MIDI bridge (`fl_ping`). Read actions (`track_count`, "
-            "`track_info`, `all_tracks`, `list_markers`, `current`, `play_time`) never mutate state; "
+            "`track_info`, `all_tracks`, `list_markers`, `current`, `play_time`, `selection_status`) never mutate state; "
             "write actions are non-destructive track/marker/selection updates recorded in `fl_project` (`history`)."
         ),
         args_hint=(
-            "JSON args for `action`; Playlist track lanes and `start_bar`/`end_bar` ranges are 1-based."
+            "JSON args for `action`; Playlist track lanes and bar ranges are 1-based; tick ranges are 0-based."
         ),
         groups=("playlist", "arrangement"),
         prefixes=("playlist_", "arrangement_"),

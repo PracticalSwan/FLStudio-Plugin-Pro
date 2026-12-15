@@ -54,7 +54,7 @@
 - [ ] Inventory exact official modules/functions for installed supported versions; map native callable operations and separate callbacks/constants. Prioritize transport, project, channel/step, patterns, piano roll, mixer, playlist exposed functions, plugin, automation, UI, arrangement and device.
 - [ ] Add missing justified typed operations and discoverable schemas; preserve compact tools. Readback, units, PPQ, note octave, tempo/meter, range and changing indices tests.
 - [ ] Qualify every applicable operation on isolated FL projects; mark conditional/manual/unavailable with reason and alternative. Include negative and boundary cases, existing regressions and actual note/route checks.
-**Gate:** complete inventory; all advertised native operations verified or transparently limited, no false claims or unresolved material defects. No assumption every GUI feature has native coverage.
+**Gate:** complete inventory; all advertised native operations verified or transparently limited, no false claims or unresolved material defects. No assumption every GUI feature has native coverage. **Disposition (2026-12-16 ICT):** partial checkpoint; [Batch 04](BATCH04.md) and [installed API inventory](BATCH04_API_INVENTORY.md). Blocked on positive Piano Roll callback and remaining native qualification; no Batch 05.
 
 ## Batch 05 — advanced arrangement and FLP
 - [ ] Audit existing parser/writer, unknown event preservation, plugin state, copy/replace semantics and versions. Test no-op and edited round trips, native reopen, sample dependencies, unsaved/live save conflicts and undo limits.

@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from .. import midi_io
 from ..bridge_client import get_client
@@ -43,17 +43,29 @@ _PRPatternDesc = (
 
 
 class NoteFields(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    velocity: float | None = Field(default=None, description="Normalized note velocity from 0.0 to 1.0 (default ~0.8).")
-    pan: float | None = Field(default=None, description="Per-note pan from 0.0 (left) through 0.5 (center) to 1.0 (right).")
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    velocity: float | None = Field(default=None, ge=0, le=1, description="Normalized note velocity from 0.0 to 1.0 (default ~0.8).")
+    pan: float | None = Field(default=None, ge=0, le=1, description="Per-note pan from 0.0 (left) through 0.5 (center) to 1.0 (right).")
     slide: bool | None = Field(default=None, description="Enable FL Studio native pitch-slide note flag.")
     porta: bool | None = Field(default=None, description="Enable FL Studio native portamento note flag.")
-    color: int | None = Field(default=None, description="FL Studio Piano Roll note color / MIDI channel group 0..15.")
-    fcut: float | None = Field(default=None, description="Per-note filter cutoff modifier (0.0..1.0, 0.5 = neutral).")
-    fres: float | None = Field(default=None, description="Per-note filter resonance modifier (0.0..1.0, 0.5 = neutral).")
-    pitchofs: int | None = Field(default=None, description="Fine pitch offset in tenths of a semitone (-120..+120).")
-    release: float | None = Field(default=None, description="Per-note release velocity (0.0..1.0).")
+    color: int | None = Field(default=None, ge=0, le=15, description="FL Studio Piano Roll note color / MIDI channel group 0..15.")
+    fcut: float | None = Field(default=None, ge=0, le=1, description="Per-note filter cutoff modifier (0.0..1.0, 0.5 = neutral).")
+    fres: float | None = Field(default=None, ge=0, le=1, description="Per-note filter resonance modifier (0.0..1.0, 0.5 = neutral).")
+    pitchofs: int | None = Field(default=None, ge=-120, le=120, description="Fine pitch offset in tenths of a semitone (-120..+120).")
+    release: float | None = Field(default=None, ge=0, le=1, description="Per-note release velocity (0.0..1.0).")
     muted: bool | None = Field(default=None, description="Mute flag for the note (True = muted in Piano Roll).")
+
+
+class PianoRollNote(NoteFields):
+    """An explicit note array element in the live Piano Roll's units."""
+
+    midi: int = Field(ge=0, le=127, description="MIDI note number 0..127; FL labels note 60 C5.")
+    time_bars: float = Field(default=0.0, ge=0, le=2_147_483_647,
+                             validation_alias=AliasChoices("time_bars", "time"),
+                             description="Nonnegative start in project bars; legacy time alias also means bars.")
+    duration_bars: float = Field(default=1.0, gt=0, le=2_147_483_647,
+                                 validation_alias=AliasChoices("duration_bars", "duration"),
+                                 description="Positive duration in project bars; legacy duration alias also means bars.")
 
 
 class NoteUpdates(NoteFields):
@@ -80,6 +92,37 @@ class NoteFilter(BaseModel):
     matches: list[NoteMatch] | None = Field(default=None, description="Explicit list of `{midi, time_bars}` targets to match.")
 
 
+def _with_note_ticks(result: dict[str, Any]) -> dict[str, Any]:
+    """Reconstruct integers from native quarter-note values and the reported PPQ."""
+    if not result.get("ok"):
+        return result
+    state = result.get("state")
+    if not isinstance(state, dict):
+        raise RPCError("piano_roll.read", "Missing native score readback")
+    ppq = state.get("ppq")
+    notes = state.get("notes")
+    if (type(ppq) is not int or not 1 <= ppq <= 32767 or not isinstance(notes, list)
+            or type(state.get("noteCount")) is not int or state["noteCount"] != len(notes)):
+        raise RPCError("piano_roll.read", "Invalid native PPQ or note count")
+    enriched = []
+    for note in notes:
+        if not isinstance(note, dict):
+            raise RPCError("piano_roll.read", "Invalid native note")
+        fields = {}
+        for field in ("time", "duration"):
+            quarters = note.get(field + "_quarters")
+            if type(quarters) not in (int, float) or not 0 <= quarters <= 2_147_483_647 / ppq:
+                raise RPCError("piano_roll.read", "Invalid native quarter-note value")
+            ticks = quarters * ppq
+            nearest = round(ticks)
+            # Permit only binary floating-point error from the native division.
+            if not math.isclose(ticks, nearest, rel_tol=0.0, abs_tol=max(1e-9, 2 * math.ulp(ticks))):
+                raise RPCError("piano_roll.read", "Native note timing is not aligned to its PPQ")
+            fields[field + "_ticks"] = nearest
+        enriched.append({**note, **fields})
+    return {**result, "state": {**state, "notes": enriched}}
+
+
 def register(tools: ToolRegistrar) -> None:
     @tools.read("Check Piano Roll Bridge")
     def piano_roll_status() -> dict[str, Any]:
@@ -100,15 +143,15 @@ def register(tools: ToolRegistrar) -> None:
     @tools.write("Add Piano Roll Notes", destructive=True)
     def piano_roll_add_notes(
         notes: Annotated[
-            list[dict],
-            Field(description="List of note objects: required `midi` (0..127), `time_bars` (0-based project bars, default 0), `duration_bars` (default 1.0), plus optional `velocity` (0..1), `pan`, `release`, `fcut`, `fres`, `pitchofs` (-120..120), `color` (0..15), `slide`, `porta`, `muted`."),
+            list[PianoRollNote],
+            Field(max_length=midi_io.MAX_NOTES, description="List of note objects: required `midi` (0..127), `time_bars` (0-based project bars, default 0), `duration_bars` (default 1.0), plus optional `velocity` (0..1), `pan`, `release`, `fcut`, `fres`, `pitchofs` (-120..120), `color` (0..15), `slide`, `porta`, `muted`."),
         ],
         clear_first: Annotated[
             bool,
-            Field(description="If True, erase all existing notes in the target Piano Roll before writing; False (default) appends."),
+            Field(strict=True, description="If True, erase all existing notes in the target Piano Roll before writing; False (default) appends."),
         ] = False,
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
     ) -> dict[str, Any]:
         """Write an explicit list of custom MIDI notes directly into a channel's FL Studio Piano Roll.
 
@@ -119,18 +162,11 @@ def register(tools: ToolRegistrar) -> None:
         `pattern`) so FL opens the target Piano Roll automatically; verify afterward with
         `piano_roll_read` and undo with `project_undo`.
         """
-        actions: list[dict] = []
-        if clear_first:
-            actions.append({"action": "clear"})
-        pyscript_notes = []
-        for n in notes:
-            pyscript_notes.append({
-                "midi": int(n["midi"]),
-                "time_bars": float(n.get("time_bars", n.get("time", 0))),
-                "duration_bars": float(n.get("duration_bars", n.get("duration", 1.0))),
-                **NoteFields(**{k: n[k] for k in NoteFields.model_fields if k in n}).model_dump(exclude_none=True),
-            })
-        actions.append({"action": "add_notes", "notes": pyscript_notes})
+        # Replacement uses the existing native import transaction: construct
+        # the new notes before clearing and attempt rollback on insertion failure.
+        pyscript_notes = [note.model_dump(exclude_none=True) for note in notes]
+        actions = ([{"action": "import_notes", "clear_first": True, "notes": pyscript_notes}]
+                   if clear_first else [{"action": "add_notes", "notes": pyscript_notes}])
         return stage_and_run(actions, channel=channel, pattern=pattern)
 
     @tools.write("Add Piano Roll Chord")
@@ -297,8 +333,9 @@ def register(tools: ToolRegistrar) -> None:
 
     @tools.read("Read Piano Roll Notes")
     def piano_roll_read(
-        channel: Annotated[int | None, Field(description=_PRChannelDesc)] = None,
-        pattern: Annotated[int | None, Field(description=_PRPatternDesc)] = None,
+        channel: Annotated[int | None, Field(strict=True, ge=0, description=_PRChannelDesc)] = None,
+        pattern: Annotated[int | None, Field(strict=True, ge=1, description=_PRPatternDesc)] = None,
+        include_ticks: Annotated[bool, Field(strict=True, description="Also reconstruct exact time_ticks and duration_ticks from the native PPQ and quarter-note values.")] = False,
     ) -> dict[str, Any]:
         """Read all notes currently in a channel's Piano Roll with pitches, bar/quarter timing, duration, and velocity.
 
@@ -308,8 +345,9 @@ def register(tools: ToolRegistrar) -> None:
         if `ok=False`, inspect the returned `note` (on macOS without Accessibility
         permission, trigger Tools > Scripts > ComposeWithLLM once in FL).
         """
-        return stage_and_run([{"action": "export_only"}], wait_sec=5.0,
-                             channel=channel, pattern=pattern, require_target=True)
+        result = stage_and_run([{"action": "export_only"}], wait_sec=5.0,
+                               channel=channel, pattern=pattern, require_target=True)
+        return _with_note_ticks(result) if include_ticks else result
 
     @tools.write("Import MIDI File to Piano Roll", destructive=True)
     def piano_roll_import_midi(
@@ -580,7 +618,10 @@ def register(tools: ToolRegistrar) -> None:
 
         Notes carry `midi`, `position_ticks`/`length_ticks`, 0-based `time_bars`/`duration_bars`
         (4/4), `time`/`duration` in quarter notes, `velocity` 0..1, `pan` -1..1 and FL's
-        slide/porta/color fields. Feed them to `piano_roll_add_notes`. Returns ok=False on errors.
+        slide/porta/color fields. To add them live, select only supported note fields, use
+        the explicit bar fields, and convert FSC pan (-1..1) to native note pan (0..1).
+        FSC fine pitch, release and modulation use file-format units, not live values.
+        Returns ok=False on errors.
         """
         from .. import fsc_scores
 

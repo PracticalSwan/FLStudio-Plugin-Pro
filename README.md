@@ -2,7 +2,7 @@
 
 Open-source MCP integration for agent-driven music production in FL Studio.
 
-**Status:** Batches 01–03 representative qualification, including Batch 03 corrective acceptance through the updated ChatGPT connector, passed on one Windows installation. The additional final-candidate Codex Desktop adversarial test is deferred. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for acceptance evidence and operating limitations.
+**Status:** Batches 01–03 representative qualification, including Batch 03 corrective acceptance through the updated ChatGPT connector, passed on one Windows installation. The additional final-candidate Codex Desktop adversarial test is deferred. Batch 04 has a partial native API qualification checkpoint; see [Batch 04](docs/BATCH04.md) for the verified scope and blocker. Not a supported release. Protocol 3 development requires matching server, MIDI controller and Piano Roll scripts; do not mix installations. See [Batch 02 qualification](docs/BATCH02.md) for acceptance evidence and operating limitations.
 
 The local qualification build is `1.0.0+batch02.4`. Build or install it from this checkout and install the FL scripts from the same build.
 

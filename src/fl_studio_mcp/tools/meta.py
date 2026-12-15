@@ -390,7 +390,7 @@ def register(
 
         Use to inspect which toolsets or compact domain routers are active before changing
         the exposed surface. Use `fl_search_tools` to find specific action names and parameter
-        lists across the full 253-tool catalog, or `fl_enable_toolsets` to load/unload groups
+        lists across the full 255-tool catalog, or `fl_enable_toolsets` to load/unload groups
         dynamically at runtime.
 
         Read-only; runs locally in memory with no FL Studio connection required and never
