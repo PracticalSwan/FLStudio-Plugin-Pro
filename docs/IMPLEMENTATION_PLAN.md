@@ -1,6 +1,6 @@
 # Sequential implementation plan
 
-**Status: Batch 01 qualified; Batch 02 authorized and in progress.** Later batches require separate owner authorization. Specification: REQUIREMENTS.md; architecture: ARCHITECTURE.md; test protocol: VERIFICATION.md. This is an outcome-level roadmap, not a file-level patch plan: the upstream baseline is pinned and imported; consult BASELINE.md and current local status. Derive exact files, interfaces, commands and expected test outputs from the real source at each batch start.
+**Status: Batches 01–02 representative qualification accepted with documented restrictions. Batch 03 awaits separate authorization.** Later batches require separate owner authorization. Specification: REQUIREMENTS.md; architecture: ARCHITECTURE.md; test protocol: VERIFICATION.md. This is an outcome-level roadmap, not a file-level patch plan: the upstream baseline is pinned and imported; consult BASELINE.md and current local status. Derive exact files, interfaces, commands and expected test outputs from the real source at each batch start.
 
 ## Gate procedure (applies to every batch)
 1. Verify workspace/Git state, current status and owner authorization. Confirm prerequisites and relevant version/edition/client capabilities.
@@ -41,7 +41,7 @@
 - [ ] Verify shared file-RPC/MIDI design, atomic request publication, IDs, per-instance locks, response correlation, timeout/cancellation handling, startup version handshake, stale-response rejection and project identity. Use existing mechanism where adequate; no daemon unless proven necessary.
 - [ ] Introduce minimal correctness/safety checks: strict types/ranges, fresh identities, protected original media, no secrets or arbitrary eval. Confirm read/mutation annotations and concise discovery.
 - [ ] Test actual Codex and Claude stdio connections (or record blocked client qualification); concurrent clients, reconnect/restart, malformed inputs, rapid requests, target switches, failed operations and non-idempotent retries.
-**Gate:** actual local client sessions and repeatable state changes; no cross-client collisions or false successes; prior baseline passes.
+**Gate:** actual local client sessions and repeatable state changes; no cross-client collisions or false successes in the qualified workflows; prior baseline passes. **Disposition (2026-12-15):** accepted for the restricted representative scope on candidate `1.0.0+batch02.3`, with prior actual Codex Desktop evidence, final-candidate Claude/native evidence and exact-code CI. The additional Desktop adversarial retest is deferred at the owner's direction because of usage limits. See [Batch 02 qualification](BATCH02.md) for restrictions and deferred checks. This is not final release qualification.
 
 ## Batch 03 — Secure MCP Tunnel
 - [ ] Verify official current OpenAI tunnel-client installation, account/workspace eligibility and private personal-plugin configuration. Provision a new dedicated FL Studio Plugin Pro tunnel, separate from CodexPro Full. Use independent official connection identity, protected credentials, configuration and lifecycle. Do not reuse, alter or restart the CodexPro Full tunnel. Use official stdio forwarding; no alternate remote endpoint or public listener.
