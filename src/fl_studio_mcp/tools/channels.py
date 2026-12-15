@@ -314,11 +314,11 @@ def register(tools: ToolRegistrar) -> None:
     def channel_get_step_params(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         step: Annotated[
             int,
-            Field(description="0-based 16th-note step index within the currently selected pattern (0..511)."),
+            Field(strict=True, ge=0, description="0-based 16th-note step index within the currently selected pattern (0..511)."),
         ],
     ) -> dict[str, Any]:
         """Read Graph Editor per-step parameters (velocity, pitch, pan, shift, repeat) for one step.
@@ -333,11 +333,11 @@ def register(tools: ToolRegistrar) -> None:
     def channel_set_step_param(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         step: Annotated[
             int,
-            Field(description="0-based 16th-note step index in the currently selected pattern."),
+            Field(strict=True, ge=0, description="0-based 16th-note step index in the currently selected pattern."),
         ],
         param: Annotated[
             Literal["pitch", "velocity", "release", "pan", "mod_x", "mod_y", "fine_pitch", "shift", "repeat"],
@@ -345,7 +345,7 @@ def register(tools: ToolRegistrar) -> None:
         ],
         value: Annotated[
             int,
-            Field(description="Integer value for `param` (0..127 for velocity/pitch/pan/mod; 0..240 for fine_pitch; 0..PPQ/4 for shift; 0..14 for repeat rolls)."),
+            Field(strict=True, ge=0, description="Integer value for `param` (0..127 for velocity/pitch/pan/mod; 0..240 for fine_pitch; 0..PPQ/4 for shift; 0..14 for repeat rolls)."),
         ],
     ) -> dict[str, Any]:
         """Set a Graph Editor parameter (velocity, pitch, pan, shift, or hi-hat repeat) on one sequencer step.
@@ -360,11 +360,11 @@ def register(tools: ToolRegistrar) -> None:
     def channel_fill_steps(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         interval: Annotated[
             int,
-            Field(description="Step interval between hits (1..512): e.g. 2 = every 8th note, 4 = four-on-the-floor quarter notes."),
+            Field(strict=True, ge=0, description="Step interval between hits (1..512): e.g. 2 = every 8th note, 4 = four-on-the-floor quarter notes."),
         ],
     ) -> dict[str, Any]:
         """Replace a channel's step sequence in the current pattern with evenly spaced hits every N steps.
@@ -380,11 +380,11 @@ def register(tools: ToolRegistrar) -> None:
     def channel_get_grid_bit(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         position: Annotated[
             int,
-            Field(description="0-based 16th-note step position within the currently selected pattern."),
+            Field(strict=True, ge=0, description="0-based 16th-note step position within the currently selected pattern."),
         ],
     ) -> dict[str, Any]:
         """Check whether a single 0-based step-sequencer slot is active on a channel in the current pattern.
@@ -399,15 +399,15 @@ def register(tools: ToolRegistrar) -> None:
     def channel_set_grid_bit(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         position: Annotated[
             int,
-            Field(description="0-based 16th-note step position in the currently selected pattern."),
+            Field(strict=True, ge=0, description="0-based 16th-note step position in the currently selected pattern."),
         ],
         value: Annotated[
             bool,
-            Field(description="True to activate the step hit, False to clear it."),
+            Field(strict=True, description="True to activate the step hit, False to clear it."),
         ],
     ) -> dict[str, Any]:
         """Enable or clear a single 0-based step-sequencer hit on a channel in the active pattern.
@@ -422,11 +422,11 @@ def register(tools: ToolRegistrar) -> None:
     def channel_get_step_sequence(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         pattern: Annotated[
             int | None,
-            Field(description="Optional 1-based pattern index to inspect; omit/None to read the currently selected pattern."),
+            Field(strict=True, ge=1, description="Optional 1-based pattern index to inspect; omit/None to read the currently selected pattern."),
         ] = None,
     ) -> dict[str, Any]:
         """Read the full 0/1 step-sequencer array, step length, and 1-based pattern index for a channel.
@@ -441,15 +441,15 @@ def register(tools: ToolRegistrar) -> None:
     def channel_set_step_sequence(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         steps: Annotated[
-            list[int],
-            Field(description="Ordered list of 0 (off) and 1 (on) step flags starting from step 0 (e.g. 16 values for one 4/4 bar)."),
+            list[Annotated[int, Field(strict=True, ge=0, le=1)]],
+            Field(min_length=1, max_length=512, description="Ordered list of 0 (off) and 1 (on) step flags starting from step 0 (e.g. 16 values for one 4/4 bar)."),
         ],
         pattern: Annotated[
             int | None,
-            Field(description="Optional 1-based pattern index to switch to before writing; omit/None to write into the currently selected pattern."),
+            Field(strict=True, ge=1, description="Optional 1-based pattern index to switch to before writing; omit/None to write into the currently selected pattern."),
         ] = None,
     ) -> dict[str, Any]:
         """Overwrite a channel's step-sequencer grid from step 0 using a list of 0/1 values.
@@ -465,18 +465,18 @@ def register(tools: ToolRegistrar) -> None:
     def channel_clear_step_sequence(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
         ],
         pattern: Annotated[
             int | None,
-            Field(description="Optional 1-based pattern index to clear; omit/None to clear in the currently selected pattern."),
+            Field(strict=True, ge=1, description="Optional 1-based pattern index to clear; omit/None to clear in the currently selected pattern."),
         ] = None,
     ) -> dict[str, Any]:
         """Clear every step-sequencer hit on one channel in the active or specified pattern.
 
         Use before replacing a rhythm with a shorter sequence; use `piano_roll_clear` to
         remove Piano Roll notes on a channel, or `pattern_clear` to wipe all channels in a
-        pattern. Undoable via `project_undo`; raises if `index` or `pattern` is invalid.
+        pattern. Raises if `index` or `pattern` is invalid.
         """
         return get_client().call("channels.clearStepSequence", index=index, pattern=pattern)
 
@@ -484,13 +484,12 @@ def register(tools: ToolRegistrar) -> None:
     def channel_quick_quantize(
         index: Annotated[
             int,
-            Field(description="0-based global Channel Rack index whose current-pattern notes will be quantized."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index whose current-pattern notes will be quantized."),
         ],
     ) -> dict[str, Any]:
-        """Select a channel and snap its current-pattern note start times using FL Studio's Quick Quantize.
+        """Request native Quick Quantize (restricted pending verifiable note readback).
 
-        Use for instant native grid alignment without opening the Piano Roll; use
-        `piano_roll_quantize` when you need a specific grid subdivision (e.g. 1/16, 1/8T)
-        or partial quantization strength. Undoable with `project_undo`.
+        Use `piano_roll_quantize` for an explicit, score-verified operation instead.
+        The controller cannot independently read back note starts for this shortcut.
         """
         return get_client().call("channels.quickQuantize", index=index)

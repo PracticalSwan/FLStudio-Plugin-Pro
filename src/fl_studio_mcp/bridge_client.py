@@ -68,6 +68,14 @@ _RECOVERY_READS = frozenset({
     "arrangement.current", "arrangement.selectionStatus", "arrangement.playTime",
     "ui.focusedWindow",
 })
+# These operations depend on dynamic native target checks and readback added
+# in Batch 04. An older loaded controller must not silently accept them.
+_NATIVE_VALIDATION_ACTIONS = frozenset({
+    "channels.setStepParam", "channels.setGridBit", "channels.fillEachNSteps",
+    "channels.setStepSequence", "channels.clearStepSequence", "channels.quickQuantize",
+    "channels.routeToMixer", "mixer.linkChannelToTrack", "arrangement.setSelection", "arrangement.clearSelection",
+    "channels.getStepSequence",
+})
 _UNRESOLVED_STATES = ("unknown", "partial")
 _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
 _PIANO_ROLL_ACTION = "pianoroll.callback"
@@ -268,6 +276,66 @@ def _mutation_input_error(action, p):
             key = "index" if action == "channels.setName" else "track"
             if type(p.get(key)) is not int or p[key] < (1 if action == "playlist.setTrackName" else 0):
                 return "Expected an explicit integer target index"
+    if action in ("channels.getStepParams", "channels.setStepParam", "channels.fillEachNSteps",
+                  "channels.getGridBit", "channels.setGridBit", "channels.getStepSequence",
+                  "channels.setStepSequence", "channels.clearStepSequence", "channels.quickQuantize"):
+        if type(p.get("index")) is not int or not 0 <= p["index"] <= 2**31 - 1:
+            return "Expected a nonnegative integer channel index"
+        allowed = {
+            "channels.getStepParams": {"index", "step"},
+            "channels.setStepParam": {"index", "step", "param", "value"},
+            "channels.fillEachNSteps": {"index", "interval"},
+            "channels.getGridBit": {"index", "position"},
+            "channels.setGridBit": {"index", "position", "value"},
+            "channels.getStepSequence": {"index", "pattern"},
+            "channels.setStepSequence": {"index", "pattern", "steps"},
+            "channels.clearStepSequence": {"index", "pattern"},
+            "channels.quickQuantize": {"index"},
+        }
+        if set(p) - allowed[action]:
+            return "Unexpected step operation argument"
+        pattern = p.get("pattern")
+        if pattern is not None and (type(pattern) is not int or not 1 <= pattern <= 2**31 - 1):
+            return "Expected a positive integer pattern index"
+        if action in ("channels.getStepParams", "channels.setStepParam", "channels.getGridBit", "channels.setGridBit"):
+            key = "step" if action.endswith("StepParam") or action.endswith("StepParams") else "position"
+            if type(p.get(key)) is not int or not 0 <= p[key] < 512:
+                return "Expected integer step index 0..511"
+        if action == "channels.setGridBit" and type(p.get("value")) is not bool:
+            return "Expected an explicit Boolean grid value"
+        if action == "channels.fillEachNSteps":
+            if type(p.get("interval")) is not int or not 1 <= p["interval"] <= 512:
+                return "Expected integer interval 1..512"
+        if action == "channels.setStepSequence":
+            steps = p.get("steps")
+            if (not isinstance(steps, list) or not 1 <= len(steps) <= 512
+                    or any(type(v) is not int or v not in (0, 1) for v in steps)):
+                return "Expected 1..512 binary integer step values"
+        if action == "channels.setStepParam":
+            limits = {"pitch": 127, "velocity": 127, "release": 127, "pan": 127,
+                      "mod_x": 127, "mod_y": 127, "fine_pitch": 240, "repeat": 14,
+                      "shift": 32767 // 4}
+            key = p.get("param")
+            value = p.get("value")
+            if (not isinstance(key, str) or key not in limits or type(value) is not int
+                    or not 0 <= value <= limits[key]):
+                return "Invalid step parameter or integer value"
+    if action == "arrangement.setSelection":
+        if "start_tick" in p or "end_tick" in p:
+            start, end = p.get("start_tick"), p.get("end_tick")
+            if (set(p) != {"start_tick", "end_tick"} or type(start) is not int
+                    or type(end) is not int or not 0 <= start < end <= 2**31 - 1):
+                return "Expected one explicit integer tick range"
+        else:
+            start, end = p.get("start_bar"), p.get("end_bar")
+            if (set(p) != {"start_bar", "end_bar"} or type(start) not in (int, float)
+                    or type(end) not in (int, float) or not 1 <= start < end <= 2**31 - 1):
+                return "Expected one finite increasing 1-based bar range"
+    if action == "mixer.linkChannelToTrack":
+        if any(type(p.get(key)) is not int or not 0 <= p[key] <= 2**31 - 1 for key in ("channel", "track")):
+            return "Expected explicit nonnegative integer channel and mixer track"
+        if type(p.get("select", False)) is not bool or not isinstance(p.get("mode", "replace"), str):
+            return "Invalid mixer link arguments"
     if action == "channels.routeToMixer":
         if any(type(p.get(key)) is not int or p[key] < 0 for key in ("index", "mixer_track")):
             return "Expected explicit nonnegative integer channel and mixer track indices"
@@ -810,6 +878,11 @@ class BridgeClient:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
                 identity = heartbeat["identity"]
+                if (any(name in _NATIVE_VALIDATION_ACTIONS for name in actions)
+                        and (type(heartbeat.get("native_validation_revision")) is not int
+                             or heartbeat["native_validation_revision"] != 1)):
+                    raise RPCError(action, "Reload the matching Batch 04 native controller before this operation",
+                                   status="rejected")
                 policy = _remote_policy.get()
                 if policy is not None and action != "meta.ping" and identity != policy[1]:
                     raise RPCError(action, "Remote target is not the operator-selected generation")

@@ -1520,11 +1520,11 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
     def mixer_link_to_channel(
         channel: Annotated[
             int,
-            Field(description="0-based global Channel Rack index to link to `track`."),
+            Field(strict=True, ge=0, description="0-based global Channel Rack index to link to `track`."),
         ],
         track: Annotated[
             int,
-            Field(description="Destination Mixer track index (0 = Master, 1..N = insert tracks)."),
+            Field(strict=True, ge=0, description="Destination Mixer track index (0 = Master, 1..N = insert tracks)."),
         ],
         mode: Annotated[
             str,

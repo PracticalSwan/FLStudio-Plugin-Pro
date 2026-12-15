@@ -195,7 +195,20 @@ CASES = [
 
 
 @pytest.mark.parametrize("action,params", CASES, ids=[c[0] for c in CASES])
-def test_handler_runs_without_error(action, params):
+def test_handler_runs_without_error(monkeypatch, action, params):
+    # Stub modules have no real project. Supply a valid target for arity checks.
+    if action.startswith("channels."):
+        monkeypatch.setattr(bridge.channels, "channelCount", lambda *args: 1)
+        monkeypatch.setattr(bridge.patterns, "patternNumber", lambda: 1)
+        monkeypatch.setattr(bridge.patterns, "getPatternLength", lambda _: 16)
+    if action == "channels.quickQuantize":
+        # No native write is permitted without authoritative score readback.
+        quantize = Mock()
+        monkeypatch.setattr(bridge.channels, "quickQuantize", quantize)
+        result = bridge._action_response({"action": action, "params": params})
+        assert result["ok"] is False and result["status"] == "rejected"
+        quantize.assert_not_called()
+        return
     # Test scheduler handlers with stubs independently of the live privacy gate.
     result = bridge._HANDLERS[action](params) if action.startswith("automation.") else bridge._execute(action, params)
     assert isinstance(result, dict)
@@ -578,6 +591,8 @@ def test_mixer_handlers_reject_tracks_beyond_this_projects_inserts(monkeypatch):
         with pytest.raises(ValueError, match="1-16 are the inserts"):
             bridge._HANDLERS[action](params)
     assert calls == []  # FL would have clamped 101 to 16 silently
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 1)
+    monkeypatch.setattr(bridge.channels, "getTargetFxTrack", lambda *_: 16)
     bridge._HANDLERS["channels.routeToMixer"]({"index": 0, "mixer_track": 16})
     assert calls == [(0, 16, True)]
 
@@ -956,7 +971,14 @@ def test_project_snapshot_reports_active_default_named_inserts(monkeypatch):
 def test_wave2_api_gates(monkeypatch, action, module, attribute):
     monkeypatch.delattr(module, attribute, raising=False)
     monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 2)
-    r = bridge._execute(action, {"index": 1, "track": 0, "band": 0, "bandwidth": .5})
+    args = {"index": 1, "track": 0, "band": 0, "bandwidth": .5}
+    if action == "channels.getStepParams":
+        args = {"index": 1, "step": 0}
+    elif action == "channels.setStepParam":
+        args = {"index": 1, "step": 0, "param": "velocity", "value": 75}
+    elif action == "channels.fillEachNSteps":
+        args = {"index": 1, "interval": 4}
+    r = bridge._execute(action, args)
     assert r["ok"] is False and r["hint"]
 
 
@@ -1633,4 +1655,93 @@ def test_other_confirmed_raw_mutation_input_gaps(monkeypatch,action,params):
     monkeypatch.setattr(bridge,"_check_slot",lambda *_:0)
     result=bridge._action_response({"action":action,"params":params})
     assert result["ok"] is False and result["status"]=="rejected"
+    setter.assert_not_called()
+
+
+@pytest.mark.parametrize("action,params", [
+    ("channels.setGridBit", {"index": 0, "position": 16, "value": True}),
+    ("channels.setStepSequence", {"index": 0, "pattern": 2, "steps": [1] * 17}),
+    ("channels.setStepSequence", {"index": 0, "pattern": 2, "steps": [1, "false"]}),
+    ("channels.clearStepSequence", {"index": 0, "pattern": True}),
+    ("channels.setStepParam", {"index": 0, "step": 1, "param": "shift", "value": 25}),
+])
+def test_batch04_native_preflight_rejects_before_selection_or_write(monkeypatch, action, params):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 1)
+    monkeypatch.setattr(bridge.patterns, "patternNumber", lambda: 1)
+    monkeypatch.setattr(bridge.patterns, "getPatternLength", lambda _: 16)
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 96)
+    select, grid, param = Mock(), Mock(), Mock()
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", select)
+    monkeypatch.setattr(bridge.channels, "setGridBit", grid)
+    monkeypatch.setattr(bridge.channels, "setStepParameterByIndex", param, raising=False)
+    result = bridge._action_response({"action": action, "params": params})
+    assert result["ok"] is False and result["status"] == "rejected"
+    select.assert_not_called()
+    grid.assert_not_called()
+    param.assert_not_called()
+
+
+def test_batch04_native_grid_mismatch_is_unknown(monkeypatch):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 1)
+    monkeypatch.setattr(bridge.patterns, "patternNumber", lambda: 1)
+    monkeypatch.setattr(bridge.patterns, "getPatternLength", lambda _: 16)
+    monkeypatch.setattr(bridge.channels, "getGridBit", lambda *args: 0)
+    monkeypatch.setattr(bridge.channels, "setGridBit", Mock())
+    result = bridge._execute("channels.setStepSequence", {"index": 0, "steps": [1, 0]})
+    assert result["ok"] is False and result["status"] == "unknown"
+
+
+def test_batch04_native_selection_rejects_converted_overflow(monkeypatch):
+    setter = Mock()
+    monkeypatch.setattr(bridge.arrangement, "selectionSet", setter, raising=False)
+    monkeypatch.setattr(bridge.general, "getRecPPB", lambda: 384)
+    result = bridge._action_response({"action": "arrangement.setSelection",
+                                      "params": {"start_bar": 1, "end_bar": 2147483647}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    setter.assert_not_called()
+
+
+def test_batch04_native_grid_preserves_other_channels_and_patterns(monkeypatch):
+    current = [1]
+    grids = {(p, c): [0, 0, 1, 0] for p in (1, 2) for c in (0, 1)}
+    before = {k: v[:] for k, v in grids.items()}
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 2)
+    monkeypatch.setattr(bridge.patterns, "patternNumber", lambda: current[0])
+    monkeypatch.setattr(bridge.patterns, "getPatternLength", lambda _: 4)
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", lambda p: current.__setitem__(0, p))
+    monkeypatch.setattr(bridge.channels, "getGridBit", lambda i, s, g: grids[current[0], i][s])
+    monkeypatch.setattr(bridge.channels, "setGridBit", lambda i, s, v, g: grids[current[0], i].__setitem__(s, v))
+    result = bridge._execute("channels.setStepSequence", {"index": 1, "pattern": 2, "steps": [1, 1]})
+    assert result["verified"] and result["steps"] == [1, 1, 1, 0]
+    assert current == [1]
+    assert all(grids[k] == v for k, v in before.items() if k != (2, 1))
+
+
+def test_batch04_native_duplicate_channel_names_reject_guard(monkeypatch):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 2)
+    monkeypatch.setattr(bridge.channels, "getChannelName", lambda *_: "duplicate")
+    setter = Mock()
+    monkeypatch.setattr(bridge.channels, "setTargetFxTrack", setter)
+    result = bridge._action_response({"action": "channels.routeToMixer",
+                                      "params": {"index": 0, "mixer_track": 1, "expected_name": "duplicate"}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    setter.assert_not_called()
+
+
+def test_batch04_mixer_link_requires_native_readback(monkeypatch):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda global_index=False: 3 if global_index else 2)
+    monkeypatch.setattr(bridge.channels, "getChannelIndex", lambda i: [1, 0][i])
+    monkeypatch.setattr(bridge.channels, "getTargetFxTrack", lambda *_: 0)
+    setter = Mock()
+    monkeypatch.setattr(bridge.mixer, "linkChannelToTrack", setter, raising=False)
+    assert bridge._action_response({"action": "mixer.linkChannelToTrack",
+                                    "params": {"channel": True, "track": 1}})["status"] == "rejected"
+    setter.assert_not_called()
+    result = bridge._execute("mixer.linkChannelToTrack", {"channel": 1, "track": 1})
+    assert result["ok"] is False and result["status"] == "unknown"
+    setter.assert_called_once_with(0, 1, False)
+    setter.reset_mock()
+    result = bridge._action_response({"action": "mixer.linkChannelToTrack",
+                                      "params": {"channel": 2, "track": 1}})
+    assert result["status"] == "rejected"
     setter.assert_not_called()

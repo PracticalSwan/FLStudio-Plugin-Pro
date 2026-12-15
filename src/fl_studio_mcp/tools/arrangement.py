@@ -62,11 +62,11 @@ def register(tools: ToolRegistrar) -> None:
     def arrangement_set_selection(
         start_bar: Annotated[
             float,
-            Field(description="1-based inclusive start bar on the Playlist timeline (e.g. 1.0 = beginning of bar 1, 9.0 = bar 9)."),
+            Field(strict=True, ge=1, le=2_147_483_647, description="1-based inclusive start bar on the Playlist timeline (e.g. 1.0 = beginning of bar 1, 9.0 = bar 9)."),
         ],
         end_bar: Annotated[
             float,
-            Field(description="1-based exclusive end bar on the Playlist timeline (must be greater than `start_bar`, e.g. 17.0 selects bars 9–16)."),
+            Field(strict=True, ge=1, le=2_147_483_647, description="1-based exclusive end bar on the Playlist timeline (must be greater than `start_bar`, e.g. 17.0 selects bars 9–16)."),
         ],
     ) -> dict[str, Any]:
         """Select a 1-based bar range `[start_bar, end_bar)` on FL Studio's Playlist timeline.
@@ -89,24 +89,22 @@ def register(tools: ToolRegistrar) -> None:
 
     @tools.read("Current Arrangement")
     def arrangement_current() -> dict[str, Any]:
-        """Read the active Playlist arrangement index and display name in FL Studio.
+        """Report whether native arrangement identity is available.
 
-        Use in multi-arrangement projects to verify which arrangement is open before
-        diagnosing, marking, or seeking; FL Studio's public scripting API cannot enumerate
-        or switch inactive arrangements (use `project_inspect_flp` offline on a saved `.flp`
-        to list all arrangements). Read-only.
+        The public scripting API does not expose the active arrangement index/name.
+        Use the FL Studio UI to verify it, or inspect a saved FLP offline.
         """
-        return get_client().call("arrangement.current")
+        result = get_client().call("arrangement.current")
+        return {**result, "index": None, "name": None, "verified": False}
 
     @tools.read("List Arrangements")
     def arrangement_list() -> dict[str, Any]:
-        """Return the current arrangement status placeholder (FL's live scripting API cannot enumerate arrangements).
+        """Report the native limitation: live arrangement enumeration is unavailable.
 
-        Hidden from default toolsets (`unsupported` preset only); use `arrangement_current`
-        for live state or `project_inspect_flp` on a saved `.flp` file to inspect all
-        arrangements offline.
+        Hidden from default toolsets; use project_inspect_flp on a saved FLP.
         """
-        return get_client().call("arrangement.list")
+        result = get_client().call("arrangement.list")
+        return {**result, "arrangements": None, "verified": False}
 
     @tools.write("Select Arrangement", idempotent=True)
     def arrangement_select(

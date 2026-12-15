@@ -22,6 +22,8 @@ Supported actions:
 
 import flpianoroll as flp
 import json
+from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
 import os
 import random
 import time
@@ -36,7 +38,7 @@ def _script_dir():
 
 REQUEST = os.path.join(_script_dir(), "fLMCP_request.json")
 STATE = os.path.join(_script_dir(), "fLMCP_state.json")
-MUTATION_PROTOCOL = 1
+MUTATION_PROTOCOL = 2
 PIANO_ROLL_BUILD = "1.0.0+batch02.4"
 
 
@@ -108,43 +110,74 @@ def _clear():
         raise RuntimeError("Piano Roll clear did not produce an empty score")
 
 
+_MAX_TICK = 2**31 - 1
+_MAX_NOTES = 50_000
+_NOTE_ATTRS = ("number", "time", "length", "velocity", "pan", "release", "color",
+               "fcut", "fres", "pitchofs", "selected", "muted", "slide", "porta",
+               "group", "repeats")
+
+
+def _tick(value, *, positive=False):
+    if type(value) not in (int, float) or not 0 <= value <= _MAX_TICK:
+        raise ValueError("Native tick value outside supported range")
+    result = round(value)
+    if positive and result < 1:
+        raise ValueError("Duration or grid rounds below one native tick")
+    return result
+
+
+def _note_bounds(start, length):
+    _tick(start)
+    _tick(length, positive=True)
+    _tick(start + length)
+
+
+def _fingerprint(note):
+    return tuple(getattr(note, key, None) for key in _NOTE_ATTRS)
+
+
+def _score_fingerprints():
+    if not 0 <= flp.score.noteCount <= _MAX_NOTES:
+        raise ValueError("Score exceeds the verified note-count limit")
+    return Counter(_fingerprint(flp.score.getNote(i)) for i in range(flp.score.noteCount))
+
+
 def _build_notes(req):
     ppq = flp.score.PPQ
+    incoming = req.get("notes", [])
+    if not isinstance(incoming, list) or len(incoming) > _MAX_NOTES:
+        raise ValueError("Invalid or oversized native note array")
     notes = []
-    for d in req.get("notes", []):
+    for d in incoming:
+        start = _tick(ppq * _quarters(d, "time", d.get("offset", 0)))
+        length = _tick(ppq * _quarters(d, "duration", 1), positive=True)
+        _note_bounds(start, length)
         n = flp.Note()
-        n.number = max(0, min(127, int(d["midi"])))
+        if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
+            raise ValueError("Expected integer MIDI pitch 0..127")
+        n.number = d["midi"]
         n.velocity = 0.8
-        n.time = max(0, round(ppq * _quarters(d, "time", d.get("offset", 0))))
-        n.length = max(1, round(ppq * _quarters(d, "duration", 1)))
+        n.time, n.length = start, length
         _native_fields(n, d)
         notes.append(n)
     return notes
 
 
-def _add_notes(req):
-    notes = _build_notes(req)
-    expected_count = flp.score.noteCount + len(notes)
-    for note in notes:
-        flp.score.addNote(note)
-    if flp.score.noteCount != expected_count:
-        raise RuntimeError("Piano Roll note count did not increase by the requested amount")
-    return len(notes)
-
-
-def _import_notes(req):
-    notes = _build_notes(req)
+def _insert_notes(notes, clear_first=False):
     score = flp.score
-    before_count = score.noteCount
-    clear_first = req.get("clear_first")
-    original = [score.getNote(i).clone() for i in range(before_count)] if clear_first else []
+    before = _score_fingerprints()
+    original = [score.getNote(i).clone() for i in range(score.noteCount)] if clear_first else []
+    if len(notes) + (0 if clear_first else score.noteCount) > _MAX_NOTES:
+        raise ValueError("Resulting score exceeds the note-count limit")
+    additions = Counter(_fingerprint(note) for note in notes)
     try:
         if clear_first:
             _clear()
         for note in notes:
             score.addNote(note)
-        if score.noteCount != (0 if clear_first else before_count) + len(notes):
-            raise RuntimeError("Piano Roll import produced an unexpected note count")
+        expected = additions if clear_first else before + additions
+        if _score_fingerprints() != expected:
+            raise RuntimeError("Piano Roll insertion readback differs from requested content")
     except Exception as exc:
         try:
             if clear_first:
@@ -152,98 +185,206 @@ def _import_notes(req):
                 for note in original:
                     score.addNote(note)
             else:
-                while score.noteCount > before_count:
-                    score.deleteNote(score.noteCount - 1)
+                # Never infer inserted identities from their trailing indices.
+                current = _score_fingerprints()
+                extras = current - before
+                if before - current or extras - additions:
+                    raise RuntimeError("Cannot identify added content independently")
+                for i in range(score.noteCount - 1, -1, -1):
+                    key = _fingerprint(score.getNote(i))
+                    if extras[key]:
+                        score.deleteNote(i)
+                        extras[key] -= 1
+            if _score_fingerprints() != before:
+                raise RuntimeError("Original note content could not be verified")
         except Exception as rollback:
-            raise RuntimeError(f"MIDI import failed ({exc}); restoring original notes failed ({rollback}).") from exc
+            raise RuntimeError(f"MIDI import failed ({exc}); rollback unverified ({rollback}).") from exc
         outcome = "restored" if clear_first else "preserved"
         raise RuntimeError(f"MIDI import failed ({exc}); original notes {outcome}.") from exc
-    return {"applied_count": len(notes)}
+    return len(notes)
+
+
+def _add_notes(req):
+    return _insert_notes(_build_notes(req))
+
+
+def _import_notes(req):
+    return {"applied_count": _insert_notes(_build_notes(req), req.get("clear_first", False))}
 
 
 def _add_chord(req):
     ppq = flp.score.PPQ
-    base_time = round(ppq * _quarters(req, "time"))
+    base_time = _tick(ppq * _quarters(req, "time"))
     base_dur = _quarters(req, "duration", 1)
-    added = 0
-    for d in req.get("notes", []):
+    incoming = req.get("notes", [])
+    if not isinstance(incoming, list) or len(incoming) > _MAX_NOTES:
+        raise ValueError("Invalid or oversized native note array")
+    notes = []
+    for d in incoming:
         n = flp.Note()
-        n.number = max(0, min(127, int(d["midi"])))
+        if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
+            raise ValueError("Expected integer MIDI pitch 0..127")
+        n.number = d["midi"]
         n.velocity = 0.8
-        n.time = base_time + int(ppq * float(d.get("offset", 0)))
-        n.length = max(1, round(ppq * _quarters(d, "duration", base_dur)))
+        start = base_time + int(ppq * float(d.get("offset", 0)))
+        length = _tick(ppq * _quarters(d, "duration", base_dur), positive=True)
+        _note_bounds(start, length)
+        n.time, n.length = start, length
         _native_fields(n, req)
         _native_fields(n, d)
-        flp.score.addNote(n)
-        added += 1
-    return added
+        notes.append(n)
+    return _insert_notes(notes)
+
+
+def _match_positions(descriptors):
+    ppq = flp.score.PPQ
+    criteria = []
+    if not isinstance(descriptors, list) or len(descriptors) > _MAX_NOTES:
+        raise ValueError("Invalid note target array")
+    for d in descriptors:
+        if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
+            raise ValueError("Expected integer MIDI pitch 0..127")
+        if sum(key in d for key in ("time_ticks", "time_bars", "time")) != 1:
+            raise ValueError("Supply exactly one note start representation")
+        if "time_ticks" in d:
+            if type(d["time_ticks"]) is not int:
+                raise ValueError("Expected exact integer start tick")
+            tick = _tick(d["time_ticks"])
+        else:
+            tick = _tick(ppq * _quarters(d, "time"))
+        tolerance = d.get("tolerance_ticks", 0)
+        multiple = d.get("allow_multiple", False)
+        length, color = d.get("duration_ticks"), d.get("color")
+        if type(tolerance) is not int or not 0 <= tolerance <= ppq // 16:
+            raise ValueError("Invalid explicit matching tolerance")
+        if type(multiple) is not bool:
+            raise ValueError("Expected Boolean allow_multiple")
+        if length is not None and (type(length) is not int or not 1 <= length <= _MAX_TICK):
+            raise ValueError("Invalid exact note duration")
+        if color is not None and (type(color) is not int or not 0 <= color <= 15):
+            raise ValueError("Invalid note color")
+        criteria.append((d["midi"], tick, tolerance, multiple, length, color))
+    return criteria
+
+
+def _matched_indices(notes, criteria):
+    # Index by pitch/time, so a large explicit target list does not require
+    # scanning the entire score once for every descriptor.
+    by_pitch = defaultdict(list)
+    for i, note in enumerate(notes):
+        by_pitch[note.number].append((note.time, i))
+    for rows in by_pitch.values():
+        rows.sort()
+    result = set()
+    budget = 2_000_000
+    for midi, tick, tol, multiple, length, color in set(criteria):
+        rows = by_pitch[midi]
+        lo = bisect_left(rows, (tick - tol, -1))
+        hi = bisect_right(rows, (tick + tol, len(notes)))
+        budget -= hi - lo
+        if budget < 0:
+            raise ValueError("Note matching exceeds the bounded candidate budget")
+        candidates = [i for _, i in rows[lo:hi]
+                      if (length is None or notes[i].length == length)
+                      and (color is None or notes[i].color == color)]
+        if len(candidates) > 1 and multiple is not True:
+            raise ValueError("Ambiguous note target; use allow_multiple for all matches")
+        result.update(candidates)
+    return sorted(result)
 
 
 def _delete_notes(req):
-    ppq = flp.score.PPQ
-    criteria = []
-    for d in req.get("notes", []):
-        criteria.append((int(d["midi"]), round(ppq * _quarters(d, "time"))))
-    deleted = 0
-    for i in range(flp.score.noteCount - 1, -1, -1):
-        n = flp.score.getNote(i)
-        for midi, t in criteria:
-            if n.number == midi and abs(n.time - t) <= ppq // 16:
-                flp.score.deleteNote(i)
-                deleted += 1
-                break
-    return deleted
+    criteria = _match_positions(req.get("notes", []))
+    indices = _matched_indices([flp.score.getNote(i) for i in range(flp.score.noteCount)], criteria)
+    expected = _score_fingerprints()
+    for i in indices:
+        expected[_fingerprint(flp.score.getNote(i))] -= 1
+    for i in reversed(indices):
+        flp.score.deleteNote(i)
+    if _score_fingerprints() != +expected:
+        raise RuntimeError("Piano Roll deletion content mismatch")
+    return len(indices)
+
+
+def _apply_verified_edits(targets):
+    expected = _score_fingerprints()
+    for note, desired in targets:
+        expected[_fingerprint(note)] -= 1
+        expected[_fingerprint(desired)] += 1
+    for note, desired in targets:
+        # Shrink length or move earlier first to avoid transient end overflow.
+        timing = ("length", "time") if desired.length < note.length else ("time", "length")
+        for key in timing + tuple(k for k in _NOTE_ATTRS if k not in timing):
+            if hasattr(desired, key) and getattr(note, key, None) != getattr(desired, key):
+                setattr(note, key, getattr(desired, key))
+    if _score_fingerprints() != +expected:
+        raise RuntimeError("Piano Roll transform content readback mismatch")
+    return len(targets)
 
 
 def _quantize(req):
     ppq = flp.score.PPQ
     grid_q = _quarters(req, "grid", 1)  # in quarter notes
-    grid_ticks = max(1, int(ppq * grid_q))
+    grid_ticks = _tick(ppq * grid_q, positive=True)
     strength = max(0.0, min(1.0, float(req.get("strength", 1.0))))
-    moved = 0
+    targets = []
     for i in range(flp.score.noteCount):
         n = flp.score.getNote(i)
         snapped = round(n.time / grid_ticks) * grid_ticks
         target = int(n.time + (snapped - n.time) * strength)
+        _note_bounds(target, n.length)
         if target != n.time:
-            n.time = target
-            moved += 1
-    return moved
+            desired = n.clone()
+            desired.time = target
+            targets.append((n, desired))
+    return _apply_verified_edits(targets)
 
 
 def _transpose(req):
     semis = int(req.get("semitones", 0))
+    targets = []
     for i in range(flp.score.noteCount):
         n = flp.score.getNote(i)
-        n.number = max(0, min(127, n.number + semis))
+        desired = n.clone()
+        desired.number = max(0, min(127, n.number + semis))
+        targets.append((n, desired))
+    return _apply_verified_edits(targets)
 
 
 def _humanize(req):
     ppq = flp.score.PPQ
     tj = _quarters(req, "timing_jitter", 0.05) * ppq
     vj = float(req.get("velocity_jitter", 0.1))
+    _tick(tj)
+    targets = []
     for i in range(flp.score.noteCount):
         n = flp.score.getNote(i)
-        n.time = max(0, int(n.time + random.uniform(-tj, tj)))
-        n.velocity = max(0.0, min(1.0, n.velocity + random.uniform(-vj, vj)))
+        target = max(0, int(n.time + random.uniform(-tj, tj)))
+        _note_bounds(target, n.length)
+        desired = n.clone()
+        desired.time = target
+        desired.velocity = max(0.0, min(1.0, n.velocity + random.uniform(-vj, vj)))
+        targets.append((n, desired))
+    return _apply_verified_edits(targets)
 
 
 def _duplicate(req):
     ppq = flp.score.PPQ
-    src = round(ppq * _quarters(req, "source_time"))
-    length = round(ppq * _quarters(req, "length"))
-    dest = round(ppq * _quarters(req, "dest_time"))
+    src = _tick(ppq * _quarters(req, "source_time"))
+    length = _tick(ppq * _quarters(req, "length"), positive=True)
+    dest = _tick(ppq * _quarters(req, "dest_time"))
+    _tick(src + length)
+    _tick(dest + length)
     delta = dest - src
     new_notes = []
     for i in range(flp.score.noteCount):
         n = flp.score.getNote(i)
         if src <= n.time < src + length:
             clone = n.clone()
+            _note_bounds(n.time + delta, clone.length)
             clone.time = n.time + delta
             new_notes.append(clone)
-    for n in new_notes:
-        flp.score.addNote(n)
-    return len(new_notes)
+    return _insert_notes(new_notes)
 
 
 def _edit_notes(req):
@@ -251,30 +392,45 @@ def _edit_notes(req):
     changes = req["updates"]
     ppq = flp.score.PPQ
     bar = ppq * _quarters_per_bar()
-    tol = max(1, ppq // 16)
+    start_filter = _tick(filters["start_bars"] * bar) if "start_bars" in filters else None
+    end_filter = _tick(filters["end_bars"] * bar) if "end_bars" in filters else None
+    if start_filter is not None and end_filter is not None and start_filter >= end_filter:
+        raise ValueError("Filter range collapses in native ticks")
+    delta = changes.get("time_delta_bars", 0) * bar
+    if not -_MAX_TICK <= delta <= _MAX_TICK:
+        raise ValueError("Relative timing shift outside supported native ticks")
+    delta = round(delta)
+    duration = _tick(bar * changes["duration_bars"], positive=True) if "duration_bars" in changes else None
     matches = None
     if "matches" in filters:
-        matches = [(int(m["midi"]), round(float(m["time_bars"]) * bar)) for m in filters["matches"]]
+        matches = _match_positions(filters["matches"])
     # Take references before altering times or pitches, which can affect note order.
     notes = [flp.score.getNote(i) for i in range(flp.score.noteCount)]
+    eligible = []
     for n in notes:
         if ("midi" in filters and n.number != filters["midi"]
                 or n.number < filters.get("midi_min", 0) or n.number > filters.get("midi_max", 127)
                 or "color" in filters and n.color != filters["color"]
-                or "start_bars" in filters and n.time < round(filters["start_bars"] * bar)
-                or "end_bars" in filters and n.time >= round(filters["end_bars"] * bar)
-                or matches is not None and not any(
-                    n.number == midi and abs(n.time - t) <= tol for midi, t in matches)):
+                or start_filter is not None and n.time < start_filter
+                or end_filter is not None and n.time >= end_filter):
             continue
-        _native_fields(n, changes)
+        eligible.append(n)
+    if matches is not None:
+        eligible = [eligible[i] for i in _matched_indices(eligible, matches)]
+    targets = []
+    for n in eligible:
+        start = max(0, n.time + delta)
+        length = duration if duration is not None else n.length
+        _note_bounds(start, length)
+        desired = n.clone()
+        _native_fields(desired, changes)
         if "velocity_delta" in changes:
-            n.velocity = max(0., min(1., n.velocity + changes["velocity_delta"]))
-        if "duration_bars" in changes:
-            n.length = max(1, round(bar * changes["duration_bars"]))
-        if "time_delta_bars" in changes:
-            n.time = max(0, n.time + round(bar * changes["time_delta_bars"]))
+            desired.velocity = max(0., min(1., desired.velocity + changes["velocity_delta"]))
+        desired.length, desired.time = length, start
         if "transpose" in changes:
-            n.number = max(0, min(127, n.number + changes["transpose"]))
+            desired.number = max(0, min(127, desired.number + changes["transpose"]))
+        targets.append((n, desired))
+    return _apply_verified_edits(targets)
 
 
 def _set_timeline_selection(req):
@@ -283,8 +439,10 @@ def _set_timeline_selection(req):
                 "rejected_before_execution": True,
                 "hint": "Select the range in the Piano Roll or upgrade to a build with score.setTimelineSelection."}
     bar = flp.score.PPQ * _quarters_per_bar()
-    start = round(float(req["start_bars"]) * bar)
-    end = round(float(req["end_bars"]) * bar)
+    start = _tick(float(req["start_bars"]) * bar)
+    end = _tick(float(req["end_bars"]) * bar)
+    if end < start:
+        raise ValueError("Invalid timeline range")
     try:
         flp.score.setTimelineSelection(start, end)
         observed_start, observed_end = flp.score.getTimelineSelection()
@@ -298,26 +456,28 @@ def _set_timeline_selection(req):
 
 def _dispatch(req):
     action = req.get("action", "")
+    if action != "export_only" and not 0 <= flp.score.noteCount <= _MAX_NOTES:
+        raise ValueError("Score exceeds the native edit note-count limit")
     if action == "clear":
         _clear()
     elif action == "add_notes":
-        _add_notes(req)
+        return {"applied_count": _add_notes(req)}
     elif action == "import_notes":
         return _import_notes(req)
     elif action == "add_chord":
-        _add_chord(req)
+        return {"applied_count": _add_chord(req)}
     elif action == "edit_notes":
-        _edit_notes(req)
+        return {"applied_count": _edit_notes(req)}
     elif action == "delete_notes":
-        _delete_notes(req)
+        return {"applied_count": _delete_notes(req)}
     elif action == "quantize":
-        _quantize(req)
+        return {"applied_count": _quantize(req)}
     elif action == "transpose":
-        _transpose(req)
+        return {"applied_count": _transpose(req)}
     elif action == "humanize":
-        _humanize(req)
+        return {"applied_count": _humanize(req)}
     elif action == "duplicate":
-        _duplicate(req)
+        return {"applied_count": _duplicate(req)}
     elif action == "set_timeline_selection":
         return {"timeline_selection": _set_timeline_selection(req)}
     elif action == "export_only":

@@ -244,8 +244,8 @@ def test_native_note_edits_follow_project_meter_and_preserve_neighbors(tmp_path,
         assert first[key] == clone[key] == value
     dispatch({"action": "edit_notes", "filters": {"matches": []}, "updates": {"color": 9}})
     assert notes[0].color == 15
-    # Rounded bar time within 1/16 quarter tolerance still matches.
-    dispatch({"action": "edit_notes", "filters": {"matches": [{"midi": 59, "time_bars": 1.503}]},
+    # Approximate matching is now explicit.
+    dispatch({"action": "edit_notes", "filters": {"matches": [{"midi": 59, "time_bars": 1.503, "tolerance_ticks": 6}]},
               "updates": {"color": 7}})
     assert notes[0].color == 7
     dispatch({"action": "edit_notes", "updates": {"color": 2}})
@@ -572,7 +572,7 @@ def test_native_piano_roll_rejects_wrong_process(native_piano_roll):
     file_bridge.REQUEST_FILE.write_text(json.dumps({
         "request_id": "wrong-process", "expires_at": time.time() + 3,
         "identity": {"controller": f"{os.getpid()+1}:test", "project": 0},
-        "mutation_protocol": 1, "target": {"channel": 0, "pattern": 1},
+        "mutation_protocol": file_bridge.MUTATION_PROTOCOL, "target": {"channel": 0, "pattern": 1},
         "actions": [{"action": "clear"}],
     }))
     script["apply"]()
@@ -648,7 +648,9 @@ def test_piano_roll_partial_and_target_change_block_replay(native_piano_roll, mo
 
     monkeypatch.setattr(client, "call", call)
     monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
-    actions = [{"action": "clear"}, {"action": "add_notes", "notes": [{"midi": 61}]}]
+    # Distinct operations, not the now-transactional clear+add pair.
+    actions = [{"action": "transpose", "semitones": 1},
+               {"action": "add_notes", "notes": [{"midi": 61}]}]
     native.score.fail_pitch = None if switch_after_callback else 61
     result = file_bridge.stage_and_run(actions, channel=0, pattern=1)
     expected = "unknown" if switch_after_callback else "partial"
@@ -785,3 +787,145 @@ def test_legacy_time_division_uses_sixteenth_steps_for_all_bar_operations(native
     native.score.setTimelineSelection.assert_called_once_with(288, 576)
     script["_export_state"]()
     assert file_bridge.read_state()["quarters_per_bar"] == 3
+
+
+def test_batch04_sorted_append_failure_preserves_original(native_piano_roll):
+    native, script = native_piano_roll
+    score = native.score
+    original = score.notes[0]
+    before = vars(original).copy()
+    add = score.addNote
+
+    def sorted_add(note):
+        add(note)
+        score.notes.sort(key=lambda n: n.time)
+
+    score.addNote = sorted_add
+    score.fail_pitch = 62
+    with pytest.raises(RuntimeError, match="original notes preserved"):
+        script["_import_notes"]({"notes": [{"midi": 60, "time": 0}, {"midi": 62}]})
+    assert score.notes == [original]
+    assert vars(original) == before
+
+
+@pytest.mark.parametrize("ppq", [96, 192, 480])
+def test_batch04_exact_match_preserves_adjacent_notes(native_piano_roll, ppq):
+    native, script = native_piano_roll
+    native.score.PPQ = ppq
+    native.score.notes.clear()
+    script["_add_notes"]({"notes": [{"midi": 60, "time": t / ppq, "duration": 1 / ppq}
+                                  for t in (1, 5)]})
+    script["_delete_notes"]({"notes": [{"midi": 60, "time_ticks": 1}]})
+    assert [(n.number, n.time) for n in native.score.notes] == [(60, 5)]
+
+
+def test_batch04_invalid_replacement_timing_preserves_score(native_piano_roll):
+    native, script = native_piano_roll
+    original = native.score.notes[:]
+    with pytest.raises(ValueError):
+        script["_import_notes"]({"clear_first": True, "notes": [
+            {"midi": 60, "time": 0}, {"midi": 61, "time_bars": 2147483647}]})
+    assert native.score.notes == original
+
+
+def test_batch04_receipt_rejects_zero_duration():
+    receipt = {"request_id": "current", "noteCount": 1, "notes": [{
+        "midi": 60, "time_quarters": 1, "duration_quarters": 0,
+        "time_bars": .25, "duration_bars": 0,
+    }], "errors": [], "action_count": 1, "completed_actions": 1, "ppq": 96, "applied_count": 0}
+    assert not file_bridge._valid_receipt(receipt, "current", 1)
+
+
+@pytest.mark.parametrize("ppq,tsnum,tsden", [(96, 4, 4), (192, 7, 2), (480, 3, 4)])
+def test_batch04_overlap_and_explicit_ambiguity(native_piano_roll, ppq, tsnum, tsden):
+    native, script = native_piano_roll
+    score = native.score
+    score.PPQ, score.tsnum, score.tsden = ppq, tsnum, tsden
+    score.notes.clear()
+    script["_add_notes"]({"notes": [
+        {"midi": 60, "time": 1 / ppq, "duration": 2 / ppq, "color": 3},
+        {"midi": 60, "time": 1 / ppq, "duration": 4 / ppq, "color": 4},
+        {"midi": 60, "time": 5 / ppq, "duration": 1 / ppq, "color": 4},
+    ]})
+    before = [vars(n).copy() for n in score.notes]
+    target = {"midi": 60, "time_ticks": 1}
+    with pytest.raises(ValueError, match="Ambiguous"):
+        script["_delete_notes"]({"notes": [target]})
+    with pytest.raises(ValueError, match="Ambiguous"):
+        script["_edit_notes"]({"filters": {"matches": [target]}, "updates": {"color": 2}})
+    assert [vars(n) for n in score.notes] == before
+    assert script["_edit_notes"]({"filters": {"matches": [{**target, "duration_ticks": 4}]},
+                                  "updates": {"color": 2}}) == 1
+    assert [n.color for n in score.notes] == [3, 2, 4]
+    assert script["_delete_notes"]({"notes": [{**target, "allow_multiple": True}]}) == 2
+    assert [(n.time, n.length) for n in score.notes] == [(5, 1)]
+
+
+def test_batch04_transform_readback_failure_not_success(native_piano_roll):
+    native, script = native_piano_roll
+    # Simulate an accepted native assignment that silently fails.
+    original = native.score.notes[0]
+
+    class IgnorePitch(type(original)):
+        @property
+        def number(self):
+            return 55
+
+        @number.setter
+        def number(self, value):
+            pass
+
+        def clone(self):
+            return copy.copy(original)
+
+    native.score.notes[0] = IgnorePitch()
+    native.score.notes[0].__dict__.update(vars(original))
+    with pytest.raises(RuntimeError, match="readback mismatch"):
+        script["_transpose"]({"semitones": 12})
+
+
+def test_batch04_subtick_and_end_overflow_fail_before_replace(native_piano_roll):
+    native, script = native_piano_roll
+    score = native.score
+    original = score.notes[:]
+    for note in ({"midi": 60, "time": 0, "duration": .1 / score.PPQ},
+                 {"midi": 60, "time": (2**31 - 1) / score.PPQ, "duration": 1 / score.PPQ}):
+        with pytest.raises(ValueError):
+            script["_import_notes"]({"notes": [note], "clear_first": True})
+        assert score.notes == original
+
+
+def test_batch04_generated_replacement_preflights_before_clear(native_piano_roll, monkeypatch):
+    from fl_studio_mcp import fl_windows
+    native, script = native_piano_roll
+    before = [vars(n).copy() for n in native.score.notes]
+
+    def trigger(*_, publish, **kwargs):
+        publish()
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([{"action": "clear"}, {"action": "add_notes", "notes": [
+        {"midi": 60, "time": 0}, {"midi": 62, "time_bars": 2147483647}]}],
+        channel=0, pattern=1)
+    assert not result["ok"]
+    assert result["state"]["errors"][0]["action"] == "import_notes"
+    assert [vars(n) for n in native.score.notes] == before
+    assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
+
+
+def test_batch04_legacy_score_mutation_protocol_is_rejected(native_piano_roll):
+    import time
+    native, script = native_piano_roll
+    original = list(native.score.notes)
+    file_bridge.REQUEST_FILE.write_text(json.dumps({
+        "request_id": "legacy-contract", "expires_at": time.time() + 3,
+        "identity": {"controller": f"{os.getpid()}:test", "project": 0},
+        "mutation_protocol": 1, "target": {"channel": 0, "pattern": 1},
+        "actions": [{"action": "clear"}],
+    }))
+    script["apply"]()
+    assert native.score.notes == original
+    receipt = file_bridge.read_state()
+    assert receipt["completed_actions"] == 0 and receipt["rejected_before_execution"] is True

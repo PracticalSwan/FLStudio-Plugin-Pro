@@ -266,6 +266,7 @@ def _bridge_status():
     fl_version = _safe(lambda: ui.getVersion())
     return {
         "bridge_version": BRIDGE_VERSION,
+        "native_validation_revision": 1,
         "protocol": PROTOCOL,
         "identity": _identity(),
         "project_state": _project_state,
@@ -430,6 +431,71 @@ def _mutation_input_error(action, p):
             key = "index" if action == "channels.setName" else "track"
             if type(p.get(key)) is not int or p[key] < (1 if action == "playlist.setTrackName" else 0):
                 return "Expected an explicit integer target index"
+    if action in ("channels.getStepParams", "channels.setStepParam", "channels.fillEachNSteps",
+                  "channels.getGridBit", "channels.setGridBit", "channels.getStepSequence",
+                  "channels.setStepSequence", "channels.clearStepSequence", "channels.quickQuantize"):
+        if type(p.get("index")) is not int or not 0 <= p["index"] <= 2**31 - 1:
+            return "Expected a nonnegative integer channel index"
+        allowed = {
+            "channels.getStepParams": {"index", "step"},
+            "channels.setStepParam": {"index", "step", "param", "value"},
+            "channels.fillEachNSteps": {"index", "interval"},
+            "channels.getGridBit": {"index", "position"},
+            "channels.setGridBit": {"index", "position", "value"},
+            "channels.getStepSequence": {"index", "pattern"},
+            "channels.setStepSequence": {"index", "pattern", "steps"},
+            "channels.clearStepSequence": {"index", "pattern"},
+            "channels.quickQuantize": {"index"},
+        }
+        if set(p) - allowed[action]:
+            return "Unexpected step operation argument"
+        pattern = p.get("pattern")
+        if pattern is not None and (type(pattern) is not int or not 1 <= pattern <= 2**31 - 1):
+            return "Expected a positive integer pattern index"
+        if action in ("channels.getStepParams", "channels.setStepParam", "channels.getGridBit", "channels.setGridBit"):
+            key = "step" if action.endswith("StepParam") or action.endswith("StepParams") else "position"
+            if type(p.get(key)) is not int or not 0 <= p[key] < 512:
+                return "Expected integer step index 0..511"
+        if action == "channels.setGridBit" and type(p.get("value")) is not bool:
+            return "Expected an explicit Boolean grid value"
+        if action == "channels.fillEachNSteps":
+            if type(p.get("interval")) is not int or not 1 <= p["interval"] <= 512:
+                return "Expected integer interval 1..512"
+        if action == "channels.setStepSequence":
+            steps = p.get("steps")
+            if (not isinstance(steps, list) or not 1 <= len(steps) <= 512
+                    or any(type(v) is not int or v not in (0, 1) for v in steps)):
+                return "Expected 1..512 binary integer step values"
+        if action == "channels.setStepParam":
+            limits = {"pitch": 127, "velocity": 127, "release": 127, "pan": 127,
+                      "mod_x": 127, "mod_y": 127, "fine_pitch": 240, "repeat": 14,
+                      "shift": 32767 // 4}
+            key = p.get("param")
+            value = p.get("value")
+            if (not isinstance(key, str) or key not in limits or type(value) is not int
+                    or not 0 <= value <= limits[key]):
+                return "Invalid step parameter or integer value"
+    if action == "arrangement.setSelection" and hasattr(arrangement, "selectionSet"):
+        if "start_tick" in p or "end_tick" in p:
+            start, end = p.get("start_tick"), p.get("end_tick")
+            if (set(p) != {"start_tick", "end_tick"} or type(start) is not int
+                    or type(end) is not int or not 0 <= start < end <= 2**31 - 1):
+                return "Expected one explicit integer tick range"
+        else:
+            start, end = p.get("start_bar"), p.get("end_bar")
+            if (set(p) != {"start_bar", "end_bar"} or type(start) not in (int, float)
+                    or type(end) not in (int, float) or not 1 <= start < end <= 2**31 - 1):
+                return "Expected one finite increasing 1-based bar range"
+    if action == "mixer.linkChannelToTrack":
+        if any(type(p.get(key)) is not int or not 0 <= p[key] <= 2**31 - 1 for key in ("channel", "track")):
+            return "Expected explicit nonnegative integer channel and mixer track"
+        if type(p.get("select", False)) is not bool or not isinstance(p.get("mode", "replace"), str):
+            return "Invalid mixer link arguments"
+    if action == "channels.routeToMixer":
+        if any(type(p.get(key)) is not int or p[key] < 0 for key in ("index", "mixer_track")):
+            return "Expected explicit nonnegative integer channel and mixer track indices"
+        if p.get("expected_name") is not None and not isinstance(p["expected_name"], str):
+            return "Expected an explicit string channel name"
     if action == "patterns.setColor" and type(p.get("color")) not in (str, int, list, tuple):
         return "Invalid color: expected an explicit color"
     if action == "playlist.addMarker":
@@ -1192,11 +1258,19 @@ def h_channels_set_color(p):
 def h_channels_route_to_mixer(p):
     idx = int(p["index"]); tr = _mixer_track(p["mixer_track"])
     expected_name = p.get("expected_name")
-    if expected_name is not None and (not 0 <= idx < channels.channelCount(True)
-                                      or channels.getChannelName(idx, True) != expected_name):
-        return {"ok": False, "error": f"Channel identity mismatch at index {idx} (expected {expected_name!r})"}
+    if expected_name is not None:
+        matches = [i for i in range(channels.channelCount(True))
+                   if channels.getChannelName(i, True) == expected_name]
+        if matches != [idx]:
+            raise _RejectedBeforeDispatch("Channel name guard is stale or ambiguous")
+    if not 0 <= idx < channels.channelCount(True):
+        raise _RejectedBeforeDispatch("Channel index out of range")
     _set_target_fx_track(idx, tr)
-    return {"index": idx, "mixer_track": channels.getTargetFxTrack(idx, True)}
+    observed = channels.getTargetFxTrack(idx, True)
+    if observed != tr:
+        return {"ok": False, "status": "unknown", "error": "Channel routing readback mismatch",
+                "index": idx, "requested": tr, "mixer_track": observed}
+    return {"index": idx, "mixer_track": observed}
 
 
 def _set_target_fx_track(index, track):
@@ -1223,13 +1297,26 @@ _STEP_PARAMS = {"pitch": "pPitch", "velocity": "pVelocity", "release": "pRelease
                 "mod_y": "pModY", "shift": "pShift", "repeat": "pRepeat"}
 
 
-def _step_address(p):
-    index = int(p["index"])
-    step = int(p["step"])
-    if not 0 <= index < channels.channelCount(True):
-        raise ValueError("Channel index out of range")
-    if not 0 <= step < patterns.getPatternLength(patterns.patternNumber()):
-        raise ValueError("Step outside the current pattern")
+def _step_target(p):
+    index = p["index"]
+    if type(index) is not int or not 0 <= index < channels.channelCount(True):
+        raise _RejectedBeforeDispatch("Channel index out of range")
+    pattern = p.get("pattern")
+    if pattern is None:
+        pattern = patterns.patternNumber()
+    if type(pattern) is not int or not 1 <= pattern <= _pattern_max():
+        raise _RejectedBeforeDispatch("Pattern index out of range")
+    length = patterns.getPatternLength(pattern)
+    if type(length) is not int or not 1 <= length <= 512:
+        raise _RejectedBeforeDispatch("Native pattern step length unavailable or unsupported")
+    return index, pattern, length
+
+
+def _step_address(p, key="step"):
+    index, pattern, length = _step_target(p)
+    step = p[key]
+    if type(step) is not int or not 0 <= step < length:
+        raise _RejectedBeforeDispatch("Step outside the current pattern")
     return index, step
 
 
@@ -1252,93 +1339,128 @@ def h_channels_set_step_param(p):
     if not hasattr(midi, _STEP_PARAMS[key]):
         return _unsupported("Step parameter " + key, _STEP_PARAMS[key])
     maximum = {"repeat": 14, "fine_pitch": 240, "shift": general.getRecPPQ() // 4}.get(key, 127)
-    value = int(p["value"])
-    if not 0 <= value <= maximum:
-        raise ValueError("Expected %s in 0..%d" % (key, maximum))
-    channels.setStepParameterByIndex(index, patterns.patternNumber(), step,
-                                     getattr(midi, _STEP_PARAMS[key]), value, True)
-    return {"index": index, "step": step, "param": key, "value": value}
+    value = p["value"]
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise _RejectedBeforeDispatch("Expected %s in 0..%d" % (key, maximum))
+    if not hasattr(channels, "getCurrentStepParam"):
+        return _unsupported("Verifying step parameters", "channels.getCurrentStepParam")
+    pattern = patterns.patternNumber()
+    param = getattr(midi, _STEP_PARAMS[key])
+    channels.setStepParameterByIndex(index, pattern, step, param, value, True)
+    observed = channels.getCurrentStepParam(index, step, param, True)
+    if observed != value or patterns.patternNumber() != pattern:
+        return {"ok": False, "status": "unknown", "error": "Step parameter readback mismatch",
+                "requested": value, "observed": observed}
+    return {"index": index, "step": step, "param": key, "value": observed, "verified": True}
 
 
 def h_channels_fill_steps(p):
     if not hasattr(channels, "fillEachNSteps"):
         return _unsupported("Filling steps", "channels.fillEachNSteps")
-    index = int(p["index"])
-    interval = int(p["interval"])
-    if not 0 <= index < channels.channelCount(True) or not 1 <= interval <= 512:
-        raise ValueError("Expected a global channel index and interval 1..512")
+    index, pattern, length = _step_target(p)
+    interval = p["interval"]
+    if type(interval) is not int or not 1 <= interval <= 512:
+        raise _RejectedBeforeDispatch("Expected interval 1..512")
     channels.fillEachNSteps(index, interval, useGlobalIndex=True)
-    return h_channels_get_step_sequence({"index": index})
+    observed = _grid_sequence(index, length)
+    expected = [int(s % interval == 0) for s in range(length)]
+    if observed != expected or patterns.patternNumber() != pattern:
+        return _grid_mismatch(expected, observed)
+    return {"steps": observed, "length": length, "pattern": pattern, "verified": True}
+
+
+def _grid_sequence(index, length):
+    result = [channels.getGridBit(index, s, True) for s in range(length)]
+    if any(type(value) not in (int, bool) or value not in (0, 1) for value in result):
+        raise RuntimeError("Invalid native step-grid readback")
+    return [int(value) for value in result]
+
+
+def _grid_mismatch(expected, observed):
+    return {"ok": False, "status": "unknown", "error": "Native step grid readback mismatch",
+            "requested": expected, "observed": observed}
 
 
 def h_channels_get_grid_bit(p):
-    idx = int(p["index"]); pos = int(p["position"])
+    idx, pos = _step_address(p, "position")
     return {"value": channels.getGridBit(idx, pos, True) == 1}
 
 
 def h_channels_set_grid_bit(p):
-    idx = int(p["index"]); pos = int(p["position"]); v = bool(p["value"])
-    channels.setGridBit(idx, pos, 1 if v else 0, True)
-    return {"value": channels.getGridBit(idx, pos, True) == 1}
+    idx, pos = _step_address(p, "position")
+    v = p["value"]
+    if type(v) is not bool:
+        raise _RejectedBeforeDispatch("Expected Boolean grid value")
+    pattern = patterns.patternNumber()
+    channels.setGridBit(idx, pos, int(v), True)
+    observed = channels.getGridBit(idx, pos, True) == 1
+    if observed != v or patterns.patternNumber() != pattern:
+        return _grid_mismatch(v, observed)
+    return {"value": observed, "verified": True}
 
 
 def _enter_pattern(pattern):
-    """If `pattern` is given, jump to it and return the previous pattern index
-    (to restore afterwards); otherwise return None. Grid-bit access always
-    targets the currently-selected pattern, so this is how we reach another."""
-    if pattern is None:
-        return None
+    """Select and verify a temporary pattern, retaining the original selection."""
     prev = patterns.patternNumber()
-    patterns.jumpToPattern(int(pattern))
+    if prev == pattern:
+        return None
+    patterns.jumpToPattern(pattern)
+    if patterns.patternNumber() != pattern:
+        patterns.jumpToPattern(prev)
+        raise RuntimeError("Pattern selection could not be verified")
     return prev
 
 
 def _restore_pattern(prev):
     if prev is not None:
-        patterns.jumpToPattern(int(prev))
+        patterns.jumpToPattern(prev)
+        if patterns.patternNumber() != prev:
+            raise RuntimeError("Original pattern selection could not be restored")
 
 
 def h_channels_get_step_sequence(p):
-    idx = int(p["index"])
-    prev = _enter_pattern(p.get("pattern"))
+    idx, pattern, length = _step_target(p)
+    prev = _enter_pattern(pattern)
     try:
-        cur = patterns.patternNumber()
-        steps = _safe(patterns.getPatternLength, cur) or 16
-        seq = [1 if channels.getGridBit(idx, s, True) else 0 for s in range(steps)]
-        return {"steps": seq, "length": steps, "pattern": cur}
+        return {"steps": _grid_sequence(idx, length), "length": length, "pattern": pattern}
+    finally:
+        _restore_pattern(prev)
+
+
+def _write_grid(p, clear=False):
+    idx, pattern, length = _step_target(p)
+    steps = [0] * length if clear else p.get("steps")
+    if (not isinstance(steps, list) or not 1 <= len(steps) <= length
+            or any(type(v) is not int or v not in (0, 1) for v in steps)):
+        raise _RejectedBeforeDispatch("Expected binary step values within the target pattern length")
+    prev = _enter_pattern(pattern)
+    try:
+        before = _grid_sequence(idx, length)
+        expected = steps + before[len(steps):]
+        for pos, value in enumerate(steps):
+            channels.setGridBit(idx, pos, value, True)
+        observed = _grid_sequence(idx, length)
+        if observed != expected or patterns.patternNumber() != pattern:
+            return _grid_mismatch(expected, observed)
+        return {"cleared" if clear else "written": len(steps), "pattern": pattern,
+                "steps": observed, "verified": True}
     finally:
         _restore_pattern(prev)
 
 
 def h_channels_set_step_sequence(p):
-    idx = int(p["index"]); steps = p.get("steps", [])
-    prev = _enter_pattern(p.get("pattern"))
-    try:
-        for s, v in enumerate(steps):
-            channels.setGridBit(idx, s, 1 if v else 0, True)
-        return {"written": len(steps), "pattern": patterns.patternNumber()}
-    finally:
-        _restore_pattern(prev)
+    return _write_grid(p)
 
 
 def h_channels_clear_step_sequence(p):
-    idx = int(p["index"])
-    prev = _enter_pattern(p.get("pattern"))
-    try:
-        steps = _safe(patterns.getPatternLength, patterns.patternNumber()) or 16
-        for s in range(steps):
-            channels.setGridBit(idx, s, 0, True)
-        return {"cleared": steps, "pattern": patterns.patternNumber()}
-    finally:
-        _restore_pattern(prev)
+    return _write_grid(p, clear=True)
 
 
 def h_channels_quick_quantize(p):
-    idx = int(p["index"])
-    channels.selectOneChannel(idx, True)
-    # quickQuantize(index, startOnly=1, useGlobalIndex): index is REQUIRED.
-    channels.quickQuantize(idx, 1, True)
-    return {"ok": True}
+    idx = p["index"]
+    if type(idx) is not int or not 0 <= idx < channels.channelCount(True):
+        raise _RejectedBeforeDispatch("Channel index out of range")
+    raise _RejectedBeforeDispatch("Quick quantize lacks note readback; use piano_roll_quantize")
 
 
 # ---- mixer -----------------------------------------------------------------
@@ -1890,13 +2012,26 @@ def h_mixer_set_eq_band(p):
 
 def h_mixer_link_channel(p):
     """Link a channel to a mixer track. `mode` legacy param is kept for API compat."""
-    ch = int(p["channel"]); tr = _mixer_track(p["track"])
-    select = bool(p.get("select", False))
+    ch = p["channel"]; tr = _mixer_track(p["track"])
+    if not 0 <= ch < channels.channelCount(True):
+        raise _RejectedBeforeDispatch("Channel index out of range")
+    select = p.get("select", False)
     if hasattr(mixer, "linkChannelToTrack"):
-        mixer.linkChannelToTrack(ch, tr, select)
+        # Native mixer linking takes an index relative to the current group.
+        matches = [i for i in range(channels.channelCount())
+                   if channels.getChannelIndex(i) == ch]
+        if len(matches) != 1:
+            raise _RejectedBeforeDispatch("Open the Channel Rack group containing the unique target channel")
+        mixer.linkChannelToTrack(matches[0], tr, select)
     else:
+        if select:
+            raise _RejectedBeforeDispatch("Native mixer link selection unavailable")
         _set_target_fx_track(ch, tr)
-    return {"channel": ch, "track": tr}
+    observed = channels.getTargetFxTrack(ch, True)
+    if observed != tr:
+        return {"ok": False, "status": "unknown", "error": "Mixer link readback mismatch",
+                "channel": ch, "requested": tr, "track": observed}
+    return {"channel": ch, "track": observed, "verified": True}
 
 
 # ---- plugins ---------------------------------------------------------------
@@ -2417,12 +2552,12 @@ def h_playlist_delete_marker(p):
 
 def h_arr_current(_):
     """FL's public API doesn't enumerate arrangements; return what we can."""
-    return {"index": 0, "name": "current",
-            "note": "FL's Python API doesn't expose arrangement switching."}
+    return {"index": None, "name": None, "verified": False,
+            "note": "FL's Python API does not expose authoritative arrangement identity."}
 
 
 def h_arr_list(_):
-    return {"arrangements": [{"index": 0, "name": "current"}],
+    return {"arrangements": None, "verified": False,
             "note": "FL's Python API doesn't expose arrangement enumeration."}
 
 
@@ -2448,17 +2583,23 @@ def h_arr_set_selection(p):
         ticks = general.getRecPPB()
         start = round((float(p["start_bar"]) - 1) * ticks)
         end = round((float(p["end_bar"]) - 1) * ticks)
-    if start < 0 or end <= start:
-        raise ValueError("Selection needs 1 <= start_bar < end_bar")
+    if not 0 <= start < end <= 2**31 - 1:
+        raise _RejectedBeforeDispatch("Selection must convert to a nonempty supported native tick range")
     arrangement.selectionSet(start, end, False, True, False)
-    return h_arr_selection_status({})
+    observed = h_arr_selection_status({})
+    if not observed["active"] or (observed["start_tick"], observed["end_tick"]) != (start, end):
+        return {**observed, "ok": False, "status": "unknown", "error": "Selection readback mismatch"}
+    return {**observed, "verified": True}
 
 
 def h_arr_clear_selection(_):
     if not hasattr(arrangement, "selectionClear"):
         return _unsupported("Clear playlist selection", "arrangement.selectionClear")
     arrangement.selectionClear()
-    return h_arr_selection_status({})
+    observed = h_arr_selection_status({})
+    if observed["active"]:
+        return {**observed, "ok": False, "status": "unknown", "error": "Selection clear readback mismatch"}
+    return {**observed, "verified": True}
 
 
 def h_arr_jump_marker(p):

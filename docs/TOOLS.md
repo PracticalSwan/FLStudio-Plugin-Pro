@@ -117,7 +117,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `channel_get_step_sequence` | index, pattern? | read | Read the full 0/1 step-sequencer array, step length, and 1-based pattern index for a channel. |
 | `channel_set_step_sequence` | index, steps, pattern? | write ⚠ | Overwrite a channel's step-sequencer grid from step 0 using a list of 0/1 values. |
 | `channel_clear_step_sequence` | index, pattern? | write ⚠ | Clear every step-sequencer hit on one channel in the active or specified pattern. |
-| `channel_quick_quantize` | index | write ⚠ | Select a channel and snap its current-pattern note start times using FL Studio's Quick Quantize. |
+| `channel_quick_quantize` | index | write ⚠ | Request native Quick Quantize (restricted pending verifiable note readback). |
 
 ## `mixer` — Mixer inserts, routing, EQ, FX slots, live listening and workflows (46)
 
@@ -222,7 +222,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `arrangement_set_selection_ticks` | start_tick, end_tick | write | Set a nonempty Playlist loop range using exact project ticks, without bar rounding. |
 | `arrangement_set_selection` | start_bar, end_bar | write | Select a 1-based bar range `[start_bar, end_bar)` on FL Studio's Playlist timeline. |
 | `arrangement_clear_selection` |  | write | Remove the active Playlist timeline loop selection in FL Studio. |
-| `arrangement_current` |  | read | Read the active Playlist arrangement index and display name in FL Studio. |
+| `arrangement_current` |  | read | Report whether native arrangement identity is available. |
 | `arrangement_jump_marker` | direction? | write | Move FL Studio's playhead to the next (+1) or previous (-1) Playlist timeline marker. |
 | `arrangement_play_time` |  | read | Read the active arrangement's current playhead time in ticks, bars, and seconds. |
 
@@ -294,7 +294,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `piano_roll_add_chord` | midi_notes, time_bars?, duration_bars?, velocity?, channel?, pattern?, attributes? | write | Append one simultaneous chord of MIDI pitches to a channel's Piano Roll at `time_bars`. |
 | `piano_roll_add_arpeggio` | midi_notes, time_bars?, step_bars?, note_duration_bars?, velocity?, direction?, repeats?, channel?, pattern? | write | Append a sequenced arpeggio built from explicit MIDI pitches directly into a Piano Roll. |
 | `piano_roll_edit_notes` | updates, filters?, channel?, pattern? | write ⚠ | Modify velocity, timing, duration, pitch, or native FL attributes on filtered Piano Roll notes in place. |
-| `piano_roll_delete_notes` | notes, channel?, pattern? | write ⚠ | Remove specific notes matching `{midi, time_bars}` from a channel's Piano Roll. |
+| `piano_roll_delete_notes` | notes, channel?, pattern? | write ⚠ | Remove specific notes matching pitch and exact native start from a channel's Piano Roll. |
 | `piano_roll_clear` | channel?, pattern? | write ⚠ | Delete every note from a single channel's Piano Roll in the active or specified pattern. |
 | `piano_roll_read` | channel?, pattern?, include_ticks? | read | Read all notes currently in a channel's Piano Roll with pitches, bar/quarter timing, duration, and velocity. |
 | `piano_roll_import_midi` | path, channel?, pattern?, track?, channel_filter?, offset_bars?, max_bars?, clear_first? | write ⚠ | Import notes from a local format 0 or format 1 MIDI file into one FL Studio Piano Roll. |

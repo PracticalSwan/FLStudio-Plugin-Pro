@@ -15,6 +15,10 @@ Tools are validated against the public API stubs. These labels describe API/stub
 
 Legacy placeholders for unavailable operations can be enabled with `FLMCP_TOOLSETS=all,unsupported`.
 
+## Batch 04 corrective compatibility
+
+The corrected host requires controller native validation revision 1 for affected step, routing and selection operations, and the matching score script with score mutation protocol 2 for Piano Roll writes. Legacy installed scripts are not silently treated as corrected. Native score identity is not independently authenticated by the score API; selection/generation guards remain necessary. Exact tick matching requires explicit tolerance and permission for multiple matches. Native Quick Quantize is restricted; use the qualified score path after matching-script qualification. Global Undo is operator-controlled, not automatic recovery. A failed or ambiguous rollback must not be reported as restored. Corrected native source requires live requalification.
+
 ## Per-area limits
 
 ### Patterns

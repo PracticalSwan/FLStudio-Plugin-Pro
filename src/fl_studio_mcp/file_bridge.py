@@ -36,7 +36,7 @@ def _path(name: str) -> Path:
     return globals()[name] if name in globals() else __getattr__(name)
 
 SCRIPT_NAME = "ComposeWithLLM"
-MUTATION_PROTOCOL = 1
+MUTATION_PROTOCOL = 2
 _PENDING_HINT = "Inspect the original Piano Roll and clear the request queue before retrying."
 _LOCKED_QUEUE = ContextVar("piano_roll_locked_queue", default=None)
 _TARGET_ACTIONS = {
@@ -191,8 +191,15 @@ def _valid_receipt(state, request_id, action_count=None):
             if (type(quarters) not in (int, float) or not 0 <= quarters <= (2**31 - 1) / ppq
                     or type(bars) not in (int, float) or not 0 <= bars <= 2**31 - 1):
                 return False
-            if bar_size is not None and not math.isclose(bars * bar_size, quarters, abs_tol=1e-9):
+            if bar_size is not None and not math.isclose(bars * bar_size, quarters, rel_tol=0.0, abs_tol=max(1e-9, 2 * math.ulp(quarters))):
                 return False
+            ticks = quarters * ppq
+            if not math.isclose(ticks, round(ticks), rel_tol=0.0, abs_tol=max(1e-9, 2 * math.ulp(ticks))):
+                return False
+            if key == "duration" and round(ticks) < 1:
+                return False
+        if round((note["time_quarters"] + note["duration_quarters"]) * ppq) > 2**31 - 1:
+            return False
     if not errors:
         return completed == count
     return (len(errors) == 1 and completed < count and isinstance(errors[0], dict)
@@ -248,6 +255,14 @@ def stage_and_run(actions: list[dict], wait_sec: float = 3.0,
     if not actions or any(not isinstance(action, dict) or not isinstance(action.get("action"), str)
                           for action in actions):
         return {"ok": False, "error": "Expected Piano Roll actions", "staged_actions": 0}
+    # Older generators and transcription tools stage clear+add. Treat this
+    # pair as one validated, rollback-capable replacement, never clear first.
+    if (len(actions) == 2 and actions[0] == {"action": "clear"}
+            and actions[1]["action"] == "add_notes"):
+        actions = [{**actions[1], "action": "import_notes", "clear_first": True}]
+        if not actions[0].get("notes"):
+            return {"ok": False, "error": "Empty replacement is not a clear; use the explicit clear tool",
+                    "staged_actions": 0}
     mutating = any(action["action"] != "export_only" for action in actions)
     if mutating and channel is None and pattern is None and not current_score:
         return {"ok": False, "error": "Specify a channel or pattern for a Piano Roll write", "staged_actions": 0}
@@ -371,6 +386,13 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
             state = wait_for_state(wait_sec, expected_request_id=request_id)
         if not _valid_receipt(state, request_id, len(actions)) or _has_pending_request(request_path):
             state = None
+        if state is not None and not state["errors"] and len(actions) == 1:
+            action = actions[0]
+            kind = action["action"]
+            if kind in ("add_notes", "import_notes", "add_chord") and state["applied_count"] != len(action["notes"]):
+                state = None
+            elif kind == "clear" and state["noteCount"] != 0:
+                state = None
         if state is not None and target is not None:
             try:
                 ping = client.call("meta.ping")

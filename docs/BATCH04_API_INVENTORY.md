@@ -4,12 +4,12 @@ Observed 2026-12-16 ICT: FL Studio Producer Edition 26.2.1 build 5875, MIDI API 
 
 Sources: [Image-Line MIDI scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm), [Piano Roll scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm), installed factory Piano roll script reference.txt, live meta.introspect and repository AST. Only identifiers and values are published; raw private discovery remains local. Official website was accessible through research browsing; direct workstation HTML fetch returned HTTP 403, so exhaustive manual-only discrepancy matching is still open.
 
-Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
+The installed census is unchanged; the static mapping is refreshed against the corrective repository source, not the installed script. Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
 
 | Module | Callable symbols | Statically mapped |
 | --- | ---: | ---: |
 | arrangement | 12 | 8 |
-| channels | 54 | 33 |
+| channels | 54 | 32 |
 | device | 37 | 1 |
 | general | 30 | 15 |
 | launchMapPages | 12 | 0 |
@@ -22,7 +22,7 @@ Each mapped row shows static controller references (including availability check
 | transport | 20 | 12 |
 | ui | 72 | 18 |
 | utils | 24 | 0 |
-| Total | 452 | 164 |
+| Total | 452 | 163 |
 
 ## Controller functions by module
 
@@ -47,7 +47,7 @@ Each mapped row shows static controller references (including availability check
 
 | Native member | Referencing bridge action(s) |
 | --- | --- |
-| `channelCount` | `channels.all`, `channels.count`, `channels.fillEachNSteps`, `channels.getStepParams`, `channels.rerollLoopStarter`, `channels.routeToMixer`, `channels.setStepParam`, `channels.solo`, `mixer.linkChannelToTrack`, `mixer.snapshot`, `plugins.fpcPads`, `project.metadata`, `project.snapshot`, `ui.openPianoRoll` |
+| `channelCount` | `channels.all`, `channels.clearStepSequence`, `channels.count`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepParams`, `channels.getStepSequence`, `channels.quickQuantize`, `channels.rerollLoopStarter`, `channels.routeToMixer`, `channels.setGridBit`, `channels.setStepParam`, `channels.setStepSequence`, `channels.solo`, `mixer.linkChannelToTrack`, `mixer.snapshot`, `plugins.fpcPads`, `project.metadata`, `project.snapshot`, `ui.openPianoRoll` |
 | `channelNumber` | — |
 | `closeGraphEditor` | — |
 | `deselectAll` | — |
@@ -62,13 +62,13 @@ Each mapped row shows static controller references (including availability check
 | `getChannelPitch` | `channels.all`, `channels.info`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `ui.selectedChannel` |
 | `getChannelType` | `channels.all`, `channels.info`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `ui.selectedChannel` |
 | `getChannelVolume` | `channels.all`, `channels.info`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `ui.selectedChannel` |
-| `getCurrentStepParam` | `channels.getStepParams` |
-| `getGridBit` | `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepSequence`, `channels.setGridBit` |
+| `getCurrentStepParam` | `channels.getStepParams`, `channels.setStepParam` |
+| `getGridBit` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepSequence`, `channels.setGridBit`, `channels.setStepSequence` |
 | `getGridBitWithLoop` | — |
 | `getRecEventId` | — |
 | `getStepParam` | — |
 | `getSwing` | `channels.getSwing`, `channels.setSwing` |
-| `getTargetFxTrack` | `channels.all`, `channels.info`, `channels.routeToMixer`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `mixer.snapshot`, `project.snapshot`, `ui.selectedChannel` |
+| `getTargetFxTrack` | `channels.all`, `channels.info`, `channels.routeToMixer`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `mixer.linkChannelToTrack`, `mixer.snapshot`, `project.snapshot`, `ui.selectedChannel` |
 | `incEventValue` | — |
 | `isChannelMuted` | `channels.all`, `channels.info`, `channels.mute`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `mixer.snapshot`, `project.snapshot`, `ui.selectedChannel` |
 | `isChannelSelected` | `channels.all`, `channels.info`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `ui.selectedChannel` |
@@ -79,13 +79,13 @@ Each mapped row shows static controller references (including availability check
 | `midiNoteOn` | `channels.triggerNote` |
 | `muteChannel` | `channels.mute`, `channels.solo` |
 | `processRECEvent` | — |
-| `quickQuantize` | `channels.quickQuantize` |
+| `quickQuantize` | — |
 | `rerollLoopStarterLoop` | — |
 | `rerollLoopStarterSample` | — |
 | `rerollLoopStarterSteps` | — |
 | `selectAll` | — |
 | `selectChannel` | `channels.select` |
-| `selectOneChannel` | `channels.quickQuantize`, `channels.select`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.openPianoRoll`, `ui.scrollToChannel` |
+| `selectOneChannel` | `channels.select`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.openPianoRoll`, `ui.scrollToChannel` |
 | `selectedChannel` | `channels.selected`, `project.metadata`, `project.snapshot`, `ui.openPianoRoll`, `ui.selectedChannel` |
 | `setChannelColor` | `channels.setColor` |
 | `setChannelName` | `channels.setName` |
@@ -300,17 +300,17 @@ Each mapped row shows static controller references (including availability check
 | `getPatternColor` | `patterns.list`, `patterns.setColor`, `project.snapshot` |
 | `getPatternGroupCount` | — |
 | `getPatternGroupName` | — |
-| `getPatternLength` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getStepParams`, `channels.getStepSequence`, `channels.setStepParam`, `patterns.duplicateData`, `patterns.list`, `patterns.setLength`, `project.snapshot` |
+| `getPatternLength` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepParams`, `channels.getStepSequence`, `channels.setGridBit`, `channels.setStepParam`, `channels.setStepSequence`, `patterns.duplicateData`, `patterns.list`, `patterns.setLength`, `project.snapshot` |
 | `getPatternName` | `patterns.clear`, `patterns.clone`, `patterns.count`, `patterns.create`, `patterns.current`, `patterns.findByName`, `patterns.jumpNext`, `patterns.jumpPrev`, `patterns.list`, `patterns.move`, `patterns.rename`, `patterns.select`, `project.snapshot` |
 | `getPatternsInGroup` | — |
 | `incrementPatternLength` | — |
 | `isPatternDefault` | `patterns.clone`, `patterns.count`, `patterns.create`, `patterns.findByName`, `patterns.list`, `project.snapshot` |
 | `isPatternSelected` | — |
-| `jumpToPattern` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getStepSequence`, `channels.setStepSequence`, `patterns.jumpNext`, `patterns.jumpPrev`, `patterns.select`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.openPianoRoll` |
+| `jumpToPattern` | `channels.clearStepSequence`, `channels.getStepSequence`, `channels.setStepSequence`, `patterns.jumpNext`, `patterns.jumpPrev`, `patterns.select`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.openPianoRoll` |
 | `movePattern` | `patterns.move` |
 | `patternCount` | `patterns.clone`, `patterns.count`, `patterns.create`, `patterns.findByName`, `patterns.list`, `project.metadata`, `project.snapshot` |
-| `patternMax` | `patterns.clear`, `patterns.clone`, `patterns.count`, `patterns.create`, `patterns.delete`, `patterns.duplicateData`, `patterns.findByName`, `patterns.jumpNext`, `patterns.list`, `patterns.rename`, `patterns.select`, `patterns.setColor`, `patterns.setLength`, `project.snapshot`, `ui.openPianoRoll` |
-| `patternNumber` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getStepParams`, `channels.getStepSequence`, `channels.setStepParam`, `channels.setStepSequence`, `patterns.clone`, `patterns.current`, `patterns.jumpNext`, `patterns.jumpPrev`, `patterns.list`, `patterns.move`, `project.metadata`, `project.snapshot` |
+| `patternMax` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepParams`, `channels.getStepSequence`, `channels.setGridBit`, `channels.setStepParam`, `channels.setStepSequence`, `patterns.clear`, `patterns.clone`, `patterns.count`, `patterns.create`, `patterns.delete`, `patterns.duplicateData`, `patterns.findByName`, `patterns.jumpNext`, `patterns.list`, `patterns.rename`, `patterns.select`, `patterns.setColor`, `patterns.setLength`, `project.snapshot`, `ui.openPianoRoll` |
+| `patternNumber` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepParams`, `channels.getStepSequence`, `channels.setGridBit`, `channels.setStepParam`, `channels.setStepSequence`, `patterns.clone`, `patterns.current`, `patterns.jumpNext`, `patterns.jumpPrev`, `patterns.list`, `patterns.move`, `project.metadata`, `project.snapshot` |
 | `selectAll` | — |
 | `selectPattern` | — |
 | `setChannelLoop` | — |
@@ -554,46 +554,46 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 
 | Native action | Handler | Direct host reference(s) | Qualification status |
 | --- | --- | --- | --- |
-| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Live Batch 04 |
-| `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` | Placeholder only (live response) |
+| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
 | `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` | Pending/conditional; not live-qualified here |
-| `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` | Placeholder; enumeration unavailable |
+| `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
 | `arrangement.playTime` | `h_arr_play_time` | `arrangement_play_time`, `register` | Live read response |
 | `arrangement.select` | `h_arr_select` | `arrangement_select`, `register` | Unsupported switching |
 | `arrangement.selectionStatus` | `h_arr_selection_status` | `_section`, `_selection_status` | Live Batch 04 |
-| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` | Live Batch 04 |
-| `automation.recordChannelPan` | `h_automation_record_channel_pan` | `automation_record_channel_pan`, `register` | Pending/conditional; not live-qualified here |
-| `automation.recordChannelVolume` | `h_automation_record_channel_volume` | `automation_record_channel_volume`, `register` | Pending/conditional; not live-qualified here |
-| `automation.recordMixerVolume` | `h_automation_record_mixer_volume` | `automation_record_mixer_volume`, `register` | Pending/conditional; not live-qualified here |
-| `automation.recordPluginParam` | `h_automation_record_plugin_param` | `automation_record_plugin_param`, `register` | Pending/conditional; not live-qualified here |
-| `automation.recordTempo` | `h_automation_record_tempo` | `automation_record_tempo`, `register` | Pending/conditional; not live-qualified here |
-| `channels.all` | `h_channels_all` | `channel_all`, `mixer_bulk`, `mixer_organize`, `read_channels`, `register` | Pending/conditional; not live-qualified here |
-| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` | Live Batch 04 |
+| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `automation.recordChannelPan` | `h_automation_record_channel_pan` | `automation_record_channel_pan`, `register` | Restricted: recording-filter intent cannot be independently verified |
+| `automation.recordChannelVolume` | `h_automation_record_channel_volume` | `automation_record_channel_volume`, `register` | Restricted: recording-filter intent cannot be independently verified |
+| `automation.recordMixerVolume` | `h_automation_record_mixer_volume` | `automation_record_mixer_volume`, `register` | Restricted: recording-filter intent cannot be independently verified |
+| `automation.recordPluginParam` | `h_automation_record_plugin_param` | `automation_record_plugin_param`, `register` | Restricted: recording-filter intent cannot be independently verified |
+| `automation.recordTempo` | `h_automation_record_tempo` | `automation_record_tempo`, `register` | Restricted: recording-filter intent cannot be independently verified |
+| `channels.all` | `h_channels_all` | `channel_all`, `mixer_bulk`, `mixer_organize`, `read_channels`, `register` | Additional existing-generation read response; not changed-native qualification |
+| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.count` | `h_channels_count` | `channel_count`, `register` | Live read response |
-| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` | Pending/conditional; not live-qualified here |
+| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.getGridBit` | `h_channels_get_grid_bit` | `channel_get_grid_bit`, `register` | Live Batch 04 |
 | `channels.getStepParams` | `h_channels_get_step_params` | `channel_get_step_params`, `register` | Live Batch 04 |
-| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Live Batch 04 |
+| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.getSwing` | `h_channels_get_swing` | `channel_get_swing`, `register` | Live read response |
 | `channels.info` | `h_channels_info` | `channel_info`, `register` | Live Batch 04 |
 | `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Pending/conditional; not live-qualified here |
-| `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Pending/conditional; not live-qualified here |
+| `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Restricted: native note readback unavailable; use score quantize |
 | `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Pending/conditional; not live-qualified here |
-| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Live Batch 04 |
+| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.select` | `h_channels_select` | `channel_select`, `register` | Pending/conditional; not live-qualified here |
 | `channels.selected` | `h_channels_selected` | `channel_selected`, `register` | Live read response |
 | `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Live Batch 04 |
+| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Live Batch 04 |
-| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Live Batch 04 |
+| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Pending/conditional; not live-qualified here |
 | `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
 | `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Pending/conditional; not live-qualified here |
-| `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` | Pending/conditional; not live-qualified here |
+| `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `meta.introspect` | `h_meta_introspect` | `fl_introspect`, `register` | Live Batch 04 |
 | `meta.ping` | `h_meta_ping` | `project_save`, `register` | Live Batch 04 |
 | `mixer.allTracks` | `h_mixer_all_tracks` | `mixer_all_tracks`, `mixer_bulk`, `mixer_compare_masking`, `mixer_organize`, `read_layout`, `register` | Live read response |
@@ -603,7 +603,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.count` | `h_mixer_count` | `mixer_count`, `register` | Live read response |
 | `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` | Live read response |
 | `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
-| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected native source regression; matching-script live qualification pending |
 | `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Pending/conditional; not live-qualified here |
@@ -619,7 +619,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
 | `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` | Live Batch 04 |
 | `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` | Pending/conditional; not live-qualified here |
@@ -629,7 +629,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.current` | `h_patterns_current` | `pattern_current`, `register` | Live Batch 04 |
 | `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` | Soft rename only; no native deletion |
 | `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
@@ -649,7 +649,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `pianoroll.read` | `h_pianoroll_read` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.transpose` | `h_pianoroll_transpose` | — | Legacy staging; typed callback tested separately |
 | `playlist.addMarker` | `h_playlist_add_marker` | `playlist_add_marker`, `register` | Pending/conditional; not live-qualified here |
-| `playlist.allTracks` | `h_playlist_all_tracks` | `playlist_all_tracks`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.allTracks` | `h_playlist_all_tracks` | `playlist_all_tracks`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `playlist.deleteClip` | `h_playlist_delete_clip` | `playlist_delete_clip`, `register` | Unsupported native deletion |
 | `playlist.deleteMarker` | `h_playlist_delete_marker` | `playlist_delete_marker`, `register` | Unsupported native deletion |
 | `playlist.listClips` | `h_playlist_list_clips` | `playlist_list_clips`, `register` | Unsupported native clip enumeration |
@@ -666,12 +666,12 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Pending/conditional; not live-qualified here |
 | `plugins.fpcPads` | `h_plugins_fpc_pads` | `plugin_fpc_pads`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
+| `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` | Additional existing-generation read response; not changed-native qualification |
+| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
 | `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
+| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
 | `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Pending/conditional; not live-qualified here |
@@ -1304,3 +1304,9 @@ The installed factory reference is authoritative for the following documented me
 | Script callbacks | createDialog, apply | Optional script UI lifecycle, not user-callable bridge operations. |
 
 Known native gaps: full Playlist clip enumeration/placement/deletion, arrangement switching, arbitrary generator instantiation and arbitrary preset loading are not established by this native census; retain existing restrictions and defer structural workflows to separately authorized batches.
+
+## Targeted official-manual discrepancy review
+
+The Image-Line MIDI scripting manual documents pattern length as beats, whereas the earlier tested fixture required step semantics. Keep conversion explicitly qualified by native PPQ/meter and pattern length; do not generalize the tested 4/4 fixture. Mixer linking uses group-relative channel indices; the corrected bridge translates the global target through the current group and refuses a missing or ambiguous mapping. Mixer count includes Master and Current; track availability still requires native bounds. Selection APIs present in the installed census are not all described in the online manual. The separate installed score reference provides timeline accessors, integer note positions/lengths, clone, group and repeats; neither reference guarantees insertion order or a persistent note identity. Online marker scale properties and installed reference differences require separate qualification. Hardware/internal callback functions are not automatic agent actions. Project creation/opening, recording and structural edits require dedicated fixture and intent qualification.
+
+The manual-only comparison is targeted, not exhaustive. Unmapped symbols and unqualified signatures remain explicitly pending/conditional; this checkpoint does not establish complete applicable native execution.
