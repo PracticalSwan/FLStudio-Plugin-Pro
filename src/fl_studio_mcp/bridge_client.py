@@ -791,18 +791,19 @@ class BridgeClient:
                     from .file_bridge import neutralize_piano_roll_request
 
                     neutralize_piano_roll_request(request_id, record["identity"])
-                action = "transport.status" if operator_disposition is None or piano_roll else "meta.ping"
+                # Operator disposition must have fresh idle-transport evidence,
+                # not merely proof that the controller answered a ping.
+                action = "transport.status"
                 _check_action_policy(((action, {}),))
                 probe_id = self._next_id(heartbeat, after=int(request_id))
                 self._write_command(encode_command(probe_id, {"action": action}, identity=identity), deadline)
                 response = self._wait_for_response(action, probe_id, deadline, identity)
                 result = response.get("result")
                 if (not valid_response_record(response) or not response["ok"] or not isinstance(result, dict)
-                        or (operator_disposition is None and (_tempo_milli(result.get("bpm")) != expected
-                            or result.get("ok", True) is not True or incomplete_status(result) is not None))
-                        or (piano_roll and (result.get("is_playing") is not False
-                                          or result.get("is_recording") is not False))
-                        or (action == "meta.ping" and result.get("ok") is not True)):
+                        or result.get("ok", True) is not True or incomplete_status(result) is not None
+                        or (operator_disposition is None and _tempo_milli(result.get("bpm")) != expected)
+                        or (operator_disposition is not None and (result.get("is_playing") is not False
+                                                                  or result.get("is_recording") is not False))):
                     raise RPCError("recovery", "Fresh native readback did not verify the required state")
                 if self._require_heartbeat("recovery", deadline)["identity"] != identity:
                     raise RPCError("recovery", "Controller/project generation changed during readback")

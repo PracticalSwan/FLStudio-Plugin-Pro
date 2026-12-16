@@ -53,6 +53,10 @@ def controller(monkeypatch, tmp_path):
     monkeypatch.setattr(device.ui, "getVersion", lambda: "FL Studio 26.1.6")
     monkeypatch.setitem(device._HANDLERS, "test.echo", lambda params: params)
     monkeypatch.setenv("FLMCP_BRIDGE_DIR", str(device.SCRIPT_DIR))
+    from fl_studio_mcp import file_bridge
+
+    # Recovery locks must also stay inside the disposable controller fixture.
+    monkeypatch.setitem(file_bridge.__dict__, "PR_DIR", tmp_path)
     monkeypatch.setattr(bridge_client, "find_wake_sender", lambda: None)
     # This fake controller has no native window. Keep real DAW windows out of
     # its transport tests; explicit window identity tests supply their own list.
@@ -506,6 +510,38 @@ def test_tempo_recovery_requires_fresh_matching_native_readback(idle, monkeypatc
     with pytest.raises(RPCError):
         client.acknowledge_recovery("100")
     assert client.recovery_status()["status"] == "unknown"
+
+
+@pytest.mark.parametrize("disposition", ["operator_acknowledged", "abandoned"])
+@pytest.mark.parametrize("transport_state", [
+    {"is_playing": True, "is_recording": False},
+    {"is_playing": False, "is_recording": True},
+    {"is_playing": False},
+    {"is_playing": 0, "is_recording": False},
+    {"is_playing": False, "is_recording": False, "status": "pending"},
+    {"is_playing": False, "is_recording": False, "ok": False},
+])
+def test_operator_recovery_requires_fresh_idle_transport(idle, monkeypatch,
+                                                        disposition, transport_state):
+    client = BridgeClient()
+    identity = idle._identity()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": identity,
+              "action": "patterns.setLength", "batch_count": -1}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    if disposition == "abandoned":
+        idle.OnProjectLoad(0)
+        idle.OnProjectLoad(100)
+    monkeypatch.setitem(idle._HANDLERS, "transport.status", lambda _: transport_state)
+    with pytest.raises(RPCError, match="Fresh native readback"):
+        client.acknowledge_recovery("100", operator_disposition=disposition)
+    assert client.recovery_status() == record
+    monkeypatch.setitem(idle._HANDLERS, "transport.status",
+                        lambda _: {"is_playing": False, "is_recording": False})
+    result = client.acknowledge_recovery("100", operator_disposition=disposition)
+    assert result["status"] == disposition
+    assert result["identity"] == identity
+    assert result["disposition_identity"] == idle._identity()
+    assert int(result["readback_request_id"]) > 100
 
 
 def test_operator_abandonment_does_not_verify_old_project(idle, monkeypatch):

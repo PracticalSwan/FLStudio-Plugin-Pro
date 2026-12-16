@@ -1337,3 +1337,18 @@ Totals: 368 distinct module-qualified manual names, 366 shared, 2 manual-only, 8
 ## Alternate native checkpoint (2026-12-17 ICT)
 
 The channel-specific event editor now references channels.getRecEventId and ui.openEventEditor in the repository controller. Native alternate 192 PPQ / 3/4 reads and targeted edits were exercised, including duplicate channel names, repeated editor toggles, routing and preservation across patterns. The last automated read timed out and was reconciled by visually verified menu activation. Project-load callbacks are not reliable in the observed API 45 lifecycle; project-bound remote access is restricted. Native pattern-length conversion at the alternate meter was attempted but the setter reported busy; the 12-step readback is not a successful mutation. Actual channel reorder, alternate denominators, native partial-write rollback and remaining applicable signatures/operations are pending.
+
+### Targeted signature and semantic review
+
+The official MIDI scripting manual documents the following; the installed API census establishes symbol presence only.
+
+| API | Documented contract | Batch 04 disposition |
+| --- | --- | --- |
+| `OnProjectLoad(status)` | Load-start / success / error event, statuses 0 / 100 / 101 | Controller signature and values match; observed missed callbacks prevent verified binding. Do not infer a project identifier from generation equality. |
+| `general.getProjectTitle()`, `ui.getProgTitle()` | Project title / program title | Mutable display metadata, not a stable native project identity. No independently authenticated project identifier established. |
+| `general.safeToEdit()` | Returns 1 when native setters are safe | Installed but not exposed by the bridge; candidate for a narrowly qualified busy-state preflight. A positive result would not guarantee a subsequent setter succeeds or permit replay after an exception. |
+| `patterns.getPatternLength(index)`, `patterns.setPatternLength(index, length)` | Manual describes beats | Observed 4/4 native lengths use sixteenth-note steps; alternate-meter mutation failed busy, so unit and boundary behavior remain conditional. |
+| `general.getRecPPQ()`, `general.getRecPPB()`, `general.setNumerator(numerator)`, `general.setDenominator(denominator)` | Timebase and time-signature operations | Actual 96/192 PPQ and 4/4, 3/4 reads verified. Positive denominator changes and interpretation of PPB outside quarter-note denominators remain unqualified. |
+| `ui.openEventEditor(eventId, mode, newWindow=0)` | Opens the editor for the specified event; documented Piano Roll example uses channel record-event ID | Current channel-specific two-argument call exercised. Optional new-window behavior, automatic menu completion and independent score identity remain unqualified. |
+
+Source: [Image-Line MIDI scripting manual](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm). No new native operations were exposed based solely on the manual.
