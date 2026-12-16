@@ -56,7 +56,7 @@ def _score_controller(monkeypatch, tmp_path, *, channel=0, pattern=1):
     def call(action, **params):
         if action == "ui.openPianoRoll":
             selected.update(selected_channel=params["channel"], selected_pattern=params["pattern"])
-            return {"ok": True, "channel": params["channel"]}
+            return {"ok": True, "channel": params["channel"], "target_method": "event_editor"}
         if action == "project.metadata":
             return dict(selected)
         assert action == "meta.ping"
@@ -66,6 +66,7 @@ def _score_controller(monkeypatch, tmp_path, *, channel=0, pattern=1):
     monkeypatch.setattr(client, "_require_heartbeat", lambda *_: heartbeat)
     monkeypatch.setattr(bridge_client, "get_client", lambda: client)
     monkeypatch.setattr(fl_windows, "supports_bound_piano_roll_trigger", lambda: True)
+    monkeypatch.setattr(fl_windows, "bound_piano_roll_visible", lambda *_: True)
     return client, heartbeat, selected
 
 
@@ -1022,3 +1023,45 @@ def test_batch04_later_preflight_error_is_partial(native_piano_roll, monkeypatch
     assert not result["state"].get("rejected_before_execution", False)
     assert native.score.noteCount == 0
     assert bridge_client.get_client().recovery_status()["status"] == "partial"
+
+
+def test_explicit_piano_roll_target_refuses_legacy_window_open(monkeypatch):
+    from fl_studio_mcp import bridge_client
+    client = Mock()
+    client.call.return_value = {"ok": True, "channel": 1}
+    monkeypatch.setattr(bridge_client, "get_client", lambda: client)
+    result = file_bridge.open_piano_roll(channel=1, pattern=2)
+    assert not result["opened"]
+    assert "target" in result["reason"].lower()
+
+
+def test_explicit_piano_roll_target_restores_visibility_after_toggle(monkeypatch):
+    from fl_studio_mcp import bridge_client, fl_windows
+    client = Mock()
+    client.call.side_effect = [
+        {"ok": True, "channel": 1, "target_method": "event_editor"},
+        {"identity": {"controller": "123:fixture", "project": 0}, "pid": 123},
+        {"shown": "piano_roll"},
+    ]
+    monkeypatch.setattr(bridge_client, "get_client", lambda: client)
+    monkeypatch.setattr(fl_windows, "supports_bound_piano_roll_trigger", lambda: True)
+    monkeypatch.setattr(fl_windows, "bound_piano_roll_visible", Mock(side_effect=[False, True]), raising=False)
+    result = file_bridge.open_piano_roll(channel=1, pattern=2)
+    assert result["opened"]
+    assert client.call.call_args_list[-1].args == ("ui.showWindow",)
+    assert client.call.call_args_list[-1].kwargs == {"name": "piano_roll"}
+
+
+def test_explicit_piano_roll_target_refuses_invisible_window(monkeypatch):
+    from fl_studio_mcp import bridge_client, fl_windows
+    client = Mock()
+    client.call.side_effect = [
+        {"ok": True, "channel": 1, "target_method": "event_editor"},
+        {"identity": {"controller": "123:fixture", "project": 0}, "pid": 123},
+        {"shown": "piano_roll"},
+    ]
+    monkeypatch.setattr(bridge_client, "get_client", lambda: client)
+    monkeypatch.setattr(fl_windows, "supports_bound_piano_roll_trigger", lambda: True)
+    monkeypatch.setattr(fl_windows, "bound_piano_roll_visible", lambda *_: False, raising=False)
+    result = file_bridge.open_piano_roll(channel=1, pattern=2)
+    assert not result["opened"]

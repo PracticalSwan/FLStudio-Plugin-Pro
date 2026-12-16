@@ -227,10 +227,24 @@ def open_piano_roll(channel: int | None = None, pattern: int | None = None) -> d
     if channel is None and pattern is None:
         return {"opened": False, "reason": "no channel specified — using the currently-open piano roll"}
     try:
+        from . import fl_windows
         from .bridge_client import get_client
-        result = get_client().call("ui.openPianoRoll", channel=channel, pattern=pattern)
+        client = get_client()
+        result = client.call("ui.openPianoRoll", channel=channel, pattern=pattern)
         if not result.get("ok"):
             return {"opened": False, "reason": result.get("error", "Could not select piano roll")}
+        if result.get("target_method") != "event_editor":
+            return {"opened": False, "reason": "Install and reload the matching channel-specific Piano Roll target controller"}
+        # The channel-specific event editor toggles closed on repeated
+        # activation. Restore visibility only after selecting that event.
+        if fl_windows.supports_bound_piano_roll_trigger():
+            pid = client.call("meta.ping").get("pid")
+            if type(pid) is not int or pid <= 0:
+                return {"opened": False, "reason": "Piano Roll process identity unavailable"}
+            if not fl_windows.bound_piano_roll_visible(pid):
+                client.call("ui.showWindow", name="piano_roll")
+                if not fl_windows.bound_piano_roll_visible(pid):
+                    return {"opened": False, "reason": "Targeted Piano Roll window not visible"}
         return {"opened": True, "channel": result["channel"], "pattern": pattern}
     except Exception as e:
         return {"opened": False,

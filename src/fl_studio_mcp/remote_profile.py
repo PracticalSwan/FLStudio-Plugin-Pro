@@ -105,12 +105,14 @@ def build_remote_app(profile: str) -> MCPServer:
         matching_build = info.get("bridge_version") == __version__ and info.get("protocol") == PROTOCOL
         matched = target is not None and info.get("identity") == target
         return {"online": True, "build": __version__, "matching_build": matching_build,
-                "target_matches": matched, "project_ready": info.get("project_state") == "ready",
+                "target_matches": matched,
+                "project_binding_verified": info.get("project_binding_verified") is True,
+                "project_ready": info.get("project_state") == "ready",
                 "profile": profile}
 
     def require_target() -> None:
         info = health()
-        if not all(info[key] is True for key in ("matching_build", "target_matches", "project_ready")):
+        if not all(info[key] is True for key in ("matching_build", "target_matches", "project_binding_verified", "project_ready")):
             raise ToolError("Remote project is not the locally approved ready generation")
 
     def status() -> dict[str, Any]:

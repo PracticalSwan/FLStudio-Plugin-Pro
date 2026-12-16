@@ -892,6 +892,11 @@ def test_remote_profile_with_actual_native_protocol_harness(idle, monkeypatch):
     from mcp.client import Client
     from fl_studio_mcp import remote_profile
     from fl_studio_mcp.server import build_app
+    # This harness explicitly models a verified identity source; the real
+    # API 45 controller does not advertise that capability.
+    original_status = idle._bridge_status
+    monkeypatch.setattr(idle, "_bridge_status", lambda: {**original_status(), "project_binding_verified": True})
+    idle._write_heartbeat(force=True)
     monkeypatch.setenv("FLMCP_REMOTE_PROFILE","tempo")
     monkeypatch.setenv("FLMCP_REMOTE_TARGET",json.dumps(idle._identity()))
     monkeypatch.setenv("FLMCP_REMOTE_TEMPOS","126,127")
@@ -1013,3 +1018,85 @@ def test_deferred_loop_toggle_requires_correlated_native_readback(idle, monkeypa
         with pytest.raises(RPCError, match="reconcil"):
             BridgeClient().call("transport.setLoopMode", mode="pattern")
         assert calls == ["pattern"]
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("observed", [None, 15, True, 16])
+def test_pattern_length_receipt_requires_matching_readback(idle, monkeypatch, batch, observed):
+    monkeypatch.setitem(idle._HANDLERS, "patterns.setLength", lambda p: {
+        "ok": True, "index": p["index"], "requested_steps": p["steps"],
+        "length_steps": observed, "steps_per_bar": 16,
+    })
+    c = BridgeClient()
+    args = {"index": 1, "steps": 16}
+    if batch:
+        result = c.call_batch([("meta.ping", {}), ("patterns.setLength", args)])[1]["result"]
+    else:
+        result = c.call("patterns.setLength", **args)
+    if type(observed) is int and observed == 16:
+        assert result["ok"] is True
+        assert c.recovery_status()["status"] == "acknowledged"
+    else:
+        assert result["ok"] is False and result["status"] == "unknown"
+        assert c.recovery_status()["status"] == "unknown"
+        with pytest.raises(RPCError, match="reconcile"):
+            c.call("patterns.setLength", **args)
+
+
+@pytest.mark.parametrize("args,returned,expected", [
+    ({"index": 1, "steps": 16}, {"index": 2, "requested_steps": 16, "length_steps": 16}, False),
+    ({"index": 1, "steps": 16}, {"index": 1, "requested_steps": 15, "length_steps": 15}, False),
+    ({"index": 1, "beats": 2.5}, {"index": 1, "requested_steps": 10, "length_steps": 10}, True),
+    ({"index": 1, "beats": 2.5}, {"index": 1, "requested_steps": 11, "length_steps": 11}, False),
+    ({"index": 1, "bars": 2}, {"index": 1, "requested_steps": 28, "length_steps": 28, "steps_per_bar": 14}, True),
+    ({"index": 1, "bars": 2}, {"index": 1, "requested_steps": 28, "length_steps": 28, "steps_per_bar": None}, False),
+])
+def test_pattern_length_receipt_checks_target_and_unit_conversion(idle, monkeypatch, args, returned, expected):
+    monkeypatch.setitem(idle._HANDLERS, "patterns.setLength", lambda _: {"ok": True, **returned})
+    c = BridgeClient()
+    result = c.call("patterns.setLength", **args)
+    assert result["ok"] is expected
+    assert c.recovery_status()["status"] == ("acknowledged" if expected else "unknown")
+
+
+def test_remote_matching_generation_without_verified_binding_is_refused(idle):
+    client = BridgeClient()
+    with bridge_client.restricted_native_scope(
+            frozenset({"meta.ping", "transport.status"}), idle._identity()):
+        assert client.ping()["identity"] == idle._identity()
+        before = idle.COMMAND_FILE.read_bytes()
+        with pytest.raises(RPCError, match="binding"):
+            client.call("transport.status")
+        assert idle.COMMAND_FILE.read_bytes() == before
+    assert client.recovery_status()["status"] == "none"
+
+
+def test_remote_health_distinguishes_matching_id_from_verified_binding(idle, monkeypatch):
+    from unittest.mock import Mock
+    from anyio import run
+    from mcp.client import Client
+    from fl_studio_mcp import remote_profile
+    from fl_studio_mcp.server import build_app
+
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "tempo")
+    monkeypatch.setenv("FLMCP_REMOTE_TARGET", json.dumps(idle._identity()))
+    monkeypatch.setenv("FLMCP_REMOTE_TEMPOS", "126,127")
+    client = BridgeClient()
+    monkeypatch.setattr(remote_profile, "get_client", lambda: client)
+    native_status = Mock(side_effect=AssertionError("unverified target dispatched"))
+    monkeypatch.setitem(idle._HANDLERS, "transport.status", native_status)
+
+    async def exercise():
+        async with Client(build_app()) as app:
+            result = await app.call_tool("remote_health", {})
+            assert not result.is_error
+            assert result.structured_content["target_matches"] is True
+            assert result.structured_content["project_binding_verified"] is False
+            assert (await app.call_tool("remote_transport_status", {})).is_error
+            assert (await app.call_tool("remote_set_tempo", {
+                "bpm": 127, "expected_bpm": 126, "expected_revision": "a" * 64
+            })).is_error
+
+    run(exercise)
+    native_status.assert_not_called()
+    assert client.recovery_status()["status"] == "none"

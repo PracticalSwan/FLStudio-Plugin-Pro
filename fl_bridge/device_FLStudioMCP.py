@@ -3228,18 +3228,26 @@ def h_ui_snap_mode(p):
 
 def h_ui_open_piano_roll(p):
     ch = (channels.selectedChannel(canBeNone=True, indexGlobal=True)
-          if p.get("channel") is None else int(p["channel"]))
-    if ch is None or not 0 <= ch < channels.channelCount(True):
-        raise ValueError("Select a valid global channel before opening its piano roll")
-    if p.get("pattern") is not None:
-        patterns.jumpToPattern(_check_pattern_index(int(p["pattern"])))
+          if p.get("channel") is None else p["channel"])
+    pat = p.get("pattern")
+    if type(ch) is not int or not 0 <= ch < channels.channelCount(True):
+        raise _RejectedBeforeDispatch("Select a valid global channel before opening its piano roll")
+    if pat is not None and (type(pat) is not int or not 1 <= pat <= _pattern_max()):
+        raise _RejectedBeforeDispatch("Select a valid integer pattern index")
+    # showWindow alone can retain another channel's score even after the
+    # Channel Rack selection changes. Use the documented channel event editor.
+    if not all(hasattr(module, name) for module, name in (
+            (channels, "getRecEventId"), (ui, "openEventEditor"),
+            (midi, "REC_Chan_PianoRoll"), (midi, "EE_PR"))):
+        raise _RejectedBeforeDispatch("Channel-specific Piano Roll event editor unavailable")
+    event = channels.getRecEventId(ch, True)
+    if type(event) is not int or event < 0:
+        raise _RejectedBeforeDispatch("Channel Piano Roll event ID unavailable")
+    if pat is not None:
+        patterns.jumpToPattern(pat)
     channels.selectOneChannel(ch, True)
-    ui.showWindow(_WIN_IDS["piano_roll"])
-    try:
-        ui.setFocused(_WIN_IDS["piano_roll"])
-    except Exception:
-        pass
-    return {"ok": True, "channel": ch}
+    ui.openEventEditor(event + midi.REC_Chan_PianoRoll, midi.EE_PR)
+    return {"ok": True, "channel": ch, "target_method": "event_editor"}
 
 
 def h_ui_selected_channel(_):

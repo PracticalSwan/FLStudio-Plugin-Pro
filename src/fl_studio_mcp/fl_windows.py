@@ -493,6 +493,23 @@ def _find_piano_roll(user32, mains) -> int | None:
     return None
 
 
+def bound_piano_roll_visible(expected_pid: int, wait: float = 0.35) -> bool:
+    """Check visibility in the one controller-bound FL Studio instance."""
+    user32 = _user32()
+    if user32 is None or type(expected_pid) is not int or expected_pid <= 0:
+        return False
+    deadline = time.monotonic() + wait
+    while True:
+        mains = [(hwnd, pid) for hwnd, cls, _, pid in _windows(user32) if cls == MAIN_FORM_CLASS]
+        if len(mains) != 1 or mains[0][1] != expected_pid:
+            return False
+        if _find_piano_roll(user32, [mains[0][0]]) is not None:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 def _mac_piano_roll_script(script_name: str = "ComposeWithLLM") -> dict:
     # Cmd+Opt+Y repeats the last piano-roll script; completion is confirmed by its state file.
     clean_name = script_name.replace("\x00", "")

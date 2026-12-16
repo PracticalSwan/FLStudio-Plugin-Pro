@@ -1745,3 +1745,38 @@ def test_batch04_mixer_link_requires_native_readback(monkeypatch):
                                       "params": {"channel": 2, "track": 1}})
     assert result["status"] == "rejected"
     setter.assert_not_called()
+
+
+def test_piano_roll_open_addresses_global_channel_event(monkeypatch):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 3)
+    monkeypatch.setattr(bridge.patterns, "patternMax", lambda: 20)
+    select = Mock()
+    jump = Mock()
+    rec = Mock(return_value=1048576)
+    editor = Mock(return_value=1)
+    monkeypatch.setattr(bridge.channels, "selectOneChannel", select)
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", jump)
+    monkeypatch.setattr(bridge.channels, "getRecEventId", rec)
+    monkeypatch.setattr(bridge.ui, "openEventEditor", editor)
+    monkeypatch.setattr(bridge.midi, "REC_Chan_PianoRoll", 16384, raising=False)
+    monkeypatch.setattr(bridge.midi, "EE_PR", 1, raising=False)
+    result = bridge._execute("ui.openPianoRoll", {"channel": 1, "pattern": 2})
+    assert result["target_method"] == "event_editor"
+    rec.assert_called_once_with(1, True)
+    select.assert_called_once_with(1, True)
+    jump.assert_called_once_with(2)
+    editor.assert_called_once_with(1048576 + 16384, 1)
+
+
+@pytest.mark.parametrize("params", [{"channel": True}, {"channel": 3}, {"channel": 1, "pattern": True}])
+def test_piano_roll_open_refuses_invalid_target_before_selection(monkeypatch, params):
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 3)
+    select, jump, editor = Mock(), Mock(), Mock()
+    monkeypatch.setattr(bridge.channels, "selectOneChannel", select)
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", jump)
+    monkeypatch.setattr(bridge.ui, "openEventEditor", editor)
+    result = bridge._action_response({"action": "ui.openPianoRoll", "params": params})
+    assert result["ok"] is False and result["status"] == "rejected"
+    select.assert_not_called()
+    jump.assert_not_called()
+    editor.assert_not_called()

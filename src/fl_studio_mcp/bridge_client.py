@@ -105,6 +105,31 @@ def native_batch_status(actions: list[str | None], records: Any) -> str | None:
     return "unknown" if uncertain_write else states
 
 
+def _check_pattern_length_result(params: dict, result: Any) -> Any:
+    """Do not acknowledge a length change without matching native readback."""
+    if isinstance(result, dict) and result.get("ok") is False:
+        return result
+    observed = result if isinstance(result, dict) else {}
+    requested = observed.get("requested_steps")
+    length = observed.get("length_steps")
+    per_bar = observed.get("steps_per_bar")
+    if params.get("steps") is not None:
+        expected = params["steps"]
+    elif params.get("beats") is not None:
+        expected = round(params["beats"] * 4)
+    elif _bounded_duration(per_bar, 2**31 - 1) and per_bar > 0:
+        expected = round(params["bars"] * per_bar)
+    else:
+        expected = None
+    if (observed.get("ok") is True
+            and type(observed.get("index")) is int and observed["index"] == params["index"]
+            and type(requested) is int and 1 <= requested <= 2**31 - 1
+            and requested == expected and type(length) is int and length == requested):
+        return result
+    return {**observed, "ok": False, "status": "unknown",
+            "error": "Pattern length readback did not verify the requested change"}
+
+
 def _tempo_milli(value: Any) -> int | None:
     # The bridge writes an integer in thousandths of a BPM through the REC API.
     # Reject unsupported precision at the host dispatch boundary. Out-of-range and legacy
@@ -269,6 +294,19 @@ def _mutation_input_error(action, p):
     if action in ("patterns.select", "patterns.rename", "patterns.setColor", "patterns.clear", "patterns.delete"):
         if type(p.get("index")) is not int or p["index"] < 1:
             return "Expected an explicit positive integer pattern index"
+    if action == "patterns.setLength":
+        if type(p.get("index")) is not int or not 1 <= p["index"] <= 2**31 - 1:
+            return "Expected an explicit positive integer pattern index"
+        units = [key for key in ("bars", "beats", "steps") if p.get(key) is not None]
+        if len(units) != 1 or set(p) - {"index", "bars", "beats", "steps"}:
+            return "Give exactly one of bars, beats or steps"
+        unit = units[0]
+        value = p[unit]
+        if unit == "steps":
+            if type(value) is not int or not 1 <= value <= 2**31 - 1:
+                return "Expected a positive integer step count"
+        elif not _bounded_duration(value, 2**31 - 1) or value == 0:
+            return "Expected a positive finite numeric length"
     if action in ("patterns.rename", "channels.setName", "mixer.setName", "playlist.setTrackName"):
         if not isinstance(p.get("name"), str):
             return "Expected an explicit string name"
@@ -884,8 +922,14 @@ class BridgeClient:
                     raise RPCError(action, "Reload the matching Batch 04 native controller before this operation",
                                    status="rejected")
                 policy = _remote_policy.get()
-                if policy is not None and action != "meta.ping" and identity != policy[1]:
-                    raise RPCError(action, "Remote target is not the operator-selected generation")
+                if policy is not None and action != "meta.ping":
+                    # API 45 has missed actual project-load callbacks. Equal
+                    # generation values alone cannot authenticate the project.
+                    if heartbeat.get("project_binding_verified") is not True:
+                        raise RPCError(action, "Remote project binding is not natively verified",
+                                       status="rejected")
+                    if identity != policy[1]:
+                        raise RPCError(action, "Remote target is not the operator-selected generation")
                 pinned = _workflow_identity.get()
                 # Load status is a read-only reconciliation operation after an
                 # intentional reopen; it does not authorize new project edits.
@@ -938,10 +982,15 @@ class BridgeClient:
                             or any(not valid_response_record(item) for item in records)
                         ):
                             raise RPCError(action, "invalid batch response; execution status unknown")
+                        for request, item in zip(payload["batch"], records):
+                            if request["action"] == "patterns.setLength" and item["ok"] is True:
+                                item["result"] = _check_pattern_length_result(request["params"], item["result"])
                         results = [item["result"] for item in records if item["ok"] is True]
                     else:
                         if not valid_response_record(response):
                             raise RPCError(action, "invalid response; execution status unknown")
+                        if action == "patterns.setLength":
+                            response["result"] = _check_pattern_length_result(payload["params"], response["result"])
                         results = [response["result"]]
                     if tracked:
                         if "batch" in payload:

@@ -62,7 +62,7 @@ Install matching server/controller/Piano Roll scripts using the project's instal
 python -m fl_studio_mcp.tunnel_launch --client "<verified tunnel-client.exe path>" --tunnel-id "<your tunnel ID>"
 ```
 
-This starts unbound read-only discovery. For project access, inspect the current local bridge and explicitly select the matching controller/project generation using --target. Confirm that the intended project is open before approving access. To inspect the current generation locally:
+This starts unbound read-only discovery. Batch 04 observed missed native project-load callbacks on API 45; project-bound remote requests are now refused unless the controller advertises a verified native project-binding capability. The current controller does not advertise it. Do not use a matching numeric generation as a substitute. Once a reliable capability is qualified, for project access, inspect the current local bridge and explicitly select the matching controller/project generation using --target. Confirm that the intended project is open before approving access. To inspect the current generation locally:
 
 ```powershell
 python -c "import json; from fl_studio_mcp.bridge_client import BridgeClient; p=BridgeClient().ping(); print(json.dumps(p['identity']))"

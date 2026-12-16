@@ -472,6 +472,8 @@ def main():
         if wake_port_name(midi_output_names()) is None:
             raise SystemExit("Selected MIDI wake port is unavailable; refusing to start")
         ping = BridgeClient().ping()
+        if ping.get("project_binding_verified") is not True:
+            raise SystemExit("Native project binding is not verified; refusing target approval")
         if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
                 or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
                 or ping.get("bridge_version") != __version__):

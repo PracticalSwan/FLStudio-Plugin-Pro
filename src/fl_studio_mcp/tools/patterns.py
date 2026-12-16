@@ -156,19 +156,19 @@ def register(tools: ToolRegistrar) -> None:
     def pattern_set_length(
         index: Annotated[
             int,
-            Field(description="1-based pattern index whose length will be set."),
+            Field(strict=True, ge=1, le=2**31 - 1, description="1-based pattern index whose length will be set."),
         ],
         bars: Annotated[
             float | None,
-            Field(description="Target length in bars using the project time signature. Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, gt=0, le=2**31 - 1, description="Target length in bars using the project time signature. Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
         beats: Annotated[
             float | None,
-            Field(description="Target length in beats (quarter notes in 4/4). Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, gt=0, le=2**31 - 1, description="Target length in beats (quarter notes in 4/4). Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
         steps: Annotated[
             int | None,
-            Field(description="Target length in 16th-note steps (4 per beat, 16 per 4/4 bar). Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, ge=1, le=2**31 - 1, description="Target length in 16th-note steps (4 per beat, 16 per 4/4 bar). Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
     ) -> dict[str, Any]:
         """Set a 1-based pattern's loop length in bars, beats, or 16th-note steps (FL Studio 2026+).

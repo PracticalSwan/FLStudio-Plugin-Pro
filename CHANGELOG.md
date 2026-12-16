@@ -5,6 +5,10 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Batch 04: channel-specific Piano Roll event-editor addressing and process-bound visibility recovery; native 192 PPQ / 3/4 fixture exercised with duplicate names and exact-tick edits. Restrict project-bound remote access until independently verified native project binding is available, after missed API 45 load callbacks. Strict pattern-length host validation/readback retained. Intermittent native callback and unresolved pattern-length receipt block the full qualification gate.
+
+- Batch 04 pattern-length host correction: reject coercive or conflicting length arguments in typed/raw/batch paths; require matching target and step-length receipts before acknowledging. Live three-unit length changes and pre-dispatch refusals verified on the retained 96 PPQ/4/4 fixture. No native script reload or project lifecycle change.
+
 - Batch 04 authorized installation and representative native requalification: exact tick matching, disambiguation, 32-step grids, routing, transforms and selection verified. Explicit pre-edit score rejections no longer create an uncertain mutation receipt; contradictory receipts remain invalid and post-dispatch errors remain unresolved. Official manual function-name cross-check added. Reload invalidates previous remote generation approval; no automatic reapproval. Broader native qualification remains blocked.
 
 - Batch 04 audit corrections: strict step and native target validation, exact note matching and ambiguity handling, bounded timing/transform inputs, verified score-content replacement and rollback, readback checks, group-relative mixer linking and explicit unavailable operations. Require corrected controller revision and score mutation protocol for affected writes. Source regression only for changed native implementations; existing-generation legacy-write refusal verified. Native requalification remains blocked.

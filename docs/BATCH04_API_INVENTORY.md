@@ -4,12 +4,12 @@ Observed 2026-12-16 ICT: FL Studio Producer Edition 26.2.1 build 5875, MIDI API 
 
 Sources: [Image-Line MIDI scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm), [Piano Roll scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm), installed factory Piano roll script reference.txt, live meta.introspect and repository AST. Only identifiers and values are published; raw private discovery remains local. Official website was accessible through research browsing; direct workstation HTML fetch returned HTTP 403, so the function-name cross-check below uses the browsed module tables.
 
-The original installed census is retained; the matching corrected controller has since been installed and reloaded, and the static mapping is unchanged. Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
+The original installed census is retained; the matching corrected controller has since been installed and reloaded, and the static mapping includes the corrected channel event-editor references. Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
 
 | Module | Callable symbols | Statically mapped |
 | --- | ---: | ---: |
 | arrangement | 12 | 8 |
-| channels | 54 | 32 |
+| channels | 54 | 33 |
 | device | 37 | 1 |
 | general | 30 | 15 |
 | launchMapPages | 12 | 0 |
@@ -20,9 +20,9 @@ The original installed census is retained; the matching corrected controller has
 | plugins | 13 | 11 |
 | screen | 28 | 0 |
 | transport | 20 | 12 |
-| ui | 72 | 18 |
+| ui | 72 | 19 |
 | utils | 24 | 0 |
-| Total | 452 | 163 |
+| Total | 452 | 165 |
 
 ## Controller functions by module
 
@@ -65,7 +65,7 @@ The original installed census is retained; the matching corrected controller has
 | `getCurrentStepParam` | `channels.getStepParams`, `channels.setStepParam` |
 | `getGridBit` | `channels.clearStepSequence`, `channels.fillEachNSteps`, `channels.getGridBit`, `channels.getStepSequence`, `channels.setGridBit`, `channels.setStepSequence` |
 | `getGridBitWithLoop` | — |
-| `getRecEventId` | — |
+| `getRecEventId` | `ui.openPianoRoll` |
 | `getStepParam` | — |
 | `getSwing` | `channels.getSwing`, `channels.setSwing` |
 | `getTargetFxTrack` | `channels.all`, `channels.info`, `channels.routeToMixer`, `channels.selected`, `channels.setColor`, `channels.setName`, `channels.setPan`, `channels.setPitch`, `channels.setVolume`, `mixer.linkChannelToTrack`, `mixer.snapshot`, `project.snapshot`, `ui.selectedChannel` |
@@ -492,7 +492,7 @@ The original installed census is retained; the matching corrected controller has
 | `next` | — |
 | `nextWindow` | — |
 | `no` | — |
-| `openEventEditor` | — |
+| `openEventEditor` | `ui.openPianoRoll` |
 | `paste` | — |
 | `previewBrowserMenuItem` | — |
 | `previous` | — |
@@ -501,14 +501,14 @@ The original installed census is retained; the matching corrected controller has
 | `selectBrowserMenuItem` | — |
 | `selectWindow` | — |
 | `setBrowserAutoHide` | — |
-| `setFocused` | `automation.recordChannelPan`, `automation.recordChannelVolume`, `automation.recordMixerVolume`, `automation.recordPluginParam`, `automation.recordTempo`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `transport.record`, `transport.start`, `transport.stop`, `ui.openPianoRoll`, `ui.showWindow` |
+| `setFocused` | `automation.recordChannelPan`, `automation.recordChannelVolume`, `automation.recordMixerVolume`, `automation.recordPluginParam`, `automation.recordTempo`, `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `transport.record`, `transport.start`, `transport.stop`, `ui.showWindow` |
 | `setHintMsg` | `ui.hint` |
 | `setSnapMode` | `ui.snapMode` |
 | `setStepEditMode` | — |
 | `setTimeDispMin` | — |
 | `showNotification` | — |
 | `showPicker` | `ui.showPicker` |
-| `showWindow` | `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.openPianoRoll`, `ui.showWindow` |
+| `showWindow` | `pianoroll.addArpeggio`, `pianoroll.addChord`, `pianoroll.addNotes`, `pianoroll.clear`, `pianoroll.deleteNotes`, `pianoroll.duplicate`, `pianoroll.humanize`, `pianoroll.quantize`, `pianoroll.read`, `pianoroll.transpose`, `ui.showWindow` |
 | `snapMode` | `ui.snapMode` |
 | `snapOnOff` | — |
 | `strip` | — |
@@ -606,7 +606,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Live idle track and all-track meter responses, 2026-12-17 |
 | `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Pending/conditional; not live-qualified here |
@@ -629,7 +629,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.current` | `h_patterns_current` | `pattern_current`, `register` | Live Batch 04 |
 | `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` | Soft rename only; no native deletion |
 | `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Additional existing-generation read response; not changed-native qualification |
+| `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Live pattern lookup, 2026-12-17 |
 | `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
@@ -637,7 +637,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
 | `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Live selection of patterns 1 and 2 |
 | `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps |
+| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps; all three input units requalified at 96 PPQ, 4/4 |
 | `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addChord` | `h_pianoroll_add_chord` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addNotes` | `h_pianoroll_add_notes` | — | Legacy staging; typed callback tested separately |
@@ -663,16 +663,16 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Pending/conditional; not live-qualified here |
 | `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` | Live read response |
 | `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` | Live read response |
-| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Pending/conditional; not live-qualified here |
+| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Live explicit no-plugin response; positive plugin fixture pending |
 | `plugins.fpcPads` | `h_plugins_fpc_pads` | `plugin_fpc_pads`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Live explicit no-plugin response; positive plugin fixture pending |
 | `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
 | `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
 | `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
 | `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
-| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Live explicit no-plugin response; positive plugin fixture pending |
 | `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` | Pending/conditional; not live-qualified here |
@@ -688,7 +688,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `project.save` | `h_project_save` | `project_save`, `register` | Prior representative evidence |
 | `project.saveAs` | `h_project_save_as` | `project_save_as`, `register` | Rejected; native Save As unavailable |
 | `project.saveUndo` | `h_project_save_undo` | `_apply_eq2_limiter_plan`, `mixer_apply_intent`, `mixer_auto_fix`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_bulk`, `mixer_organize`, `mixer_setup_send`, `mixer_setup_sidechain`, `plugin_patch_morph`, `plugin_shape_sound`, `project_save_undo`, `register` | Pending/conditional; not live-qualified here |
-| `project.snapshot` | `h_project_snapshot` | `project_snapshot`, `register` | Pending/conditional; not live-qualified here |
+| `project.snapshot` | `h_project_snapshot` | `project_snapshot`, `register` | Live structured snapshot, 2026-12-17 |
 | `project.undo` | `h_project_undo` | `project_undo`, `register` | Pending/conditional; not live-qualified here |
 | `project.undoHistory` | `h_project_undo_history` | `project_undo_history`, `register` | Live read response |
 | `project.version` | `h_project_version` | `project_version`, `register` | Live read response |
@@ -711,7 +711,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Pending/conditional; not live-qualified here |
 | `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Pending/conditional; not live-qualified here |
 | `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` | Pending/conditional; not live-qualified here |
-| `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` | Pending/conditional; not live-qualified here |
+| `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` | Live focused-window response, 2026-12-17 |
 | `ui.hideWindow` | `h_ui_hide_window` | `register`, `ui_hide_window` | Pending/conditional; not live-qualified here |
 | `ui.hint` | `h_ui_hint` | `register`, `ui_hint` | Pending/conditional; not live-qualified here |
 | `ui.openPianoRoll` | `h_ui_open_piano_roll` | `register`, `ui_open_piano_roll_for_channel` | Live Batch 04 |
@@ -1333,3 +1333,7 @@ Compared the command rows in all 11 module tables under Modules and functions in
 | utils | 0 | 0 | — | `ColorToHex`, `ColorToRGB`, `DivModU`, `FadeColor`, `GetNoteName`, `HSVtoRGB`, `InterNoSwap`, `KnobAccelToRes2`, `LightenColor`, `Limited`, `OffsetRect`, `RGBToColor`, `RGBToHSV`, `RGBToHSVColor`, `RectOverlap`, `RectOverlapEqual`, `Sign`, `SignOf`, `SwapInt`, `TClipLauncherLastClip`, `TRect`, `VolTodB`, `Zeros`, `Zeros_Strict` |
 
 Totals: 368 distinct module-qualified manual names, 366 shared, 2 manual-only, 86 installed-only. The name comparison is complete for the reviewed module tables, not a full API signature/semantic qualification.
+
+## Alternate native checkpoint (2026-12-17 ICT)
+
+The channel-specific event editor now references channels.getRecEventId and ui.openEventEditor in the repository controller. Native alternate 192 PPQ / 3/4 reads and targeted edits were exercised, including duplicate channel names, repeated editor toggles, routing and preservation across patterns. The last automated read timed out and was reconciled by visually verified menu activation. Project-load callbacks are not reliable in the observed API 45 lifecycle; project-bound remote access is restricted. Native pattern-length conversion at the alternate meter was attempted but the setter reported busy; the 12-step readback is not a successful mutation. Actual channel reorder, alternate denominators, native partial-write rollback and remaining applicable signatures/operations are pending.

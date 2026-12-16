@@ -118,3 +118,54 @@ def test_exact_descriptor_schema_and_ambiguity_controls(monkeypatch):
             stage.assert_called_once_with([{"action": "delete_notes", "notes": [note]}],
                                           channel=0, pattern=None)
     run(exercise)
+
+
+@pytest.mark.parametrize("args", [
+    {"index": True, "steps": 16},
+    {"index": "1", "steps": 16},
+    {"index": 1.0, "steps": 16},
+    {"index": 0, "steps": 16},
+    {"index": 1, "steps": True},
+    {"index": 1, "steps": "16"},
+    {"index": 1, "steps": 16.0},
+    {"index": 1, "steps": 0},
+    {"index": 1, "bars": "1"},
+    {"index": 1, "bars": False},
+    {"index": 1, "beats": -1},
+    {"index": 1, "steps": 16, "bars": 1},
+    {"index": 1},
+])
+def test_pattern_length_invalid_arguments_do_not_dispatch(tmp_path, monkeypatch, args):
+    from fl_studio_mcp.tools import patterns
+
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    exchange = Mock(return_value={"result": {}, "results": []})
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    monkeypatch.setattr(patterns, "get_client", lambda: bridge)
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            result = await client.call_tool("pattern_set_length", args)
+            assert result.is_error, args
+            exchange.assert_not_called()
+
+    with pytest.raises(RPCError):
+        bridge.call("patterns.setLength", **args)
+    with pytest.raises(RPCError):
+        bridge.call_batch([("meta.ping", {}), ("patterns.setLength", args)])
+    run(exercise)
+    exchange.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [
+    {"index": 1, "steps": 16},
+    {"index": 1, "bars": 1},
+    {"index": 2, "beats": 2.5},
+])
+def test_pattern_length_valid_arguments_reach_dispatch(tmp_path, monkeypatch, args):
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    exchange = Mock(return_value={"result": {}})
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    bridge.call("patterns.setLength", **args)
+    exchange.assert_called_once()
