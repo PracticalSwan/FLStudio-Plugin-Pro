@@ -117,12 +117,16 @@ _NOTE_ATTRS = ("number", "time", "length", "velocity", "pan", "release", "color"
                "group", "repeats")
 
 
+class _RejectedBeforeEdit(ValueError):
+    """Explicit validation failure before touching the score."""
+
+
 def _tick(value, *, positive=False):
     if type(value) not in (int, float) or not 0 <= value <= _MAX_TICK:
-        raise ValueError("Native tick value outside supported range")
+        raise _RejectedBeforeEdit("Native tick value outside supported range")
     result = round(value)
     if positive and result < 1:
-        raise ValueError("Duration or grid rounds below one native tick")
+        raise _RejectedBeforeEdit("Duration or grid rounds below one native tick")
     return result
 
 
@@ -146,7 +150,7 @@ def _build_notes(req):
     ppq = flp.score.PPQ
     incoming = req.get("notes", [])
     if not isinstance(incoming, list) or len(incoming) > _MAX_NOTES:
-        raise ValueError("Invalid or oversized native note array")
+        raise _RejectedBeforeEdit("Invalid or oversized native note array")
     notes = []
     for d in incoming:
         start = _tick(ppq * _quarters(d, "time", d.get("offset", 0)))
@@ -154,7 +158,7 @@ def _build_notes(req):
         _note_bounds(start, length)
         n = flp.Note()
         if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
-            raise ValueError("Expected integer MIDI pitch 0..127")
+            raise _RejectedBeforeEdit("Expected integer MIDI pitch 0..127")
         n.number = d["midi"]
         n.velocity = 0.8
         n.time, n.length = start, length
@@ -168,7 +172,7 @@ def _insert_notes(notes, clear_first=False):
     before = _score_fingerprints()
     original = [score.getNote(i).clone() for i in range(score.noteCount)] if clear_first else []
     if len(notes) + (0 if clear_first else score.noteCount) > _MAX_NOTES:
-        raise ValueError("Resulting score exceeds the note-count limit")
+        raise _RejectedBeforeEdit("Resulting score exceeds the note-count limit")
     additions = Counter(_fingerprint(note) for note in notes)
     try:
         if clear_first:
@@ -218,12 +222,12 @@ def _add_chord(req):
     base_dur = _quarters(req, "duration", 1)
     incoming = req.get("notes", [])
     if not isinstance(incoming, list) or len(incoming) > _MAX_NOTES:
-        raise ValueError("Invalid or oversized native note array")
+        raise _RejectedBeforeEdit("Invalid or oversized native note array")
     notes = []
     for d in incoming:
         n = flp.Note()
         if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
-            raise ValueError("Expected integer MIDI pitch 0..127")
+            raise _RejectedBeforeEdit("Expected integer MIDI pitch 0..127")
         n.number = d["midi"]
         n.velocity = 0.8
         start = base_time + int(ppq * float(d.get("offset", 0)))
@@ -240,15 +244,15 @@ def _match_positions(descriptors):
     ppq = flp.score.PPQ
     criteria = []
     if not isinstance(descriptors, list) or len(descriptors) > _MAX_NOTES:
-        raise ValueError("Invalid note target array")
+        raise _RejectedBeforeEdit("Invalid note target array")
     for d in descriptors:
         if type(d.get("midi")) is not int or not 0 <= d["midi"] <= 127:
-            raise ValueError("Expected integer MIDI pitch 0..127")
+            raise _RejectedBeforeEdit("Expected integer MIDI pitch 0..127")
         if sum(key in d for key in ("time_ticks", "time_bars", "time")) != 1:
-            raise ValueError("Supply exactly one note start representation")
+            raise _RejectedBeforeEdit("Supply exactly one note start representation")
         if "time_ticks" in d:
             if type(d["time_ticks"]) is not int:
-                raise ValueError("Expected exact integer start tick")
+                raise _RejectedBeforeEdit("Expected exact integer start tick")
             tick = _tick(d["time_ticks"])
         else:
             tick = _tick(ppq * _quarters(d, "time"))
@@ -256,13 +260,13 @@ def _match_positions(descriptors):
         multiple = d.get("allow_multiple", False)
         length, color = d.get("duration_ticks"), d.get("color")
         if type(tolerance) is not int or not 0 <= tolerance <= ppq // 16:
-            raise ValueError("Invalid explicit matching tolerance")
+            raise _RejectedBeforeEdit("Invalid explicit matching tolerance")
         if type(multiple) is not bool:
-            raise ValueError("Expected Boolean allow_multiple")
+            raise _RejectedBeforeEdit("Expected Boolean allow_multiple")
         if length is not None and (type(length) is not int or not 1 <= length <= _MAX_TICK):
-            raise ValueError("Invalid exact note duration")
+            raise _RejectedBeforeEdit("Invalid exact note duration")
         if color is not None and (type(color) is not int or not 0 <= color <= 15):
-            raise ValueError("Invalid note color")
+            raise _RejectedBeforeEdit("Invalid note color")
         criteria.append((d["midi"], tick, tolerance, multiple, length, color))
     return criteria
 
@@ -283,12 +287,12 @@ def _matched_indices(notes, criteria):
         hi = bisect_right(rows, (tick + tol, len(notes)))
         budget -= hi - lo
         if budget < 0:
-            raise ValueError("Note matching exceeds the bounded candidate budget")
+            raise _RejectedBeforeEdit("Note matching exceeds the bounded candidate budget")
         candidates = [i for _, i in rows[lo:hi]
                       if (length is None or notes[i].length == length)
                       and (color is None or notes[i].color == color)]
         if len(candidates) > 1 and multiple is not True:
-            raise ValueError("Ambiguous note target; use allow_multiple for all matches")
+            raise _RejectedBeforeEdit("Ambiguous note target; use allow_multiple for all matches")
         result.update(candidates)
     return sorted(result)
 
@@ -395,10 +399,10 @@ def _edit_notes(req):
     start_filter = _tick(filters["start_bars"] * bar) if "start_bars" in filters else None
     end_filter = _tick(filters["end_bars"] * bar) if "end_bars" in filters else None
     if start_filter is not None and end_filter is not None and start_filter >= end_filter:
-        raise ValueError("Filter range collapses in native ticks")
+        raise _RejectedBeforeEdit("Filter range collapses in native ticks")
     delta = changes.get("time_delta_bars", 0) * bar
     if not -_MAX_TICK <= delta <= _MAX_TICK:
-        raise ValueError("Relative timing shift outside supported native ticks")
+        raise _RejectedBeforeEdit("Relative timing shift outside supported native ticks")
     delta = round(delta)
     duration = _tick(bar * changes["duration_bars"], positive=True) if "duration_bars" in changes else None
     matches = None
@@ -442,7 +446,7 @@ def _set_timeline_selection(req):
     start = _tick(float(req["start_bars"]) * bar)
     end = _tick(float(req["end_bars"]) * bar)
     if end < start:
-        raise ValueError("Invalid timeline range")
+        raise _RejectedBeforeEdit("Invalid timeline range")
     try:
         flp.score.setTimelineSelection(start, end)
         observed_start, observed_end = flp.score.getTimelineSelection()
@@ -457,7 +461,7 @@ def _set_timeline_selection(req):
 def _dispatch(req):
     action = req.get("action", "")
     if action != "export_only" and not 0 <= flp.score.noteCount <= _MAX_NOTES:
-        raise ValueError("Score exceeds the native edit note-count limit")
+        raise _RejectedBeforeEdit("Score exceeds the native edit note-count limit")
     if action == "clear":
         _clear()
     elif action == "add_notes":
@@ -483,7 +487,7 @@ def _dispatch(req):
     elif action == "export_only":
         pass  # just export below
     else:
-        raise ValueError(f"Unknown Piano Roll action: {action}")
+        raise _RejectedBeforeEdit(f"Unknown Piano Roll action: {action}")
 
 
 def _process_queue():
@@ -545,7 +549,7 @@ def _process_queue():
     for index, req in enumerate(content):
         try:
             if time.time() > expiry:
-                raise ValueError("Piano Roll request expired before action")
+                raise _RejectedBeforeEdit("Piano Roll request expired before action")
             result = _dispatch(req)
             if result:
                 action_state.update(result)
@@ -556,6 +560,8 @@ def _process_queue():
                     raise RuntimeError(selection["error"])
             action_state["completed_actions"] += 1
         except Exception as exc:
+            if index == 0 and isinstance(exc, _RejectedBeforeEdit):
+                action_state["rejected_before_execution"] = True
             action_state["errors"].append({"index": index,
                                            "action": req.get("action") if isinstance(req, dict) else None,
                                            "error": str(exc)})

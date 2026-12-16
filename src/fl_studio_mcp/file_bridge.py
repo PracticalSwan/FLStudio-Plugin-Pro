@@ -178,6 +178,10 @@ def _valid_receipt(state, request_id, action_count=None):
             not isinstance(errors, list) or
             type(state.get("applied_count")) is not int or state["applied_count"] < 0):
         return False
+    if "rejected_before_execution" in state:
+        rejected = state["rejected_before_execution"]
+        if type(rejected) is not bool or (rejected and (completed != 0 or not errors or state["applied_count"] != 0)):
+            return False
     bar_size = state.get("quarters_per_bar")
     if "quarters_per_bar" in state and (type(bar_size) not in (int, float) or not 0 < bar_size <= 128):
         return False

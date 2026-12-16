@@ -5,6 +5,8 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Batch 04 authorized installation and representative native requalification: exact tick matching, disambiguation, 32-step grids, routing, transforms and selection verified. Explicit pre-edit score rejections no longer create an uncertain mutation receipt; contradictory receipts remain invalid and post-dispatch errors remain unresolved. Official manual function-name cross-check added. Reload invalidates previous remote generation approval; no automatic reapproval. Broader native qualification remains blocked.
+
 - Batch 04 audit corrections: strict step and native target validation, exact note matching and ambiguity handling, bounded timing/transform inputs, verified score-content replacement and rollback, readback checks, group-relative mixer linking and explicit unavailable operations. Require corrected controller revision and score mutation protocol for affected writes. Source regression only for changed native implementations; existing-generation legacy-write refusal verified. Native requalification remains blocked.
 
 - Batch 04 checkpoint: installed native API inventory, exact-tick Playlist selection/readback, strict typed note arrays and target indices, rollback-capable note replacement and optional exact-tick Piano Roll readback. Subsequent callback sequencing correction passed native reads, note edits/transforms, step-grid and routing verification. Strict note-match/route validation and optional route-name guard added; alternate native PPQ/meter and broader coverage remain pending; no remote surface expansion.

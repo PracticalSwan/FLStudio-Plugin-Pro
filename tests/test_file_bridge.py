@@ -929,3 +929,96 @@ def test_batch04_legacy_score_mutation_protocol_is_rejected(native_piano_roll):
     assert native.score.notes == original
     receipt = file_bridge.read_state()
     assert receipt["completed_actions"] == 0 and receipt["rejected_before_execution"] is True
+
+
+@pytest.mark.parametrize("actions,ambiguous", [
+    ([{"action": "delete_notes", "notes": [{"midi": 55, "time_ticks": 96}]}], True),
+    ([{"action": "edit_notes", "filters": {"matches": [{"midi": 55, "time_ticks": 96}]},
+       "updates": {"color": 1}}], True),
+    ([{"action": "import_notes", "clear_first": True,
+       "notes": [{"midi": 60}, {"midi": 62, "time_bars": 2147483647}]}], False),
+    ([{"action": "quantize", "grid_bars": 0.00001}], False),
+])
+def test_batch04_explicit_score_preflight_is_rejected_without_mutation(native_piano_roll, monkeypatch, actions, ambiguous):
+    from fl_studio_mcp import bridge_client, fl_windows
+
+    native, script = native_piano_roll
+    if ambiguous:
+        native.score.notes.append(native.score.notes[0].clone())
+    before = [vars(n).copy() for n in native.score.notes]
+
+    def trigger(*_, publish, **kwargs):
+        publish()
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run(actions, channel=0, pattern=1)
+    assert not result["ok"] and result["status"] == "rejected"
+    assert result["state"]["rejected_before_execution"] is True
+    assert result["state"]["completed_actions"] == result["state"]["applied_count"] == 0
+    assert [vars(n) for n in native.score.notes] == before
+    assert bridge_client.get_client().recovery_status()["status"] == "rejected"
+    assert json.loads(file_bridge.REQUEST_FILE.read_text()) == []
+
+
+def test_batch04_post_dispatch_value_error_is_not_preflight_rejection(native_piano_roll, monkeypatch):
+    from fl_studio_mcp import bridge_client, fl_windows
+
+    native, script = native_piano_roll
+    delete = native.score.deleteNote
+
+    def failing_delete(index):
+        delete(index)
+        raise ValueError("native setter failed after mutation")
+
+    native.score.deleteNote = failing_delete
+
+    def trigger(*_, publish, **kwargs):
+        publish()
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([{"action": "clear"}], channel=0, pattern=1)
+    assert not result["ok"] and result["status"] == "unknown"
+    assert not result["state"].get("rejected_before_execution", False)
+    assert native.score.noteCount == 0
+    assert bridge_client.get_client().recovery_status()["status"] == "unknown"
+
+
+@pytest.mark.parametrize("changes", [
+    {"rejected_before_execution": 1},
+    {"applied_count": 1},
+    {"completed_actions": 1, "action_count": 2, "errors": [{"index": 1, "action": "clear", "error": "failure"}]},
+    {"completed_actions": 1, "errors": []},
+])
+def test_batch04_receipt_rejects_contradictory_preflight_flag(changes):
+    receipt = {"request_id": "current", "noteCount": 0, "notes": [], "ppq": 96,
+               "action_count": 1, "completed_actions": 0, "applied_count": 0,
+               "errors": [{"index": 0, "action": "clear", "error": "invalid target"}],
+               "rejected_before_execution": True}
+    assert file_bridge._valid_receipt(receipt, "current", 1)
+    receipt.update(changes)
+    assert not file_bridge._valid_receipt(receipt, "current")
+
+
+def test_batch04_later_preflight_error_is_partial(native_piano_roll, monkeypatch):
+    from fl_studio_mcp import bridge_client, fl_windows
+
+    native, script = native_piano_roll
+    def trigger(*_, publish, **kwargs):
+        publish()
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([
+        {"action": "clear"},
+        {"action": "quantize", "grid_bars": 0.00001},
+    ], channel=0, pattern=1)
+    assert not result["ok"]
+    assert result["state"]["completed_actions"] == 1
+    assert not result["state"].get("rejected_before_execution", False)
+    assert native.score.noteCount == 0
+    assert bridge_client.get_client().recovery_status()["status"] == "partial"

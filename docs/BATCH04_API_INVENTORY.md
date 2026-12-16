@@ -2,9 +2,9 @@
 
 Observed 2026-12-16 ICT: FL Studio Producer Edition 26.2.1 build 5875, MIDI API 45, embedded Python 3.12.1. Controller introspection enumerated 452 callable symbols across 14 modules and 556 integer MIDI constants. This is an installed-build symbol census, not a guarantee of callable signatures, safety or execution.
 
-Sources: [Image-Line MIDI scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm), [Piano Roll scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm), installed factory Piano roll script reference.txt, live meta.introspect and repository AST. Only identifiers and values are published; raw private discovery remains local. Official website was accessible through research browsing; direct workstation HTML fetch returned HTTP 403, so exhaustive manual-only discrepancy matching is still open.
+Sources: [Image-Line MIDI scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm), [Piano Roll scripting](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm), installed factory Piano roll script reference.txt, live meta.introspect and repository AST. Only identifiers and values are published; raw private discovery remains local. Official website was accessible through research browsing; direct workstation HTML fetch returned HTTP 403, so the function-name cross-check below uses the browsed module tables.
 
-The installed census is unchanged; the static mapping is refreshed against the corrective repository source, not the installed script. Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
+The original installed census is retained; the matching corrected controller has since been installed and reloaded, and the static mapping is unchanged. Each mapped row shows static controller references (including availability checks and transitive helpers), not a guarantee of a successful call. A dash means no statically mapped handler, not necessarily an unavailable native function. Dynamic dispatch, aliases and references outside handlers require manual review. Unmapped hardware/display, MIDI and helper symbols are not automatically promoted to user-facing tools; other unmapped DAW functions are candidates or conditional pending signature, intent and safe fixture qualification. No blanket raw native dispatcher is added.
 
 | Module | Callable symbols | Statically mapped |
 | --- | ---: | ---: |
@@ -554,41 +554,41 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 
 | Native action | Handler | Direct host reference(s) | Qualification status |
 | --- | --- | --- | --- |
-| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
 | `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` | Pending/conditional; not live-qualified here |
 | `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
 | `arrangement.playTime` | `h_arr_play_time` | `arrangement_play_time`, `register` | Live read response |
 | `arrangement.select` | `h_arr_select` | `arrangement_select`, `register` | Unsupported switching |
 | `arrangement.selectionStatus` | `h_arr_selection_status` | `_section`, `_selection_status` | Live Batch 04 |
-| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `arrangement.setSelection` | `h_arr_set_selection` | `_section`, `arrangement_set_selection`, `arrangement_set_selection_ticks`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `automation.recordChannelPan` | `h_automation_record_channel_pan` | `automation_record_channel_pan`, `register` | Restricted: recording-filter intent cannot be independently verified |
 | `automation.recordChannelVolume` | `h_automation_record_channel_volume` | `automation_record_channel_volume`, `register` | Restricted: recording-filter intent cannot be independently verified |
 | `automation.recordMixerVolume` | `h_automation_record_mixer_volume` | `automation_record_mixer_volume`, `register` | Restricted: recording-filter intent cannot be independently verified |
 | `automation.recordPluginParam` | `h_automation_record_plugin_param` | `automation_record_plugin_param`, `register` | Restricted: recording-filter intent cannot be independently verified |
 | `automation.recordTempo` | `h_automation_record_tempo` | `automation_record_tempo`, `register` | Restricted: recording-filter intent cannot be independently verified |
 | `channels.all` | `h_channels_all` | `channel_all`, `mixer_bulk`, `mixer_organize`, `read_channels`, `register` | Additional existing-generation read response; not changed-native qualification |
-| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.clearStepSequence` | `h_channels_clear_step_sequence` | `channel_clear_step_sequence`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.count` | `h_channels_count` | `channel_count`, `register` | Live read response |
-| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.fillEachNSteps` | `h_channels_fill_steps` | `channel_fill_steps`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.getGridBit` | `h_channels_get_grid_bit` | `channel_get_grid_bit`, `register` | Live Batch 04 |
 | `channels.getStepParams` | `h_channels_get_step_params` | `channel_get_step_params`, `register` | Live Batch 04 |
-| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.getSwing` | `h_channels_get_swing` | `channel_get_swing`, `register` | Live read response |
 | `channels.info` | `h_channels_info` | `channel_info`, `register` | Live Batch 04 |
 | `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Pending/conditional; not live-qualified here |
 | `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Restricted: native note readback unavailable; use score quantize |
 | `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Pending/conditional; not live-qualified here |
-| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.select` | `h_channels_select` | `channel_select`, `register` | Pending/conditional; not live-qualified here |
 | `channels.selected` | `h_channels_selected` | `channel_selected`, `register` | Live read response |
 | `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Corrected native source regression; matching-script live qualification pending |
-| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
+| `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Pending/conditional; not live-qualified here |
 | `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Pending/conditional; not live-qualified here |
 | `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
@@ -603,7 +603,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.count` | `h_mixer_count` | `mixer_count`, `register` | Live read response |
 | `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` | Live read response |
 | `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
-| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected native source regression; matching-script live qualification pending |
+| `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Pending/conditional; not live-qualified here |
@@ -635,9 +635,9 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
 | `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
-| `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Live selection of patterns 1 and 2 |
 | `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps |
 | `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addChord` | `h_pianoroll_add_chord` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addNotes` | `h_pianoroll_add_notes` | — | Legacy staging; typed callback tested separately |
@@ -1309,4 +1309,27 @@ Known native gaps: full Playlist clip enumeration/placement/deletion, arrangemen
 
 The Image-Line MIDI scripting manual documents pattern length as beats, whereas the earlier tested fixture required step semantics. Keep conversion explicitly qualified by native PPQ/meter and pattern length; do not generalize the tested 4/4 fixture. Mixer linking uses group-relative channel indices; the corrected bridge translates the global target through the current group and refuses a missing or ambiguous mapping. Mixer count includes Master and Current; track availability still requires native bounds. Selection APIs present in the installed census are not all described in the online manual. The separate installed score reference provides timeline accessors, integer note positions/lengths, clone, group and repeats; neither reference guarantees insertion order or a persistent note identity. Online marker scale properties and installed reference differences require separate qualification. Hardware/internal callback functions are not automatic agent actions. Project creation/opening, recording and structural edits require dedicated fixture and intent qualification.
 
-The manual-only comparison is targeted, not exhaustive. Unmapped symbols and unqualified signatures remain explicitly pending/conditional; this checkpoint does not establish complete applicable native execution.
+Unmapped symbols and unqualified signatures remain explicitly pending/conditional; this checkpoint does not establish complete applicable native execution.
+
+## Official manual function-name cross-check (2026-12-16 ICT)
+
+Compared the command rows in all 11 module tables under Modules and functions in the [official MIDI scripting manual](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm) with the installed API 45 census above. Duplicate overload names count once. The remaining three installed modules have no equivalent function table in that section. Names only; neither presence nor absence in this comparison proves a signature or behavior. All installed-only items remain conditional or out of agent scope unless separately qualified; manual-only items are not callable in this census. This comparison does not audit every constant value, signature, callback or optional external reference.
+
+| Module | Manual names | Shared | Manual-only | Installed-only |
+| --- | ---: | ---: | --- | --- |
+| arrangement | 9 | 9 | — | `selectionClear`, `selectionIsActive`, `selectionSet` |
+| channels | 48 | 46 | `getShuffle`, `setShuffle` | `closeGraphEditor`, `fillEachNSteps`, `getSwing`, `processRECEvent`, `rerollLoopStarterSample`, `rerollLoopStarterSteps`, `setSwing`, `updateGraphEditor` |
+| device | 31 | 31 | — | `flrMidiCC`, `flrMidiNote`, `getIdleElapsed`, `isMidiOutAssigned`, `releaseCC`, `sendMsgGeneric` |
+| general | 28 | 28 | — | `processRECEvent`, `restoreUndo` |
+| launchMapPages | 12 | 12 | — | — |
+| midi | 0 | 0 | — | `EncodeRemoteControlID` |
+| mixer | 73 | 73 | — | `getPluginMuteState`, `getSlotCount`, `setPluginMuteState` |
+| patterns | 28 | 28 | — | `getChannelLoopStyle`, `setChannelLoop`, `setLoopStarterRootNote` |
+| playlist | 37 | 37 | — | `getSongStartTickPos`, `liveBlockNumToTime`, `liveTimeToBlockNum`, `scrollTo`, `trackCount` |
+| plugins | 13 | 13 | — | — |
+| screen | 0 | 0 | — | `addMeter`, `addTextLine`, `animateText`, `blank`, `deInit`, `displayBar`, `displayText`, `displayTimedText`, `drawRect`, `drawText`, `eraseRect`, `fillRect`, `findTextLine`, `getScreenActiveCounter`, `hideMenu`, `init`, `isBlanked`, `isUnBlank`, `keepDisplayActive`, `menuItemClick`, `menuNext`, `menuPrev`, `menuShowing`, `removeTextLine`, `setScreenActiveCounter`, `setup`, `unBlank`, `update` |
+| transport | 20 | 20 | — | — |
+| ui | 69 | 69 | — | `closeAllMenu`, `navigateBrowserMenu`, `showNotification` |
+| utils | 0 | 0 | — | `ColorToHex`, `ColorToRGB`, `DivModU`, `FadeColor`, `GetNoteName`, `HSVtoRGB`, `InterNoSwap`, `KnobAccelToRes2`, `LightenColor`, `Limited`, `OffsetRect`, `RGBToColor`, `RGBToHSV`, `RGBToHSVColor`, `RectOverlap`, `RectOverlapEqual`, `Sign`, `SignOf`, `SwapInt`, `TClipLauncherLastClip`, `TRect`, `VolTodB`, `Zeros`, `Zeros_Strict` |
+
+Totals: 368 distinct module-qualified manual names, 366 shared, 2 manual-only, 86 installed-only. The name comparison is complete for the reviewed module tables, not a full API signature/semantic qualification.

@@ -1,11 +1,11 @@
 # Batch 04 — native API qualification checkpoint
 
-**Disposition: BLOCKED, corrective source checkpoint; prior installed-fixture callback and note evidence retained.** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
+**Disposition: BLOCKED, expanded live corrective checkpoint; alternate native fixtures and remaining operations not qualified.** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
 
 ## Installed API and scope
 
 - FL Studio Producer Edition 26.2.1 build 5875, API 45, embedded Python 3.12.1; controller/score script build 1.0.0+batch02.4, protocol 3.
-- [Installed API inventory](BATCH04_API_INVENTORY.md): 452 callable symbols, 163 symbols with current repository static handler references, 166 handler rows, 556 integer constants, documented controller callbacks and the separate factory Piano Roll reference. Static presence is not behavioral qualification. Exhaustive official-manual discrepancy matching and per-operation qualification remain open.
+- [Installed API inventory](BATCH04_API_INVENTORY.md): 452 callable symbols, 163 symbols with current repository static handler references, 166 handler rows, 556 integer constants, documented controller callbacks and the separate factory Piano Roll reference. Static presence is not behavioral qualification. Function-name comparison covers the 11 official MIDI module tables; signature, constant and per-operation qualification remain incomplete.
 - Added two local Playlist selection tools, exposed through the existing compact Playlist router and mix preset. Flat catalog 255, compact 14, restricted remote 4. No native script or remote profile change.
 - Explicit note arrays now have a nested typed schema; invalid numeric/Boolean values, extra fields, conflicting timing aliases, invalid target indices and out-of-range note fields fail before staging. Legacy time/duration aliases still mean bars. For FSC-derived input, explicitly select compatible fields and convert file-format units. The supported MIDI pitch range remains 0–127.
 - Replacement uses the existing native import action that constructs the new notes before clearing and attempts rollback on insertion failure. Rollback is not guaranteed for every native failure.
@@ -61,6 +61,28 @@ A01–A08 have corrective repository implementation and regression coverage; A09
 - Earlier host regression: 18 tests red-to-green; 64 malformed actual stdio requests rejected without queue/receipt changes. Corrective source regression covers sorted insertion failure, overlap/ambiguity, exact ticks, synthetic alternate PPQ/meter, transform and native readback failures.
 - Actual existing-generation stdio: six guarded old-script writes refused, queue and acknowledged receipt unchanged; ten additional read responses, including explicit no-plugin errors. Typed arrangement identity unavailable. All seven protected hashes unchanged; four process identities retained; actual restricted ChatGPT health/status matched and remained idle at 126 BPM. No saved project, installed script, credential or tunnel mutation.
 
+## Authorized corrected-script installation and native requalification (2026-12-16 ICT)
+
+The owner authorized matching-script installation and reload. Both files were installed with verified local recovery copies. FL Studio's in-place Script output reload preserved the existing process and unsaved disposable project, but necessarily created a new controller identity. Controller validation revision 1 was observed; score mutation protocol 2 produced correlated receipts. The actual restricted ChatGPT connector remained online and refused access to the new generation until separately approved. No remote target authorization, credential or tunnel configuration was changed.
+
+| Native test | Observed result |
+| --- | --- |
+| Original score after reload | Independent stdio read, exact 16-note array match |
+| Exact matches and explicit disambiguation | Same-pitch starts at ticks 1 and 5, duration/color filtering, exact deletion and explicit multiple-match deletion passed; adjacent note retained |
+| Score replacement and clearing | Replacement verified, empty test pattern read independently, original score unchanged |
+| Dynamic step length and fill | 16 to 32 steps, periodic fill, bit 31, clear and restore 16 steps verified |
+| Step parameters and grid | Repeat 7, velocity 75, grid bit on/off, four invalid native step/index cases rejected |
+| Routing | Name-guarded route 1 to 2 and mixer-link return to 1 verified |
+| Selection | Playlist ticks 1 to 385, clear, overflow rejection; Piano Roll selection and clear verified |
+| Score transforms | Chord, arpeggio, quantize, transpose, duplicate and humanize verified |
+| Explicit pre-edit refusal | Ambiguous edit/delete, overflowing replacement, sub-tick duration, sub-tick quantize and excessive tolerance: six correlated rejections, zero completed/applied actions, unchanged independent score reads |
+
+A preflight failure in the score script formerly produced an uncertain mutation receipt. Dedicated pre-edit validation exceptions now mark only a first-action rejection; the host rejects a contradictory or non-Boolean rejection flag. Setter failure after mutation stays unknown; a later preflight failure after a completed action stays partial. Four initially failing regression cases were corrected; post-dispatch and receipt-consistency cases passed. The authorized score-only update was verified in FL without reloading the controller a second time.
+
+The original 16 notes, selection, route, tempo and idle state were restored, and the test pattern is empty. Pattern length 16, step metadata and undo history can differ from the earlier empty slot; no byte-identical project restoration is asserted. Native rollback after an actual partial insertion failure remains unqualified; rollback and post-dispatch failures are exercised in simulated regression tests. Live pre-edit preservation is not rollback evidence.
+
+The [inventory](BATCH04_API_INVENTORY.md) compares the 11 official function-name tables with the 14 installed modules: 368 documented names, 366 shared, two manual-only, 86 installed-only relative to those tables. This is not an exhaustive signature, constant, callback or behavior audit.
+
 ## Remaining gate
 
-Separately authorize installation/reload of the matching corrective scripts and an isolated native fixture lifecycle before qualifying changed positive writes. Complete official-manual discrepancy mapping and applicable remaining operation qualification or justified restrictions, with separate safe fixtures for actual alternate native PPQ/meter, multiple channel/index changes, remaining mixer/plugin/device actions and GUI/race cases. Cross-timebase MIDI import is not native alternate-meter qualification. Preserve the approved generation and installed scripts; no project-global changes, structural operations, recording or arbitrary API dispatch merely for coverage. Score markers, groups, per-note repeats, scale/default properties remain unexposed or unqualified; step repeats are separately verified. The [inventory](BATCH04_API_INVENTORY.md) distinguishes exercised operations, limited responses, prior representative evidence and pending operations. Full Batch 04 gate remains blocked; no Batch 05, merge, tag or release.
+Matching-script installation and representative requalification are complete. Actual alternate project PPQ/meter, multiple channels and changing indices, real partial-write rollback, remaining applicable mixer/plugin/device operations and GUI/race cases require a safe isolated fixture lifecycle. The current in-memory project must not be replaced without separate authorization; simultaneous instances share script/queue locations and independent isolation has not been established. Cross-timebase MIDI import and 32-step patterns do not qualify alternate native PPQ/meter. No project-global changes, structural operations, recording or arbitrary API dispatch merely for coverage. Score markers, groups, per-note repeats, scale/default properties remain unexposed or unqualified. Manual signatures and semantics beyond the reviewed discrepancies remain conditional. Separately approve the new controller generation to restore restricted ChatGPT transport access, then requalify it. Full Batch 04 gate remains blocked; no Batch 05, merge, tag or release.
