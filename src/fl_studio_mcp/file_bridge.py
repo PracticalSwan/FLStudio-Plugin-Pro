@@ -346,17 +346,26 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
 
     identity = identity or current_workflow_identity()
     target = None
-    if identity is not None and open_status is not None:
+    if open_status is not None:
         client = client or get_client()
         try:
             observed = client.call("project.metadata")
+            ping = client.call("meta.ping")
+            live_identity = ping.get("identity")
+            live_pid = ping.get("pid")
             target = {"channel": observed.get("selected_channel"), "pattern": observed.get("selected_pattern")}
-            if (client.call("meta.ping").get("identity") != identity
-                    or type(target["channel"]) is not int or type(target["pattern"]) is not int
+            if (not valid_identity(live_identity) or type(live_pid) is not int or live_pid <= 0
+                    or live_identity["controller"].partition(":")[0] != str(live_pid)
+                    or ping.get("project_state") != "ready"
+                    or (identity is not None and live_identity != identity)
+                    or (pid is not None and live_pid != pid)
+                    or type(target["channel"]) is not int or target["channel"] < 0
+                    or type(target["pattern"]) is not int or target["pattern"] < 1
                     or target["channel"] != open_status["channel"]
                     or (channel is not None and target["channel"] != channel)
                     or (pattern is not None and target["pattern"] != pattern)):
                 raise ValueError("Piano Roll target selection or project changed")
+            identity, pid = live_identity, live_pid
         except (OSError, RPCError, ValueError, TypeError, AttributeError):
             return {"ok": False, "status": "unverified", "staged_actions": 0,
                     "error": "Piano Roll target selection was not verified before dispatch"}
@@ -395,8 +404,11 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
     trigger = None
     run = {}
     try:
-        trigger_args = {"expected_pid": pid, "publish": publish} if mutating else {}
-        if not mutating:
+        # Targeted Windows reads use the same PID-bound, deferred menu
+        # publication as writes. Untargeted exports retain the offline fallback.
+        bound_trigger = mutating or (target is not None and fl_windows.supports_bound_piano_roll_trigger())
+        trigger_args = {"expected_pid": pid, "publish": publish} if bound_trigger else {}
+        if not bound_trigger:
             publish()
         run = fl_windows.run_piano_roll_script(SCRIPT_NAME, _path("PR_DIR"), **trigger_args)
         if run["ok"] and published:

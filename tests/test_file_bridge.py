@@ -740,13 +740,17 @@ def test_piano_roll_selection_mismatch_is_not_success(native_piano_roll, monkeyp
     selected = {"selected_channel": 0 if after_dispatch else 1, "selected_pattern": 1}
     class Client:
         def call(self, action):
-            return {"identity": identity} if action == "meta.ping" else dict(selected)
+            return ({"identity": identity, "pid": os.getpid(), "project_state": "ready"}
+                    if action == "meta.ping" else dict(selected))
 
     monkeypatch.setattr(bridge_client, "current_workflow_identity", lambda: identity)
     monkeypatch.setattr(bridge_client, "get_client", Client)
+    monkeypatch.setattr(fl_windows, "supports_bound_piano_roll_trigger", lambda: True)
     monkeypatch.setattr(file_bridge, "open_piano_roll",
                         lambda *_: {"opened": True, "channel": 0, "pattern": 1})
-    def trigger(*_):
+    def trigger(*_, expected_pid, publish):
+        assert expected_pid == os.getpid()
+        publish()
         script["apply"]()
         selected["selected_pattern"] = 2
         return {"ok": True}
@@ -760,6 +764,38 @@ def test_piano_roll_selection_mismatch_is_not_success(native_piano_roll, monkeyp
     else:
         dispatch.assert_not_called()
         assert result["staged_actions"] == 0
+    assert [n.number for n in native.score.notes] == [55]
+
+
+@pytest.mark.parametrize("menu_ok", [False, True])
+def test_targeted_read_binds_process_and_defers_queue_publication(native_piano_roll, monkeypatch, menu_ok):
+    from fl_studio_mcp import bridge_client, fl_windows
+
+    native, script = native_piano_roll
+    monkeypatch.setattr(bridge_client, "current_workflow_identity", lambda: None)
+
+    def trigger(*_, **kwargs):
+        assert kwargs.get("expected_pid") == os.getpid()
+        assert not file_bridge.REQUEST_FILE.exists()
+        if not menu_ok:
+            return {"ok": False, "reason": "target menu unavailable"}
+        kwargs["publish"]()
+        envelope = file_bridge._read_json(file_bridge.REQUEST_FILE)
+        assert envelope["identity"] == {"controller": f"{os.getpid()}:test", "project": 0}
+        assert envelope["actions"] == [{"action": "export_only"}]
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([{"action": "export_only"}], channel=0, pattern=1)
+    assert result["ok"] is menu_ok
+    assert result["target_selection_verified"] is menu_ok
+    if menu_ok:
+        assert result["state"]["noteCount"] == 1
+        assert file_bridge._read_json(file_bridge.REQUEST_FILE) == []
+    else:
+        assert result["staged_actions"] == 0 and result["status"] == "rejected"
+        assert not file_bridge.REQUEST_FILE.exists()
     assert [n.number for n in native.score.notes] == [55]
 
 

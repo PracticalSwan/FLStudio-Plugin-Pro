@@ -576,21 +576,21 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `channels.getStepSequence` | `h_channels_get_step_sequence` | `channel_get_step_sequence`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.getSwing` | `h_channels_get_swing` | `channel_get_swing`, `register` | Live read response |
 | `channels.info` | `h_channels_info` | `channel_info`, `register` | Live Batch 04 |
-| `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Pending/conditional; not live-qualified here |
+| `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Restricted: native note readback unavailable; use score quantize |
 | `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Pending/conditional; not live-qualified here |
 | `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
-| `channels.select` | `h_channels_select` | `channel_select`, `register` | Pending/conditional; not live-qualified here |
+| `channels.select` | `h_channels_select` | `channel_select`, `register` | Live selection/window used in native channel reorder and callback qualification, 2026-12-18 |
 | `channels.selected` | `h_channels_selected` | `channel_selected`, `register` | Live read response |
-| `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setColor` | `h_channels_set_color` | `channel_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.setGridBit` | `h_channels_set_grid_bit` | `channel_set_grid_bit`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
-| `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setName` | `h_channels_set_name` | `channel_set_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
+| `channels.setPan` | `h_channels_set_pan` | `channel_set_pan`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
+| `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Pending/conditional; not live-qualified here |
-| `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
 | `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Pending/conditional; not live-qualified here |
 | `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` | Additional existing-generation read response; not changed-native qualification |
@@ -605,18 +605,18 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
 | `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Live idle track and all-track meter responses, 2026-12-17 |
 | `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
+| `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
 | `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Additional existing-generation read response; not changed-native qualification |
@@ -636,8 +636,8 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
 | `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Live selection of patterns 1 and 2 |
-| `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps; all three input units requalified at 96 PPQ, 4/4 on prior controller. Revision 2 preflight is offline-qualified only. |
+| `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
+| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live revision 2: 192 PPQ, 3/4, 7/2 and 7/8, all three units, 1/512 boundaries, invalid input refusals; prior 96 PPQ / 4/4 also qualified |
 | `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addChord` | `h_pianoroll_add_chord` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addNotes` | `h_pianoroll_add_notes` | — | Legacy staging; typed callback tested separately |
@@ -654,12 +654,12 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `playlist.deleteMarker` | `h_playlist_delete_marker` | `playlist_delete_marker`, `register` | Unsupported native deletion |
 | `playlist.listClips` | `h_playlist_list_clips` | `playlist_list_clips`, `register` | Unsupported native clip enumeration |
 | `playlist.listMarkers` | `h_playlist_list_markers` | `playlist_list_markers`, `register` | Live read response |
-| `playlist.muteTrack` | `h_playlist_mute_track` | `playlist_mute_track`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.muteTrack` | `h_playlist_mute_track` | `playlist_mute_track`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `playlist.placePattern` | `h_playlist_place_pattern` | `playlist_place_pattern`, `register` | Unsupported native placement |
 | `playlist.refresh` | `h_playlist_refresh` | `playlist_refresh`, `register` | Pending/conditional; not live-qualified here |
 | `playlist.selectTool` | `h_playlist_select_tool` | `playlist_select_tool`, `register` | Pending/conditional; not live-qualified here |
-| `playlist.setTrackColor` | `h_playlist_set_track_color` | `playlist_set_track_color`, `register` | Pending/conditional; not live-qualified here |
-| `playlist.setTrackName` | `h_playlist_set_track_name` | `playlist_set_track_name`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.setTrackColor` | `h_playlist_set_track_color` | `playlist_set_track_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
+| `playlist.setTrackName` | `h_playlist_set_track_name` | `playlist_set_track_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Pending/conditional; not live-qualified here |
 | `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` | Live read response |
 | `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` | Live read response |
@@ -718,7 +718,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` | Pending/conditional; not live-qualified here |
 | `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` | Pending/conditional; not live-qualified here |
 | `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` | Pending/conditional; not live-qualified here |
-| `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` | Pending/conditional; not live-qualified here |
+| `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` | Live selection/window used in native channel reorder and callback qualification, 2026-12-18 |
 | `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` | Pending/conditional; not live-qualified here |
 
 ## MIDI callback entry points
@@ -1346,9 +1346,13 @@ The official MIDI scripting manual documents the following; the installed API ce
 | --- | --- | --- |
 | `OnProjectLoad(status)` | Load-start / success / error event, statuses 0 / 100 / 101 | Controller signature and values match; observed missed callbacks prevent verified binding. Do not infer a project identifier from generation equality. |
 | `general.getProjectTitle()`, `ui.getProgTitle()` | Project title / program title | Mutable display metadata, not a stable native project identity. No independently authenticated project identifier established. |
-| `general.safeToEdit()` | Returns 1 when native setters are safe | Source revision 2 checks this predicate before the pattern-length setter; native execution of the correction remains unqualified. A positive result would not guarantee a subsequent setter succeeds or permit replay after an exception. |
-| `patterns.getPatternLength(index)`, `patterns.setPatternLength(index, length)` | Manual describes beats | Observed 4/4 native lengths use sixteenth-note steps; alternate-meter mutation failed busy, so unit and boundary behavior remain conditional. |
-| `general.getRecPPQ()`, `general.getRecPPB()`, `general.setNumerator(numerator)`, `general.setDenominator(denominator)` | Timebase and time-signature operations | Actual 96/192 PPQ and 4/4, 3/4 reads verified. Positive denominator changes and interpretation of PPB outside quarter-note denominators remain unqualified. |
-| `ui.openEventEditor(eventId, mode, newWindow=0)` | Opens the editor for the specified event; documented Piano Roll example uses channel record-event ID | Current channel-specific two-argument call exercised. Optional new-window behavior, automatic menu completion and independent score identity remain unqualified. |
+| `general.safeToEdit()` | Returns 1 when native setters are safe | Source revision 2 checks this predicate before the pattern-length setter; native execution verified for tested lengths at 192 PPQ / 3/4, 7/2 and 7/8. A positive result would not guarantee a subsequent setter succeeds or permit replay after an exception. |
+| `patterns.getPatternLength(index)`, `patterns.setPatternLength(index, length)` | Manual describes beats | Observed native lengths use sixteenth-note steps. Revision 2 tested 1 and 512 steps and alternate timebase conversions; original busy receipt separately abandoned without replay. |
+| `general.getRecPPQ()`, `general.getRecPPB()`, `general.setNumerator(numerator)`, `general.setDenominator(denominator)` | Timebase and time-signature operations | Actual 96/192 PPQ and 4/4, 3/4, 7/2, 7/8 reads verified; 7/2 and 7/8 yield 2,688 and 672 PPB at 192 PPQ. Positive native meter setter remains unqualified. |
+| `ui.openEventEditor(eventId, mode, newWindow=0)` | Opens the editor for the specified event; documented Piano Roll example uses channel record-event ID | Current channel-specific two-argument call exercised. Targeted PID-bound deferred read publication and repeated automatic menu completion passed in tested cases. Optional new-window behavior, independent score identity and remaining GUI races are conditional. |
 
 Source: [Image-Line MIDI scripting manual](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm). No new native operations were exposed based solely on the manual.
+
+## Native continuation (2026-12-18 ICT)
+
+Actual alternate native timebases, channel reorder with duplicate names, exact score targeting, both partial-insertion rollback branches, and original fixture restoration passed on isolated copies. FLP event 18 encodes sixteenth-note steps per beat (tested 2 and 8), not the displayed denominator. The controller did not report a project-load event or generation change on a same-process new-project transition; project-bound remote access remains restricted. The operation table records 15 newly qualified reversible controls. Positive loaded-plugin, device, meter setter and other pending/conditional cases are still not certified; see [Batch 04](BATCH04.md).
