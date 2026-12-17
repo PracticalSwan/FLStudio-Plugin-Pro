@@ -501,6 +501,44 @@ def test_pattern_length_uses_steps_and_degrades(monkeypatch):
         bridge._execute("patterns.setLength", {"index": 1000, "bars": 1})
 
 
+@pytest.mark.parametrize("params,ppq,ppb,safe", [
+    ({"index": 1, "steps": 513}, 192, 576, True),
+    ({"index": 1, "beats": 129}, 192, 576, True),
+    ({"index": 1, "bars": 43}, 192, 576, True),
+    ({"index": 1, "bars": 0.01}, 192, 576, True),
+    ({"index": True, "steps": 12}, 192, 576, True),
+    ({"index": 1, "steps": 12, "bars": 1}, 192, 576, True),
+    ({"index": 1, "bars": 2}, 0, 576, True),
+    ({"index": 1, "bars": 2}, 192, None, True),
+    ({"index": 1, "bars": 2}, 192, 576, False),
+    ({"index": 1, "bars": 2}, 192, 576, None),
+])
+def test_pattern_length_preflight_rejects_without_setter(monkeypatch, params, ppq, ppb, safe):
+    _fake_patterns(monkeypatch, used={1})
+    setter = Mock()
+    monkeypatch.setattr(bridge.patterns, "setPatternLength", setter, raising=False)
+    monkeypatch.setattr(bridge.patterns, "getPatternLength", lambda i: 12, raising=False)
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: ppq)
+    monkeypatch.setattr(bridge.general, "getRecPPB", lambda: ppb, raising=False)
+    monkeypatch.setattr(bridge.general, "safeToEdit", lambda: safe, raising=False)
+    response = bridge._action_response({"action": "patterns.setLength", "params": params})
+    assert response["ok"] is False and response["status"] == "rejected"
+    setter.assert_not_called()
+
+
+@pytest.mark.parametrize("safe", [True, 1])
+def test_pattern_length_preflight_does_not_mask_native_setter_failure(monkeypatch, safe):
+    _fake_patterns(monkeypatch, used={1})
+    setter = Mock(side_effect=RuntimeError("Operation unsafe at current time"))
+    monkeypatch.setattr(bridge.patterns, "setPatternLength", setter, raising=False)
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 192)
+    monkeypatch.setattr(bridge.general, "getRecPPB", lambda: 576, raising=False)
+    monkeypatch.setattr(bridge.general, "safeToEdit", lambda: safe, raising=False)
+    response = bridge._action_response({"action": "patterns.setLength", "params": {"index": 1, "bars": 2}})
+    assert response["ok"] is False and response["status"] == "unknown"
+    setter.assert_called_once_with(1, 24)
+
+
 def test_pattern_clear_and_picker(monkeypatch):
     _fake_patterns(monkeypatch, used={1, 2})
     cleared, shown = [], []

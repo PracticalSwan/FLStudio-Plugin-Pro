@@ -266,7 +266,7 @@ def _bridge_status():
     fl_version = _safe(lambda: ui.getVersion())
     return {
         "bridge_version": BRIDGE_VERSION,
-        "native_validation_revision": 1,
+        "native_validation_revision": 2,
         "protocol": PROTOCOL,
         "identity": _identity(),
         "project_state": _project_state,
@@ -1035,19 +1035,34 @@ def h_patterns_set_length(p):
     Verified live on 26.1.7: the unit is steps (16 = one 4/4 bar), not beats as
     the API stubs claim.
     """
-    index = _check_pattern_index(int(p["index"]))
+    index = p.get("index")
+    units = [key for key in ("bars", "beats", "steps") if p.get(key) is not None]
+    if type(index) is not int or not 1 <= index <= _pattern_max():
+        raise _RejectedBeforeDispatch("Expected a valid positive integer pattern index")
+    if len(units) != 1 or set(p) - {"index", "bars", "beats", "steps"}:
+        raise _RejectedBeforeDispatch("Give exactly one of bars, beats or steps")
+    unit = units[0]
+    value = p[unit]
+    if (type(value) not in (int, float) or not 0 < value <= 2**31 - 1
+            or (unit == "steps" and type(value) is not int)):
+        raise _RejectedBeforeDispatch("Expected a positive numeric length or integer step count")
     if not hasattr(patterns, "setPatternLength"):
         return _unsupported("Setting pattern length", "FL Studio 2026 (26.1+)")
-    per_bar = _beats_per_bar() * STEPS_PER_BEAT
-    if p.get("steps") is not None:
-        steps = float(p["steps"])
-    elif p.get("beats") is not None:
-        steps = float(p["beats"]) * STEPS_PER_BEAT
-    else:
-        steps = float(p["bars"]) * per_bar
+    # Do not assume 4/4 when the actual timebase cannot be read.
+    ppq = _safe(general.getRecPPQ)
+    ppb = _safe(getattr(general, "getRecPPB", lambda: None))
+    if any(type(v) is not int or not 1 <= v <= 2**31 - 1 for v in (ppq, ppb)):
+        raise _RejectedBeforeDispatch("Native pattern timebase unavailable")
+    per_bar = ppb / ppq * STEPS_PER_BEAT
+    steps = value * (per_bar if unit == "bars" else STEPS_PER_BEAT if unit == "beats" else 1)
+    if not 0 < steps <= 512 or round(steps) < 1:
+        raise _RejectedBeforeDispatch("Length must convert to 1..512 steps")
     steps = int(round(steps))
-    if steps < 1:
-        raise ValueError("length must be at least one step")
+    # API 29+ exposes a preflight predicate. Its positive result is not
+    # proof that the subsequent setter will succeed; exceptions stay unknown.
+    safe = _safe(getattr(general, "safeToEdit", lambda: None))
+    if safe is not True and not (type(safe) is int and safe == 1):
+        raise _RejectedBeforeDispatch("FL Studio does not report safe-to-edit state")
     patterns.setPatternLength(index, steps)
     length = _safe(patterns.getPatternLength, index)
     return {"ok": True, "index": index, "requested_steps": steps, "length_steps": length,

@@ -84,7 +84,7 @@ def test_transforms_reject_before_staging(monkeypatch):
     run(exercise)
 
 
-@pytest.mark.parametrize("revision", [None, False, True, 0, 2])
+@pytest.mark.parametrize("revision", [None, False, True, 0, 3])
 def test_loaded_legacy_controller_rejects_guarded_write_before_publish(tmp_path, monkeypatch, revision):
     bridge = BridgeClient(bridge_dir=tmp_path)
     heartbeat = {"identity": {"controller": "1:fixture", "project": 0},
@@ -96,6 +96,22 @@ def test_loaded_legacy_controller_rejects_guarded_write_before_publish(tmp_path,
         bridge.call("channels.setGridBit", index=0, position=0, value=True)
     with pytest.raises(RPCError, match="matching Batch 04"):
         bridge.call_batch([("channels.setGridBit", {"index": 0, "position": 0, "value": True})])
+    write.assert_not_called()
+    assert not bridge.operation_file.exists()
+
+
+@pytest.mark.parametrize("revision", [None, True, 0, 1, 3])
+def test_pattern_length_requires_corrected_controller_before_publish(tmp_path, monkeypatch, revision):
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    heartbeat = {"identity": {"controller": "1:fixture", "project": 0},
+                 "project_state": "ready", "native_validation_revision": revision}
+    monkeypatch.setattr(bridge, "_require_heartbeat", lambda *_: heartbeat)
+    write = Mock(side_effect=AssertionError("legacy controller must not receive command"))
+    monkeypatch.setattr(bridge, "_write_command", write)
+    with pytest.raises(RPCError, match="matching Batch 04"):
+        bridge.call("patterns.setLength", index=1, steps=12)
+    with pytest.raises(RPCError, match="matching Batch 04"):
+        bridge.call_batch([("meta.ping", {}), ("patterns.setLength", {"index": 1, "bars": 2})])
     write.assert_not_called()
     assert not bridge.operation_file.exists()
 
@@ -129,6 +145,9 @@ def test_exact_descriptor_schema_and_ambiguity_controls(monkeypatch):
     {"index": 1, "steps": "16"},
     {"index": 1, "steps": 16.0},
     {"index": 1, "steps": 0},
+    {"index": 1, "steps": 513},
+    {"index": 1, "beats": 129},
+    {"index": 1, "beats": 0.01},
     {"index": 1, "bars": "1"},
     {"index": 1, "bars": False},
     {"index": 1, "beats": -1},

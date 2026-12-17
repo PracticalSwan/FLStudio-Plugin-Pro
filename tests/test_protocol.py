@@ -136,7 +136,7 @@ def test_idle_ping_echo_and_heartbeat(idle):
             "last_id", "idle_calls", "midi_wakes", "automation", "ts", "identity",
             "project_state", "native_validation_revision"} == heartbeat.keys()
     assert type(heartbeat["native_validation_revision"]) is int
-    assert heartbeat["native_validation_revision"] == 1
+    assert heartbeat["native_validation_revision"] == 2
     assert heartbeat["pid"] == os.getpid()
     assert abs(heartbeat["ts"] - time.time()) < 2
 

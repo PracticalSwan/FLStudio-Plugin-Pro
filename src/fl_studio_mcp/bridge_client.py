@@ -123,7 +123,7 @@ def _check_pattern_length_result(params: dict, result: Any) -> Any:
         expected = None
     if (observed.get("ok") is True
             and type(observed.get("index")) is int and observed["index"] == params["index"]
-            and type(requested) is int and 1 <= requested <= 2**31 - 1
+            and type(requested) is int and 1 <= requested <= 512
             and requested == expected and type(length) is int and length == requested):
         return result
     return {**observed, "ok": False, "status": "unknown",
@@ -303,10 +303,12 @@ def _mutation_input_error(action, p):
         unit = units[0]
         value = p[unit]
         if unit == "steps":
-            if type(value) is not int or not 1 <= value <= 2**31 - 1:
-                return "Expected a positive integer step count"
-        elif not _bounded_duration(value, 2**31 - 1) or value == 0:
-            return "Expected a positive finite numeric length"
+            if type(value) is not int or not 1 <= value <= 512:
+                return "Expected an integer step count from 1 to 512"
+        elif not _bounded_duration(value, 128 if unit == "beats" else 2**31 - 1) or value == 0:
+            return "Expected a positive finite numeric length within the supported range"
+        elif unit == "beats" and round(value * 4) < 1:
+            return "Length must convert to at least one step"
     if action in ("patterns.rename", "channels.setName", "mixer.setName", "playlist.setTrackName"):
         if not isinstance(p.get("name"), str):
             return "Expected an explicit string name"
@@ -917,9 +919,10 @@ class BridgeClient:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
                 identity = heartbeat["identity"]
-                if (any(name in _NATIVE_VALIDATION_ACTIONS for name in actions)
-                        and (type(heartbeat.get("native_validation_revision")) is not int
-                             or heartbeat["native_validation_revision"] != 1)):
+                required_revision = (2 if "patterns.setLength" in actions else
+                                     1 if any(name in _NATIVE_VALIDATION_ACTIONS for name in actions) else 0)
+                revision = heartbeat.get("native_validation_revision")
+                if required_revision and (type(revision) is not int or not required_revision <= revision <= 2):
                     raise RPCError(action, "Reload the matching Batch 04 native controller before this operation",
                                    status="rejected")
                 policy = _remote_policy.get()

@@ -164,11 +164,11 @@ def register(tools: ToolRegistrar) -> None:
         ] = None,
         beats: Annotated[
             float | None,
-            Field(strict=True, gt=0, le=2**31 - 1, description="Target length in beats (quarter notes in 4/4). Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, gt=0, le=128, description="Target length in quarter-note units (4 steps per quarter note). Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
         steps: Annotated[
             int | None,
-            Field(strict=True, ge=1, le=2**31 - 1, description="Target length in 16th-note steps (4 per beat, 16 per 4/4 bar). Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, ge=1, le=512, description="Target length in 16th-note steps (1..512). Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
     ) -> dict[str, Any]:
         """Set a 1-based pattern's loop length in bars, beats, or 16th-note steps (FL Studio 2026+).

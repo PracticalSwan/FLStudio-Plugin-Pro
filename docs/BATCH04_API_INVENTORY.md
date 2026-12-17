@@ -11,7 +11,7 @@ The original installed census is retained; the matching corrected controller has
 | arrangement | 12 | 8 |
 | channels | 54 | 33 |
 | device | 37 | 1 |
-| general | 30 | 15 |
+| general | 30 | 16 |
 | launchMapPages | 12 | 0 |
 | midi | 1 | 0 |
 | mixer | 76 | 40 |
@@ -22,7 +22,7 @@ The original installed census is retained; the matching corrected controller has
 | transport | 20 | 12 |
 | ui | 72 | 19 |
 | utils | 24 | 0 |
-| Total | 452 | 165 |
+| Total | 452 | 166 |
 
 ## Controller functions by module
 
@@ -166,7 +166,7 @@ The original installed census is retained; the matching corrected controller has
 | `processRECEvent` | `mixer.setSlot`, `transport.setTempo`, `transport.setTimeSignature` |
 | `restoreUndo` | — |
 | `restoreUndoLevel` | — |
-| `safeToEdit` | — |
+| `safeToEdit` | `patterns.setLength` |
 | `saveUndo` | `project.saveUndo` |
 | `setDenominator` | `transport.setTimeSignature` |
 | `setNumerator` | `transport.setTimeSignature` |
@@ -637,7 +637,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
 | `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Live selection of patterns 1 and 2 |
 | `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps; all three input units requalified at 96 PPQ, 4/4 |
+| `patterns.setLength` | `h_patterns_set_length` | `pattern_set_length`, `register` | Live 16 to 32 to 16 steps; all three input units requalified at 96 PPQ, 4/4 on prior controller. Revision 2 preflight is offline-qualified only. |
 | `pianoroll.addArpeggio` | `h_pianoroll_add_arpeggio` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addChord` | `h_pianoroll_add_chord` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.addNotes` | `h_pianoroll_add_notes` | — | Legacy staging; typed callback tested separately |
@@ -1346,7 +1346,7 @@ The official MIDI scripting manual documents the following; the installed API ce
 | --- | --- | --- |
 | `OnProjectLoad(status)` | Load-start / success / error event, statuses 0 / 100 / 101 | Controller signature and values match; observed missed callbacks prevent verified binding. Do not infer a project identifier from generation equality. |
 | `general.getProjectTitle()`, `ui.getProgTitle()` | Project title / program title | Mutable display metadata, not a stable native project identity. No independently authenticated project identifier established. |
-| `general.safeToEdit()` | Returns 1 when native setters are safe | Installed but not exposed by the bridge; candidate for a narrowly qualified busy-state preflight. A positive result would not guarantee a subsequent setter succeeds or permit replay after an exception. |
+| `general.safeToEdit()` | Returns 1 when native setters are safe | Source revision 2 checks this predicate before the pattern-length setter; native execution of the correction remains unqualified. A positive result would not guarantee a subsequent setter succeeds or permit replay after an exception. |
 | `patterns.getPatternLength(index)`, `patterns.setPatternLength(index, length)` | Manual describes beats | Observed 4/4 native lengths use sixteenth-note steps; alternate-meter mutation failed busy, so unit and boundary behavior remain conditional. |
 | `general.getRecPPQ()`, `general.getRecPPB()`, `general.setNumerator(numerator)`, `general.setDenominator(denominator)` | Timebase and time-signature operations | Actual 96/192 PPQ and 4/4, 3/4 reads verified. Positive denominator changes and interpretation of PPB outside quarter-note denominators remain unqualified. |
 | `ui.openEventEditor(eventId, mode, newWindow=0)` | Opens the editor for the specified event; documented Piano Roll example uses channel record-event ID | Current channel-specific two-argument call exercised. Optional new-window behavior, automatic menu completion and independent score identity remain unqualified. |
