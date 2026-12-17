@@ -291,6 +291,14 @@ async def workflow_scope(directory: Path, timeout: float = 30.0):
 
 def _mutation_input_error(action, p):
     """Validate selected high-impact native mutation arguments before any edit."""
+    if action == "transport.setRecordingOptions":
+        optional = {"metronome", "countdown", "wait_for_input", "loop_record", "step_edit"}
+        if set(p) - (optional | {"toggle_overdub"}):
+            return "Unexpected recording option"
+        if any(p.get(key) is not None and type(p[key]) is not bool for key in optional):
+            return "Expected Boolean recording options or null"
+        if "toggle_overdub" in p and type(p["toggle_overdub"]) is not bool:
+            return "Expected Boolean toggle_overdub"
     if action in ("patterns.select", "patterns.rename", "patterns.setColor", "patterns.clear", "patterns.delete"):
         if type(p.get("index")) is not int or p["index"] < 1:
             return "Expected an explicit positive integer pattern index"
@@ -919,10 +927,11 @@ class BridgeClient:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
                 identity = heartbeat["identity"]
-                required_revision = (2 if "patterns.setLength" in actions else
+                required_revision = (3 if "transport.setRecordingOptions" in actions else
+                                     2 if "patterns.setLength" in actions else
                                      1 if any(name in _NATIVE_VALIDATION_ACTIONS for name in actions) else 0)
                 revision = heartbeat.get("native_validation_revision")
-                if required_revision and (type(revision) is not int or not required_revision <= revision <= 2):
+                if required_revision and (type(revision) is not int or not required_revision <= revision <= 3):
                     raise RPCError(action, "Reload the matching Batch 04 native controller before this operation",
                                    status="rejected")
                 policy = _remote_policy.get()

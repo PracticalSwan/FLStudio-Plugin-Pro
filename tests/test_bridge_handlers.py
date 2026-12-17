@@ -1818,3 +1818,48 @@ def test_piano_roll_open_refuses_invalid_target_before_selection(monkeypatch, pa
     select.assert_not_called()
     jump.assert_not_called()
     editor.assert_not_called()
+
+
+@pytest.mark.parametrize("args,unavailable", [
+    ({"metronome": True, "countdown": True}, "isPrecountEnabled"),
+    ({"metronome": True, "loop_record": True}, "FPT_LoopRecord"),
+    ({"metronome": True, "toggle_overdub": True}, "FPT_Overdub"),
+    ({"metronome": True, "countdown": "false"}, None),
+    ({"metronome": True, "toggle_overdub": 1}, None),
+    ({"metronome": True, "unknown_option": True}, None),
+])
+def test_recording_options_reject_entire_request_before_any_toggle(monkeypatch, args, unavailable):
+    monkeypatch.setattr(bridge.ui, "isMetronomeEnabled", lambda: False)
+    monkeypatch.setattr(bridge.ui, "isPrecountEnabled", lambda: False)
+    monkeypatch.setattr(bridge.ui, "isLoopRecEnabled", lambda: False)
+    if unavailable:
+        target = bridge.ui if unavailable.startswith("is") else bridge.midi
+        monkeypatch.delattr(target, unavailable)
+    toggle = Mock()
+    monkeypatch.setattr(bridge.transport, "globalTransport", toggle)
+    reply = bridge._action_response({"action": "transport.setRecordingOptions", "params": args})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    toggle.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [-1, 2, "0", 0.0])
+def test_recording_options_unrecognized_getter_fails_before_dispatch(monkeypatch, invalid):
+    monkeypatch.setattr(bridge.ui, "isMetronomeEnabled", lambda: False)
+    monkeypatch.setattr(bridge.ui, "isPrecountEnabled", lambda: invalid)
+    toggle = Mock()
+    monkeypatch.setattr(bridge.transport, "globalTransport", toggle)
+    reply = bridge._action_response({"action": "transport.setRecordingOptions",
+                                     "params": {"metronome": True, "countdown": True}})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    toggle.assert_not_called()
+
+
+def test_recording_options_native_exception_after_dispatch_remains_unknown(monkeypatch):
+    monkeypatch.setattr(bridge.ui, "isMetronomeEnabled", lambda: False)
+    monkeypatch.setattr(bridge.ui, "isPrecountEnabled", lambda: False)
+    toggle = Mock(side_effect=[None, RuntimeError("native second toggle failed")])
+    monkeypatch.setattr(bridge.transport, "globalTransport", toggle)
+    reply = bridge._action_response({"action": "transport.setRecordingOptions",
+                                     "params": {"metronome": True, "countdown": True}})
+    assert reply["ok"] is False and reply["status"] == "unknown"
+    assert toggle.call_count == 2

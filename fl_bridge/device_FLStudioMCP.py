@@ -266,7 +266,7 @@ def _bridge_status():
     fl_version = _safe(lambda: ui.getVersion())
     return {
         "bridge_version": BRIDGE_VERSION,
-        "native_validation_revision": 2,
+        "native_validation_revision": 3,
         "protocol": PROTOCOL,
         "identity": _identity(),
         "project_state": _project_state,
@@ -421,6 +421,14 @@ _UNVERIFIED_AUTOMATION_RECORDING = frozenset({
 
 def _mutation_input_error(action, p):
     """Validate selected high-impact native mutation arguments before any edit."""
+    if action == "transport.setRecordingOptions":
+        optional = {"metronome", "countdown", "wait_for_input", "loop_record", "step_edit"}
+        if set(p) - (optional | {"toggle_overdub"}):
+            return "Unexpected recording option"
+        if any(p.get(key) is not None and type(p[key]) is not bool for key in optional):
+            return "Expected Boolean recording options or null"
+        if "toggle_overdub" in p and type(p["toggle_overdub"]) is not bool:
+            return "Expected Boolean toggle_overdub"
     if action in ("patterns.select", "patterns.rename", "patterns.setColor", "patterns.clear", "patterns.delete"):
         if type(p.get("index")) is not int or p["index"] < 1:
             return "Expected an explicit positive integer pattern index"
@@ -828,7 +836,7 @@ def _recording_options():
     for key, (_fpt_name, getter) in _RECORDING_OPTIONS.items():
         fn = getattr(ui, getter, None)
         value = _safe(fn) if fn else None
-        out[key] = None if value is None else bool(value)
+        out[key] = bool(value) if type(value) in (bool, int) and value in (0, 1) else None
     return out
 
 
@@ -838,26 +846,32 @@ def h_transport_recording_options(_):
 
 def h_transport_set_recording_options(p):
     current = _recording_options()
-    changed = []
+    planned = []
+    # Validate every requested option and resolve every needed command before
+    # the first toggle. An unavailable later getter/command must not leave an
+    # earlier option changed.
     for key, (fpt_name, _getter) in _RECORDING_OPTIONS.items():
         want = p.get(key)
         if want is None:
             continue
         if current.get(key) is None:
-            raise ValueError("%s can't be read on this FL version, so it can't be set" % key)
-        if bool(want) != current[key]:
+            raise _RejectedBeforeDispatch("%s can't be read on this FL version, so it can't be set" % key)
+        if want != current[key]:
             fpt = _fpt(fpt_name)
             if fpt is None:
-                raise ValueError("midi.%s is not available on this FL version" % fpt_name)
-            transport.globalTransport(fpt, 1)
-            changed.append(key)
-            current[key] = bool(want)
+                raise _RejectedBeforeDispatch("midi.%s is not available on this FL version" % fpt_name)
+            planned.append((key, fpt, want))
     if p.get("toggle_overdub"):
         fpt = _fpt("FPT_Overdub")
         if fpt is None:
-            raise ValueError("midi.FPT_Overdub is not available on this FL version")
+            raise _RejectedBeforeDispatch("midi.FPT_Overdub is not available on this FL version")
+        planned.append(("overdub", fpt, None))
+    changed = []
+    for key, fpt, want in planned:
         transport.globalTransport(fpt, 1)
-        changed.append("overdub")
+        changed.append(key)
+        if key != "overdub":
+            current[key] = want
     # The ui getters only see a toggle after this callback returns: report the
     # states that were set rather than reading them again.
     return {"changed": changed, "options": current}

@@ -84,7 +84,7 @@ def test_transforms_reject_before_staging(monkeypatch):
     run(exercise)
 
 
-@pytest.mark.parametrize("revision", [None, False, True, 0, 3])
+@pytest.mark.parametrize("revision", [None, False, True, 0, 4])
 def test_loaded_legacy_controller_rejects_guarded_write_before_publish(tmp_path, monkeypatch, revision):
     bridge = BridgeClient(bridge_dir=tmp_path)
     heartbeat = {"identity": {"controller": "1:fixture", "project": 0},
@@ -100,7 +100,7 @@ def test_loaded_legacy_controller_rejects_guarded_write_before_publish(tmp_path,
     assert not bridge.operation_file.exists()
 
 
-@pytest.mark.parametrize("revision", [None, True, 0, 1, 3])
+@pytest.mark.parametrize("revision", [None, True, 0, 1, 4])
 def test_pattern_length_requires_corrected_controller_before_publish(tmp_path, monkeypatch, revision):
     bridge = BridgeClient(bridge_dir=tmp_path)
     heartbeat = {"identity": {"controller": "1:fixture", "project": 0},
@@ -188,3 +188,49 @@ def test_pattern_length_valid_arguments_reach_dispatch(tmp_path, monkeypatch, ar
     monkeypatch.setattr(bridge, "_exchange", exchange)
     bridge.call("patterns.setLength", **args)
     exchange.assert_called_once()
+
+
+@pytest.mark.parametrize("args", [
+    {"metronome": "false"}, {"countdown": 1}, {"wait_for_input": 0},
+    {"loop_record": "true"}, {"step_edit": 1}, {"toggle_overdub": None},
+    {"toggle_overdub": "false"},
+])
+def test_recording_options_reject_nonboolean_at_all_interfaces(tmp_path, monkeypatch, args):
+    from fl_studio_mcp.tools import transport
+
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    exchange = Mock(return_value={"result": {}, "results": []})
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    monkeypatch.setattr(transport, "get_client", lambda: bridge)
+    monkeypatch.setattr(meta, "get_client", lambda: bridge)
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all,compact,meta")
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            for tool, payload in [
+                ("transport_set_recording_options", args),
+                ("fl_transport", {"action": "set_recording_options", "args": args}),
+                ("fl_call_raw", {"action": "transport.setRecordingOptions", "params": args}),
+                ("fl_batch", {"actions": [
+                    {"action": "meta.ping"},
+                    {"action": "transport.setRecordingOptions", "params": args}]}),
+            ]:
+                assert (await client.call_tool(tool, payload)).is_error, tool
+                exchange.assert_not_called()
+    run(exercise)
+
+
+@pytest.mark.parametrize("revision", [None, False, True, 0, 1, 2, 4])
+def test_recording_options_require_matching_controller_before_publish(tmp_path, monkeypatch, revision):
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    heartbeat = {"identity": {"controller": "1:fixture", "project": 0},
+                 "project_state": "ready", "native_validation_revision": revision}
+    monkeypatch.setattr(bridge, "_require_heartbeat", lambda *_: heartbeat)
+    write = Mock()
+    monkeypatch.setattr(bridge, "_write_command", write)
+    with pytest.raises(RPCError, match="matching Batch 04"):
+        bridge.call("transport.setRecordingOptions", metronome=True)
+    with pytest.raises(RPCError, match="matching Batch 04"):
+        bridge.call_batch([("meta.ping", {}), ("transport.setRecordingOptions", {"metronome": True})])
+    write.assert_not_called()
+    assert not bridge.operation_file.exists()

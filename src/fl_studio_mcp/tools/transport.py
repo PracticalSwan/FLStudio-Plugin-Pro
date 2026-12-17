@@ -220,27 +220,27 @@ def register(tools: ToolRegistrar) -> None:
     def transport_set_recording_options(
         metronome: Annotated[
             Optional[bool],
-            Field(description="Set metronome click on (True) or off (False); omit/None to leave unchanged."),
+            Field(strict=True, description="Set metronome click on (True) or off (False); omit/None to leave unchanged."),
         ] = None,
         countdown: Annotated[
             Optional[bool],
-            Field(description="Set countdown before recording / precount on (True) or off (False); omit/None to leave unchanged."),
+            Field(strict=True, description="Set countdown before recording / precount on (True) or off (False); omit/None to leave unchanged."),
         ] = None,
         wait_for_input: Annotated[
             Optional[bool],
-            Field(description="Set wait-for-input-to-start-playing on (True) or off (False); omit/None to leave unchanged."),
+            Field(strict=True, description="Set wait-for-input-to-start-playing on (True) or off (False); omit/None to leave unchanged."),
         ] = None,
         loop_record: Annotated[
             Optional[bool],
-            Field(description="Set loop recording on (True) or off (False); omit/None to leave unchanged."),
+            Field(strict=True, description="Set loop recording on (True) or off (False); omit/None to leave unchanged."),
         ] = None,
         step_edit: Annotated[
             Optional[bool],
-            Field(description="Set step-editing mode on (True) or off (False); omit/None to leave unchanged."),
+            Field(strict=True, description="Set step-editing mode on (True) or off (False); omit/None to leave unchanged."),
         ] = None,
         toggle_overdub: Annotated[
             bool,
-            Field(description="Set True to flip blend-recording (overdub) mode; FL exposes no getter for overdub, so only toggling is supported."),
+            Field(strict=True, description="Set True to flip blend-recording (overdub) mode; FL exposes no getter for overdub, so only toggling is supported."),
         ] = False,
     ) -> dict[str, Any]:
         """Explicitly enable or disable FL Studio's recording toolbar switches in one call.

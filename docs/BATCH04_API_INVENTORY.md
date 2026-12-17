@@ -618,7 +618,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Live empty-rack bypass and restore; loaded-effect behavior conditional, 2026-12-18 |
 | `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
-| `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Live: -6/+3 dB with independent readback and complete insert restoration; other ranges conditional |
 | `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` | Live Batch 04 |
@@ -698,17 +698,17 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` | Live read response |
 | `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` | Live song/pattern/song round trip; independent reconciled readback, 2026-12-18 |
 | `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` | Pending/conditional; not live-qualified here |
-| `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Pending/conditional; not live-qualified here |
-| `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Pending/conditional; not live-qualified here |
+| `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Live: stopped absolute tick seeks 96/192/0, restored original transport; other units and boundaries conditional |
+| `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Pending/conditional; revision 2 two-option native round trip passed; corrected revision 3 requires native installation and positive qualification |
 | `transport.setTempo` | `h_transport_set_tempo` | `register`, `transport_set_tempo` | Prior representative evidence |
 | `transport.setTimeSignature` | `h_transport_set_time_signature` | `register`, `transport_set_time_signature` | Invalid input rejected; positive change unqualified |
 | `transport.start` | `h_transport_start` | `_capture_solo`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_play` | Pending/conditional; not live-qualified here |
 | `transport.status` | `h_transport_status` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_apply_intent`, `mixer_compare_masking`, `mixer_listen`, `piano_roll_export_midi`, `register`, `transport_status` | Live Batch 04 |
-| `transport.stepEdit` | `h_transport_step_edit` | `register`, `transport_step_edit` | Pending/conditional; not live-qualified here |
+| `transport.stepEdit` | `h_transport_step_edit` | `register`, `transport_step_edit` | Live: on/off with independent switch readback; observed switch to Pattern mode, subsequently restored Song mode; passthrough conditional |
 | `transport.stop` | `h_transport_stop` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_stop` | Pending/conditional; not live-qualified here |
 | `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` | Pending/conditional; not live-qualified here |
-| `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` | Pending/conditional; not live-qualified here |
-| `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Pending/conditional; not live-qualified here |
+| `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` | Live: toggle on/off with independent readback and restoration |
+| `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Live: toggle on/off with independent readback and restoration |
 | `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Pending/conditional; not live-qualified here |
 | `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` | Pending/conditional; not live-qualified here |
 | `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` | Live focused-window response, 2026-12-17 |
