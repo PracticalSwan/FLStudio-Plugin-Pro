@@ -387,8 +387,30 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
     published = False
     publishing = False
 
+    def verify_target():
+        # Bracket the selected-target read with ready-state identity checks.
+        # The score API still cannot independently authenticate its target.
+        before = client.call("meta.ping")
+        observed = client.call("project.metadata")
+        after = client.call("meta.ping")
+        if (any(p.get("identity") != identity or type(p.get("pid")) is not int
+                or p["pid"] != pid or p.get("project_state") != "ready" for p in (before, after))
+                or type(observed.get("selected_channel")) is not int
+                or type(observed.get("selected_pattern")) is not int
+                or observed["selected_channel"] != target["channel"]
+                or observed["selected_pattern"] != target["pattern"]):
+            raise ValueError("Piano Roll target or readiness changed")
+
     def publish():
         nonlocal published, publishing
+        # Revalidate after menu navigation, before exposing any request.
+        if target is not None:
+            try:
+                verify_target()
+            except (RPCError, TypeError, AttributeError) as exc:
+                raise ValueError("Piano Roll target could not be revalidated") from exc
+        if _has_pending_request(request_path):
+            raise ValueError("Another Piano Roll request appeared before publication")
         # Keep an edit off the queue until the expected native menu is ready
         # to launch. Expiry limits the window for a late manual trigger.
         request["expires_at"] = time.time() + (2 if mutating else min(15.0, max(1.0, wait_sec + 6.0)))
@@ -425,13 +447,7 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
                 state = None
         if state is not None and target is not None:
             try:
-                ping = client.call("meta.ping")
-                observed = client.call("project.metadata")
-                if (ping.get("identity") != identity
-                        or observed.get("selected_channel") != target["channel"]
-                        or observed.get("selected_pattern") != target["pattern"]
-                        or client.call("meta.ping").get("identity") != identity):
-                    state = None
+                verify_target()
             except Exception:
                 state = None
         if reservation is not None and state is not None and (

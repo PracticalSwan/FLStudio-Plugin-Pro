@@ -589,7 +589,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `channels.setPitch` | `h_channels_set_pitch` | `channel_set_pitch`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.setStepParam` | `h_channels_set_step_param` | `channel_set_step_param`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
-| `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Pending/conditional; not live-qualified here |
+| `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Live reversible 0 to 0.25 to 0, independent readback, 2026-12-18 |
 | `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
 | `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Pending/conditional; not live-qualified here |
@@ -598,8 +598,8 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `meta.ping` | `h_meta_ping` | `project_save`, `register` | Live Batch 04 |
 | `mixer.allTracks` | `h_mixer_all_tracks` | `mixer_all_tracks`, `mixer_bulk`, `mixer_compare_masking`, `mixer_organize`, `read_layout`, `register` | Live read response |
 | `mixer.arm` | `h_mixer_arm` | `mixer_arm`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.checkpointTrack` | `h_mixer_checkpoint_track` | — | Pending/conditional; not live-qualified here |
-| `mixer.colorValue` | `h_mixer_color_value` | `mixer_bulk`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.checkpointTrack` | `h_mixer_checkpoint_track` | — | Live independent mixer checkpoint; exact restored unused-insert state, 2026-12-18 |
+| `mixer.colorValue` | `h_mixer_color_value` | `mixer_bulk`, `register` | Live strict RGB color conversion, 2026-12-18 |
 | `mixer.count` | `h_mixer_count` | `mixer_count`, `register` | Live read response |
 | `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` | Live read response |
 | `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
@@ -607,15 +607,15 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Live idle track and all-track meter responses, 2026-12-17 |
-| `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Live unused-insert master route disable and restore, independent readback, 2026-12-18 |
 | `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Pending/conditional; not live-qualified here |
 | `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
-| `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` | Live normalized band-0 gain 0.5 to 0.6 to 0.5; other parameters conditional, 2026-12-18 |
 | `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
-| `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` | Live unused-insert master send 0.8 to 0.5 to 0.8; other routes conditional, 2026-12-18 |
 | `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` | Pending/conditional; not live-qualified here |
-| `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Live empty-rack bypass and restore; loaded-effect behavior conditional, 2026-12-18 |
 | `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
 | `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Pending/conditional; not live-qualified here |
@@ -630,8 +630,8 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` | Soft rename only; no native deletion |
 | `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Live pattern lookup, 2026-12-17 |
-| `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Live next-pattern selection, independent readback, 2026-12-18 |
+| `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Live previous-pattern selection, independent readback, 2026-12-18 |
 | `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
 | `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
@@ -696,7 +696,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.length` | `h_transport_length` | `register`, `transport_song_length` | Live read response |
 | `transport.record` | `h_transport_record` | `register`, `transport_record` | Recording authorization/fixture required |
 | `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` | Live read response |
-| `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` | Pending/conditional; not live-qualified here |
+| `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` | Live song/pattern/song round trip; independent reconciled readback, 2026-12-18 |
 | `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` | Pending/conditional; not live-qualified here |
 | `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Pending/conditional; not live-qualified here |
 | `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Pending/conditional; not live-qualified here |
@@ -716,10 +716,10 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `ui.hint` | `h_ui_hint` | `register`, `ui_hint` | Pending/conditional; not live-qualified here |
 | `ui.openPianoRoll` | `h_ui_open_piano_roll` | `register`, `ui_open_piano_roll_for_channel` | Live Batch 04 |
 | `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` | Pending/conditional; not live-qualified here |
-| `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` | Pending/conditional; not live-qualified here |
+| `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` | Live selected channel and routing readback, 2026-12-18 |
 | `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` | Pending/conditional; not live-qualified here |
 | `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` | Live selection/window used in native channel reorder and callback qualification, 2026-12-18 |
-| `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` | Pending/conditional; not live-qualified here |
+| `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` | Live read-only snap mode; positive setter still conditional, 2026-12-18 |
 
 ## MIDI callback entry points
 
@@ -1356,3 +1356,7 @@ Source: [Image-Line MIDI scripting manual](https://www.image-line.com/fl-studio-
 ## Native continuation (2026-12-18 ICT)
 
 Actual alternate native timebases, channel reorder with duplicate names, exact score targeting, both partial-insertion rollback branches, and original fixture restoration passed on isolated copies. FLP event 18 encodes sixteenth-note steps per beat (tested 2 and 8), not the displayed denominator. The controller did not report a project-load event or generation change on a same-process new-project transition; project-bound remote access remains restricted. The operation table records 15 newly qualified reversible controls. Positive loaded-plugin, device, meter setter and other pending/conditional cases are still not certified; see [Batch 04](BATCH04.md).
+
+## Callback concurrency and identity census (2026-12-18 ICT)
+
+Fresh installed introspection reconfirmed 14 modules and 452 callable symbols. Project author/genre/title, UI program title, recording filenames and timebase are not authoritative project identifiers. The controller reports MIDI wakes but no idle or load callback in the observed generation. The documented MIDI callbacks and meter setters do not expose separate numerator/denominator readback; the [Piano Roll Scripting API](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/pianoroll_scripting_api.htm) provides read-only score meter values, not a stable score/target identifier. The host now rechecks ready-state identity, PID, exact selection and queue availability at publication and validates the same binding after callback. Representative two-process local read concurrency passed; arbitrary operator GUI races, positive live meter setter and project binding remain conditional. The 12 updated handler rows reflect only the stated case, not universal operation qualification.

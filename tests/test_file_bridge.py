@@ -799,6 +799,74 @@ def test_targeted_read_binds_process_and_defers_queue_publication(native_piano_r
     assert [n.number for n in native.score.notes] == [55]
 
 
+@pytest.mark.parametrize("action", ["export_only", "clear"])
+@pytest.mark.parametrize("change", ["channel", "pattern", "generation", "loading", "queue"])
+def test_piano_roll_rechecks_target_and_queue_at_publication(native_piano_roll, monkeypatch, tmp_path, action, change):
+    from fl_studio_mcp import fl_windows
+
+    native, script = native_piano_roll
+    client, heartbeat, selected = _score_controller(monkeypatch, tmp_path)
+    original_queue = {"request_id": "other", "actions": [{"action": "export_only"}]}
+
+    def trigger(*_, publish, **kwargs):
+        if change == "channel":
+            selected["selected_channel"] = 1
+        elif change == "pattern":
+            selected["selected_pattern"] = 2
+        elif change == "generation":
+            heartbeat["identity"] = {**heartbeat["identity"], "project": 1}
+        elif change == "loading":
+            heartbeat["project_state"] = "loading"
+        else:
+            file_bridge._write_json(file_bridge.REQUEST_FILE, original_queue)
+        try:
+            publish()
+        except (ValueError, OSError):
+            return {"ok": False, "reason": "Target or queue changed before publication"}
+        script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([{"action": action}], channel=0, pattern=1)
+    assert not result["ok"] and result["status"] == "rejected"
+    assert result["staged_actions"] == 0
+    assert [n.number for n in native.score.notes] == [55]
+    if change == "queue":
+        assert file_bridge._read_json(file_bridge.REQUEST_FILE) == original_queue
+    else:
+        assert not file_bridge.REQUEST_FILE.exists()
+    if action == "clear":
+        assert client.recovery_status()["status"] == "rejected"
+
+
+@pytest.mark.parametrize("action", ["export_only", "clear"])
+@pytest.mark.parametrize("change", ["loading", "pid", "coerced_selection"])
+def test_piano_roll_invalid_post_callback_binding_is_unknown(native_piano_roll, monkeypatch, tmp_path, action, change):
+    from fl_studio_mcp import fl_windows
+
+    _, script = native_piano_roll
+    client, heartbeat, selected = _score_controller(monkeypatch, tmp_path)
+
+    def trigger(*_, publish, **kwargs):
+        publish()
+        script["apply"]()
+        if change == "loading":
+            heartbeat["project_state"] = "loading"
+        elif change == "pid":
+            heartbeat["pid"] = os.getpid() + 1
+        else:
+            selected["selected_channel"] = False
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run([{"action": action}], channel=0, pattern=1)
+    assert not result["ok"] and result["status"] == "unknown"
+    assert not result["target_selection_verified"] and result["staged_actions"] == 1
+    assert file_bridge._read_json(file_bridge.REQUEST_FILE) == []
+    if action == "clear":
+        assert client.recovery_status()["status"] == "unknown"
+
+
 def test_piano_roll_discards_legacy_list_queue(native_piano_roll):
     _, script = native_piano_roll
     file_bridge.REQUEST_FILE.write_text(json.dumps([{"action": "add_notes", "notes": [{"midi": 70}]}]))
