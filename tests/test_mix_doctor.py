@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+
+import pytest
+
 from fl_studio_mcp import fx_chains, mix_doctor
 from fl_studio_mcp.tools import mixer as mixer_tools
 
@@ -303,6 +307,8 @@ def test_load_effect_stages_a_preset_from_another_drive(monkeypatch, tmp_path):
 
 
 def test_load_effect_prefers_a_same_name_factory_preset_on_fls_drive(monkeypatch, tmp_path):
+    if os.name != "nt":
+        pytest.skip("drive-relative preset staging is a Windows scenario")
     from fl_studio_mcp import plugin_database
 
     user_preset = tmp_path / "userdb" / "Fruity Limiter.fst"
@@ -325,6 +331,8 @@ def test_load_effect_prefers_a_same_name_factory_preset_on_fls_drive(monkeypatch
 
 
 def test_staging_dir_moves_to_fls_drive_when_temp_differs(monkeypatch, tmp_path):
+    if os.name != "nt":
+        pytest.skip("drive-relative preset staging is a Windows scenario")
     import tempfile
     from pathlib import Path
 
