@@ -164,6 +164,20 @@ def test_batch_order_and_per_action_errors(idle, monkeypatch):
         client.call_batch([("test.mark", {"value": 3})] * 33)
 
 
+def test_zero_action_refusal_does_not_block_other_writers(idle, monkeypatch):
+    """An ok:False result carrying the controller's unchanged marker records a
+    non-blocking rejected receipt instead of an operator-blocking unknown one."""
+    monkeypatch.setitem(idle._HANDLERS, "test.refuse",
+                        lambda p: {"ok": False, "unchanged": True, "error": "not available here"})
+    client = BridgeClient()
+    result = client.call("test.refuse")
+    assert result["ok"] is False and result["status"] == "rejected"
+    assert client.recovery_status()["status"] == "rejected"
+    # A subsequent tracked mutation must not be refused by the receipt gate.
+    monkeypatch.setitem(idle._HANDLERS, "test.apply", lambda p: {"applied": True})
+    assert client.call("test.apply")["applied"] is True
+
+
 @pytest.mark.parametrize("raw", [
     '{"protocol":3.0,"id":100,"action":"test.mark"}',
     '{"protocol":3,"id":100,"action":"test.mark","params":{"x":NaN}}',

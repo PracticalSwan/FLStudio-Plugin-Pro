@@ -253,6 +253,10 @@ def _read_command():
 
 
 def _write_json(path, data):
+    # NOTE: the FL-embedded controller intentionally restricts filesystem I/O to
+    # open() (test-enforced: no os.replace), so publication is not atomic here.
+    # Clients reject malformed/partial JSON and re-poll, and the controller is
+    # single-threaded, which bounds the half-written-read window to one poll.
     body = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
     with open(path, "w", encoding="utf-8") as output:
         output.write(body)
@@ -1039,7 +1043,10 @@ def _beats_per_bar():
 
 
 def _unsupported(feature, needs):
-    return {"ok": False, "error": feature + " is not available in this FL Studio version",
+    # "unchanged" marks a zero-action refusal so the host records a non-blocking
+    # rejected receipt instead of an operator-blocking unknown one.
+    return {"ok": False, "unchanged": True,
+            "error": feature + " is not available in this FL Studio version",
             "hint": "Requires " + needs + ". Use fl_introspect to see what this FL build exposes."}
 
 
@@ -1106,9 +1113,11 @@ def h_patterns_duplicate_data(p):
 def h_patterns_clear(p):
     """patterns.clearPattern(index) exists from FL 2026 (26.1.3).
 
-    FL 26.1.7 clears at once. Earlier 2026 builds were reported to ask in a
-    modal Confirm dialog first; this call then returns only once the user
-    answers, and the server reports a pending confirmation on timeout.
+    WARNING (verified on FL 26.2.1 build 5875): this call opens a modal Confirm
+    dialog and blocks this controller's callback thread until a human answers it,
+    starving the bridge heartbeat (clients then see "bridge unavailable") until
+    the dialog is answered. Answer it at the FL window; the receipt left behind
+    is uncertain until reconciled. Earlier builds reportedly cleared at once.
     """
     index = _check_pattern_index(int(p["index"]))
     if not hasattr(patterns, "clearPattern"):
@@ -1804,23 +1813,23 @@ def h_mixer_load_effect(p):
     tr = _mixer_track(p["track"])
     preset = str(p.get("preset") or "")
     if not preset.lower().endswith(".fst") or not os.path.isabs(preset):
-        raise ValueError("preset must be an absolute path to an .fst file")
+        raise _RejectedBeforeDispatch("preset must be an absolute path to an .fst file")
     count = _slot_count(tr)
     if count <= 0:
-        raise ValueError("mixer track %d has no FX slots" % tr)
+        raise _RejectedBeforeDispatch("mixer track %d has no FX slots" % tr)
     before = _slot_names(tr, count)
     if len(before) >= count:
-        raise ValueError("all %d FX slots of mixer track %d are full" % (count, tr))
+        raise _RejectedBeforeDispatch("all %d FX slots of mixer track %d are full" % (count, tr))
     data_system = _fl_data_system_dir(p)
     if not data_system:
-        return {"ok": False, "error": "FL Studio's install folder is unknown",
+        return {"ok": False, "unchanged": True, "error": "FL Studio's install folder is unknown",
                 "hint": "pass fl_dir, the folder that contains FL's Data and Shared folders"}
     try:
         relative = os.path.relpath(preset, data_system)
     except ValueError:
         # FL only takes a path relative to Data/System, and none reaches another
         # drive. The server copies the preset to FL's drive and asks again.
-        return {"ok": False, "track": tr, "other_drive": True, "data_system": data_system,
+        return {"ok": False, "unchanged": True, "track": tr, "other_drive": True, "data_system": data_system,
                 "error": "the preset is on another drive than FL Studio",
                 "hint": "copy the .fst to the drive FL Studio is installed on"}
     ui.launchAudioEditor(False, "", tr, relative, "")
@@ -2386,7 +2395,7 @@ def h_plugins_set_preset(p):
     idx, slot, ug = _resolve_plugin_loc(p)
     preset = int(p["preset"])
     if not hasattr(plugins, "setPreset"):
-        return {"ok": False,
+        return {"ok": False, "unchanged": True,
                 "error": "plugins.setPreset is not exposed by FL's Python API; "
                          "step presets with plugin_next_preset / plugin_prev_preset."}
     plugins.setPreset(preset, idx, slot, ug)

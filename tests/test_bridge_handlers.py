@@ -857,6 +857,14 @@ def test_mixer_load_effect_reports_another_drive(monkeypatch, tmp_path):
     preset = str(tmp_path / "Fruity Limiter.fst")
     r = bridge._execute("mixer.loadEffect", {"track": 1, "preset": preset, "fl_dir": str(tmp_path)})
     assert r["ok"] is False and r["other_drive"] is True and launched == []
+    assert r["unchanged"] is True, "zero-action refusals must carry the non-blocking marker"
+
+
+def test_plugins_set_preset_refusal_carries_unchanged_marker(monkeypatch):
+    monkeypatch.delattr(bridge.plugins, "setPreset", raising=False)
+    r = bridge._execute("plugins.setPreset", {"index": 0, "slot": -1, "preset": 0})
+    assert r["ok"] is False and r["unchanged"] is True
+    assert "plugin_next_preset" in r["error"]
 
 
 def test_fl_data_system_dir_prefers_the_running_fl(monkeypatch):

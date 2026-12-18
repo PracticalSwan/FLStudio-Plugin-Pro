@@ -194,8 +194,11 @@ def register(tools: ToolRegistrar) -> None:
 
         Use to empty an entire pattern across all channels; use `piano_roll_clear` or
         `channel_clear_step_sequence` to erase only one channel. Undoable via `project_undo`.
-        Older FL builds return `ok=False`; builds that show a modal confirmation dialog
-        return `pending_confirmation=True` until the user responds in FL Studio.
+        Older FL builds return `ok=False`. Verified on FL 26.2.1 build 5875: this call
+        opens a modal Confirm dialog in FL Studio and blocks until a human answers it at
+        the FL window; the bridge heartbeat pauses while the dialog is open, so other
+        clients briefly see the bridge as unavailable. The receipt stays uncertain until
+        reconciled with an independent readback.
         """
         try:
             return get_client().call("patterns.clear", index=index)

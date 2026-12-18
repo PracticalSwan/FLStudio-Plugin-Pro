@@ -1015,7 +1015,14 @@ class BridgeClient:
                             state = incomplete_status(result)
                             if (state is None and isinstance(result, dict)
                                     and result.get("ok", True) is not True):
-                                state = "unknown"
+                                if result.get("unchanged") is True:
+                                    # A zero-action refusal (unsupported action or a
+                                    # pre-dispatch refusal): nothing was applied, so
+                                    # the receipt must not block other writers.
+                                    state = "rejected"
+                                    result["status"] = "rejected"
+                                else:
+                                    state = "unknown"
                             if state == "unknown" and isinstance(result, dict):
                                 result.setdefault("status", "unknown")
                         final_state = "dispatched" if state == "pending" else state or "acknowledged"
