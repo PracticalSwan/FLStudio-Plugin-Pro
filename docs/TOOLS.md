@@ -144,8 +144,8 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `mixer_load_effect` | track, plugin, preset? | write | Load an effect plugin or named `.fst` preset into the next free 0-based FX slot of a Mixer track. |
 | `mixer_peaks` | track?, include_silent? | read | Take an instant snapshot of FL Studio Mixer peak meters (`left`/`right` linear, `peak_db` in dBFS, and `clipping`). |
 | `mixer_set_volume_db` | track, db | write | Set a Mixer track fader to an exact level in decibels and verify the result via readback. |
-| `mixer_peak_watch` | seconds?, play?, start_bar?, end_bar? | read | Monitor FL Studio playback for 1–120 seconds and return the maximum held peak (dBFS) per Mixer track. |
-| `mixer_diagnose` | listen_seconds?, start_bar?, end_bar? | read | Analyze the mix for level, routing, EQ, effects-order and stem-group issues. |
+| `mixer_peak_watch` | seconds?, play?, start_bar?, end_bar? | write | Monitor FL Studio playback for 1–120 seconds and return the maximum held peak (dBFS) per Mixer track. |
+| `mixer_diagnose` | listen_seconds?, start_bar?, end_bar? | write | Analyze the mix for level, routing, EQ, effects-order and stem-group issues. |
 | `mixer_select` | track | write | Focus and highlight a single Mixer track in FL Studio's Mixer window. |
 | `mixer_get_eq` | track | read | Read all three built-in Mixer track EQ bands (0 = low, 1 = mid, 2 = high) in normalized and real units (dB, Hz). |
 | `mixer_set_eq_band` | track, band, gain?, frequency?, gain_db?, freq_hz?, bandwidth? | write | Adjust one band (0 = low, 1 = mid, 2 = high) of a Mixer track's built-in 3-band EQ in real or normalized units. |
@@ -161,7 +161,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `mixer_list_chains` |  | read | List built-in FL Studio stock FX chain recipes (names, purposes, plugins, slot mix, and real-unit targets). |
 | `mixer_apply_chain` | track, chain, dry_run? | write ⚠ | Preview or apply a curated multi-plugin FL Studio stock FX chain onto a Mixer track with verified settings. |
 | `mixer_listen` | seconds?, start_bar?, end_bar?, target_lufs?, reference_path?, output_path?, backend?, device? | write ⚠ | Audition the live FL Studio mix without closing FL Studio and return full BS.1770 loudness, true peak, tonal balance, and stereo metrics. |
-| `mixer_compare_masking` | track_a, track_b, seconds?, start_bar?, end_bar?, backend?, device? | read | Solo two Mixer tracks one after another, capture their live audio, and detect real per-band spectral masking clashes (20 Hz–16 kHz). |
+| `mixer_compare_masking` | track_a, track_b, seconds?, start_bar?, end_bar?, backend?, device? | write | Solo two Mixer tracks one after another, capture their live audio, and detect real per-band spectral masking clashes (20 Hz–16 kHz). |
 | `mixer_setup_sidechain` | source_track, target_track, style?, amount?, slot?, auto_load?, measure_seconds?, start_bar?, end_bar?, dry_run? | write ⚠ | Route a silent (0%) sidechain send from `source_track` to `target_track` and configure sidechain compression with a scoped rollback checkpoint. |
 | `mixer_setup_send` | source_tracks, return_track?, effect?, preset?, send_level?, name?, color?, dry_run? | write ⚠ | Create and wire a parallel FX send/return bus (e.g. shared 100%-wet reverb or synced delay) for one or more Mixer inserts in a single step. |
 | `mixer_auto_fix` | listen_seconds?, start_bar?, end_bar?, severities?, allow_organize?, max_fixes?, dry_run? | write ⚠ | Run `mixer_diagnose` and preview or apply its safe, actionable fixes in one checkpointed batch. |
