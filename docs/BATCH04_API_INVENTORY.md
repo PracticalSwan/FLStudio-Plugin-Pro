@@ -556,7 +556,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | --- | --- | --- | --- |
 | `arrangement.clearSelection` | `h_arr_clear_selection` | `_section`, `arrangement_clear_selection`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `arrangement.current` | `h_arr_current` | `arrangement_current`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
-| `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` | Pending/conditional; not live-qualified here |
+| `arrangement.jumpMarker` | `h_arr_jump_marker` | `arrangement_jump_marker`, `register` | Live positive with a live marker: jump moved the playhead (fresh position readback), 2026-12-19; requires an existing marker |
 | `arrangement.list` | `h_arr_list` | `arrangement_list`, `register` | Unavailable identity/list; corrected host reports unknown; prior placeholder response |
 | `arrangement.playTime` | `h_arr_play_time` | `arrangement_play_time`, `register` | Live read response |
 | `arrangement.select` | `h_arr_select` | `arrangement_select`, `register` | Unsupported switching |
@@ -578,7 +578,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `channels.info` | `h_channels_info` | `channel_info`, `register` | Live Batch 04 |
 | `channels.mute` | `h_channels_mute` | `channel_mute`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `channels.quickQuantize` | `h_channels_quick_quantize` | `channel_quick_quantize`, `register` | Restricted: native note readback unavailable; use score quantize |
-| `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Pending/conditional; not live-qualified here |
+| `channels.rerollLoopStarter` | `h_channels_reroll_loop_starter` | `channel_reroll_loop_starter`, `register` | Live dispatch, 2026-12-19; bounded: native IndexError (no-op) on the step-less Sampler channel and no loop-starter getter exists; receipt reconciled after fresh reads established no observable change |
 | `channels.routeToMixer` | `h_channels_route_to_mixer` | `channel_route_to_mixer`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.select` | `h_channels_select` | `channel_select`, `register` | Live selection/window used in native channel reorder and callback qualification, 2026-12-18 |
 | `channels.selected` | `h_channels_selected` | `channel_selected`, `register` | Live read response |
@@ -614,7 +614,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setPan` | `h_mixer_set_pan` | `mixer_set_pan`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setSendLevel` | `h_mixer_set_send_level` | `mixer_set_send_level`, `register` | Live unused-insert master send 0.8 to 0.5 to 0.8; other routes conditional, 2026-12-18 |
-| `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.setSlot` | `h_mixer_set_slot` | `mixer_set_slot`, `register` | Live enable/mix round trips with fresh slot readback and exact restoration, 2026-12-19 |
 | `mixer.setSlotsEnabled` | `h_mixer_set_slots_enabled` | `mixer_set_slots_enabled`, `register` | Live empty-rack bypass and restore; loaded-effect behavior conditional, 2026-12-18 |
 | `mixer.setStereoSep` | `h_mixer_set_stereo_sep` | `mixer_set_stereo_separation`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
@@ -622,18 +622,18 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Live solo/unsolo with independent `isTrackSolo` readback, 2026-12-19 |
 | `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` | Live Batch 04 |
-| `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` | Pending/conditional; not live-qualified here |
-| `patterns.clone` | `h_patterns_clone` | `pattern_clone`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` | Live with modal finding, 2026-12-19: clearPattern opened a modal Confirm on FL 26.2.1.5875 (the clear-at-once docstring claim is wrong for this build); the modal blocks the controller and starves the heartbeat until answered; independent score read confirmed the cleared pattern |
+| `patterns.clone` | `h_patterns_clone` | `pattern_clone`, `register` | Live: the clone landed adjacent to the source and its 16-note content matched the source by independent score read, 2026-12-19 |
 | `patterns.count` | `h_patterns_count` | `pattern_count`, `register` | Live Batch 04 |
 | `patterns.create` | `h_patterns_create` | `pattern_create`, `register` | Live Batch 04 |
 | `patterns.current` | `h_patterns_current` | `pattern_current`, `register` | Live Batch 04 |
 | `patterns.delete` | `h_patterns_delete` | `pattern_delete`, `register` | Soft rename only; no native deletion |
-| `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.duplicateData` | `h_patterns_duplicate_data` | `pattern_duplicate_data`, `register` | Live: duplicatePatternData duplicates data in place (16 to 32 notes, length 32) with score readback, 2026-12-19 |
 | `patterns.findByName` | `h_patterns_find_by_name` | `pattern_find_by_name`, `register` | Live pattern lookup, 2026-12-17 |
 | `patterns.jumpNext` | `h_patterns_jump_next` | `pattern_jump_to_next`, `register` | Live next-pattern selection, independent readback, 2026-12-18 |
 | `patterns.jumpPrev` | `h_patterns_jump_prev` | `pattern_jump_to_previous`, `register` | Live previous-pattern selection, independent readback, 2026-12-18 |
 | `patterns.list` | `h_patterns_list` | `pattern_list`, `register` | Live Batch 04 |
-| `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Pending/conditional; not live-qualified here |
+| `patterns.move` | `h_patterns_move` | `pattern_move`, `register` | Live relative move up/down of the selected pattern with list-order readback and restoration, 2026-12-19 |
 | `patterns.rename` | `h_patterns_rename` | `pattern_rename`, `register` | Live Batch 04 |
 | `patterns.select` | `h_patterns_select` | `pattern_select`, `register` | Live selection of patterns 1 and 2 |
 | `patterns.setColor` | `h_patterns_set_color` | `pattern_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
@@ -648,7 +648,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `pianoroll.quantize` | `h_pianoroll_quantize` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.read` | `h_pianoroll_read` | — | Legacy staging; typed callback tested separately |
 | `pianoroll.transpose` | `h_pianoroll_transpose` | — | Legacy staging; typed callback tested separately |
-| `playlist.addMarker` | `h_playlist_add_marker` | `playlist_add_marker`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.addMarker` | `h_playlist_add_marker` | `playlist_add_marker`, `register` | Live: addAutoTimeMarker added a named marker at bar 1 (marker-list readback); no native marker deletion, so restoration is by project reload, 2026-12-19 |
 | `playlist.allTracks` | `h_playlist_all_tracks` | `playlist_all_tracks`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `playlist.deleteClip` | `h_playlist_delete_clip` | `playlist_delete_clip`, `register` | Unsupported native deletion |
 | `playlist.deleteMarker` | `h_playlist_delete_marker` | `playlist_delete_marker`, `register` | Unsupported native deletion |
@@ -657,10 +657,10 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `playlist.muteTrack` | `h_playlist_mute_track` | `playlist_mute_track`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `playlist.placePattern` | `h_playlist_place_pattern` | `playlist_place_pattern`, `register` | Unsupported native placement |
 | `playlist.refresh` | `h_playlist_refresh` | `playlist_refresh`, `register` | Pending/conditional; not live-qualified here |
-| `playlist.selectTool` | `h_playlist_select_tool` | `playlist_select_tool`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.selectTool` | `h_playlist_select_tool` | `playlist_select_tool`, `register` | Live: pencil/select tool switches acknowledged and operator-confirmed visually, 2026-12-19; no native selected-tool getter |
 | `playlist.setTrackColor` | `h_playlist_set_track_color` | `playlist_set_track_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `playlist.setTrackName` | `h_playlist_set_track_name` | `playlist_set_track_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
-| `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Pending/conditional; not live-qualified here |
+| `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Live solo/unsolo with independent is_solo readback, 2026-12-19 |
 | `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` | Live read response |
 | `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` | Live read response |
 | `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Live positive on loaded Fruity Delay 3 (4 matches for "time"), 2026-12-19; prior no-plugin negative response retained |
@@ -676,20 +676,20 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Live preset navigation with parameter-snapshot evidence, 2026-12-19; return to a loaded .fst init state is not establishable because the preset index/name is unreadable |
 | `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Live normalized set with independent value/display readback and restoration, 2026-12-19 |
 | `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` | Live real-unit set (60% verified true) with readback and restoration, 2026-12-19; out-of-range target (120% on a capped parameter) leaves the value unchanged and reports verified false |
-| `plugins.setPreset` | `h_plugins_set_preset` | `plugin_set_preset`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.showEditor` | `h_plugins_show_editor` | `plugin_show_editor`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.setPreset` | `h_plugins_set_preset` | `plugin_set_preset`, `register` | Unsupported on API 45 (plugins.setPreset is not exposed); the documented next/prev navigation is qualified; the zero-action refusal records a blocking unknown receipt (host finding), 2026-12-19 |
+| `plugins.showEditor` | `h_plugins_show_editor` | `plugin_show_editor`, `register` | Live show/hide dispatches with operator-visual confirmation of the Fruity Delay 3 editor appearing/disappearing, 2026-12-19; top-level window enumeration does not observe the child editor window |
 | `project.changedFlag` | `h_project_changed_flag` | `_changed_flag_check`, `check`, `project_changed_flag`, `project_save`, `register` | Live read response |
 | `project.loadStatus` | `h_project_load_status` | `project_load_status`, `register` | Live read response |
 | `project.metadata` | `h_project_metadata` | `_changed_flag_check`, `check`, `fl_session_console`, `piano_roll_export_midi`, `project_metadata`, `register`, `song_to_dnb_flip` | Prior representative evidence |
 | `project.new` | `h_project_new` | `project_new`, `register` | Structural change; not exercised |
 | `project.open` | `h_project_open` | `project_open`, `register` | Structural change; not exercised |
-| `project.redo` | `h_project_redo` | `project_redo`, `register` | Pending/conditional; not live-qualified here |
+| `project.redo` | `h_project_redo` | `project_redo`, `register` | Live: undoDown dispatched with the undo-level hint returning (2/7 back to 1/7) and project state intact, 2026-12-19; getUndoHistoryPos on this build does not move as its name suggests (observation recorded) |
 | `project.render` | `h_project_render` | — | Prior representative evidence |
 | `project.save` | `h_project_save` | `project_save`, `register` | Prior representative evidence |
 | `project.saveAs` | `h_project_save_as` | `project_save_as`, `register` | Rejected; native Save As unavailable |
-| `project.saveUndo` | `h_project_save_undo` | `_apply_eq2_limiter_plan`, `mixer_apply_intent`, `mixer_auto_fix`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_bulk`, `mixer_organize`, `mixer_setup_send`, `mixer_setup_sidechain`, `plugin_patch_morph`, `plugin_shape_sound`, `project_save_undo`, `register` | Pending/conditional; not live-qualified here |
+| `project.saveUndo` | `h_project_save_undo` | `_apply_eq2_limiter_plan`, `mixer_apply_intent`, `mixer_auto_fix`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_bulk`, `mixer_organize`, `mixer_setup_send`, `mixer_setup_sidechain`, `plugin_patch_morph`, `plugin_shape_sound`, `project_save_undo`, `register` | Live: saveUndo grew the undo history 6 to 7 with history readback, 2026-12-19 |
 | `project.snapshot` | `h_project_snapshot` | `project_snapshot`, `register` | Live structured snapshot, 2026-12-17 |
-| `project.undo` | `h_project_undo` | `project_undo`, `register` | Pending/conditional; not live-qualified here |
+| `project.undo` | `h_project_undo` | `project_undo`, `register` | Live: undoUp dispatched with the undo-level hint moving (1/6 to 2/7) and project state intact, 2026-12-19; getUndoHistoryPos on this build does not move as its name suggests (observation recorded) |
 | `project.undoHistory` | `h_project_undo_history` | `project_undo_history`, `register` | Live read response |
 | `project.version` | `h_project_version` | `project_version`, `register` | Live read response |
 | `transport.jog` | `h_transport_jog` | `register`, `transport_jog` | Live dispatch with acknowledged receipts, 2026-12-19; bounded: on the empty one-bar song fixture a press moved to the region end (383 ticks) and clamped, so general step-unit semantics are not established and the typed "16th-note steps" description did not match observed behavior |
@@ -697,7 +697,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.record` | `h_transport_record` | `register`, `transport_record` | Recording authorization/fixture required |
 | `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` | Live read response |
 | `transport.setLoopMode` | `h_transport_set_loop_mode` | `_section`, `register`, `transport_set_loop_mode` | Live song/pattern/song round trip; independent reconciled readback, 2026-12-18 |
-| `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` | Pending/conditional; not live-qualified here |
+| `transport.setPlaybackSpeed` | `h_transport_set_playback_speed` | `register`, `transport_set_playback_speed` | Live: 1.25x speed change operator-confirmed audibly with 1.0 restoration and stopped transport, 2026-12-19; no native speed getter |
 | `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Live: stopped absolute tick seeks 96/192/0, restored original transport; other units and boundaries conditional |
 | `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Live revision 3 native round trip; combined set, idempotent repeat, independent readback and restoration, 2026-12-19; overdub has no native getter |
 | `transport.setTempo` | `h_transport_set_tempo` | `register`, `transport_set_tempo` | Prior representative evidence |
@@ -709,15 +709,15 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` | Live four spaced pulses moved the tempo (126→145/147) with restoration via the qualified setter, 2026-12-19; rapid unspaced taps had no observed effect |
 | `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` | Live: toggle on/off with independent readback and restoration |
 | `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Live: toggle on/off with independent readback and restoration |
-| `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Pending/conditional; not live-qualified here |
-| `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` | Pending/conditional; not live-qualified here |
+| `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Live with focused-node caption readback (caption changed per direction and returned), 2026-12-19; operator-confirmed the selection movement |
+| `ui.browserSelect` | `h_ui_browser_select` | `register`, `ui_browser_select` | Live toggle on the highlighted node with operator-visual confirmation, 2026-12-19; select and preview actions stay conditional (content-load risk) |
 | `ui.focusedWindow` | `h_ui_focused` | `register`, `ui_focused_window` | Live focused-window response, 2026-12-17 |
-| `ui.hideWindow` | `h_ui_hide_window` | `register`, `ui_hide_window` | Pending/conditional; not live-qualified here |
-| `ui.hint` | `h_ui_hint` | `register`, `ui_hint` | Pending/conditional; not live-qualified here |
+| `ui.hideWindow` | `h_ui_hide_window` | `register`, `ui_hide_window` | Live: browser window hidden and restored via showWindow with operator-visual confirmation, 2026-12-19 |
+| `ui.hint` | `h_ui_hint` | `register`, `ui_hint` | Live: setHintMsg dispatched and the operator confirmed the exact hint text appeared; no hint getter exists, 2026-12-19 |
 | `ui.openPianoRoll` | `h_ui_open_piano_roll` | `register`, `ui_open_piano_roll_for_channel` | Live Batch 04 |
-| `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` | Pending/conditional; not live-qualified here |
+| `ui.scrollToChannel` | `h_ui_scroll_to_channel` | `register`, `ui_scroll_to_channel` | Live dispatch with selection verification (channel 0) and operator-confirmed rack highlight, 2026-12-19; no scroll-position getter |
 | `ui.selectedChannel` | `h_ui_selected_channel` | `register`, `ui_selected_channel` | Live selected channel and routing readback, 2026-12-18 |
-| `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` | Pending/conditional; not live-qualified here |
+| `ui.showPicker` | `h_ui_show_picker` | `register`, `ui_show_picker` | Live: the plugin picker opened, operator-confirmed and closed with Escape; no API close exists, 2026-12-19 |
 | `ui.showWindow` | `h_ui_show_window` | `register`, `ui_show_window` | Live selection/window used in native channel reorder and callback qualification, 2026-12-18 |
 | `ui.snapMode` | `h_ui_snap_mode` | `register`, `ui_snap_mode` | Live read-only snap mode; positive setter still conditional, 2026-12-18 |
 

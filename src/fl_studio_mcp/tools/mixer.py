@@ -1385,7 +1385,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             info["note"] = "FL's fader moves in steps too coarse to hit levels below about -60 dB exactly."
         return info
 
-    @tools.read("Watch Mixer Peaks During Playback")
+    @tools.write("Watch Mixer Peaks During Playback", idempotent=False)
     def mixer_peak_watch(
         seconds: Annotated[
             float,
@@ -1418,7 +1418,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                   for t, v in sorted(held.items(), key=lambda kv: -kv[1])]
         return {"seconds": seconds, "section": section, "samples": samples, "started_playback": started, "tracks": tracks}
 
-    @tools.read("Diagnose Mix")
+    @tools.write("Diagnose Mix", idempotent=False)
     def mixer_diagnose(
         listen_seconds: Annotated[
             float,
@@ -1956,7 +1956,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                 cap["path"] = None
         return out
 
-    @tools.read("Compare Spectral Masking Between Two Tracks")
+    @tools.write("Compare Spectral Masking Between Two Tracks", idempotent=False)
     def mixer_compare_masking(
         track_a: Annotated[
             int,

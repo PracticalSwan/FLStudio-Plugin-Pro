@@ -23,12 +23,9 @@ Verification dates and sources reflect research on 2026-12-19 against official v
 | Codex CLI / Codex app | Yes (`[mcp_servers]` in `~/.codex/config.toml`, project `.codex/config.toml` for trusted projects) | Yes | OAuth, bearer env var, custom headers | `codex mcp add` | Documented but untested |
 | Claude Desktop | Yes (`mcpServers` in `%APPDATA%\Claude\claude_desktop_config.json`) | Yes (custom connectors, cloud-side, HTTPS 443) | OAuth, API key, or none | Settings → Developer → Edit Config | Documented but untested |
 | Claude Code | Yes (`.mcp.json` project scope, `~/.claude.json` local/user scopes) | Yes | OAuth 2.0, bearer headers | `claude mcp add` | Documented but untested |
-| Gemini CLI | Yes (`mcpServers` in `~/.gemini/settings.json` or project `.gemini/settings.json`) | Yes (`httpUrl` key) | OAuth 2.0 + DCR, custom headers | `gemini mcp add` | Documented but untested |
-| Antigravity CLI (Google's successor client for individual Gemini users) | Yes (`~/.gemini/config/mcp_config.json`, workspace `.agents/mcp_config.json`) | Yes — explicitly no legacy HTTP+SSE | OAuth 2.0 + PKCE (CIMD/DCR), custom headers | `mcpServers` map | Documented but untested |
 | Grok (xAI consumer app) | Cloud-side stdio for Grok Bot plugins only; local stdio only via documented third-party tunneling (ngrok/Cloudflare) | Yes — server must be reachable on the public internet | OAuth 2.1 + PKCE, bearer, custom headers | grok.com/connectors → Custom MCP | Documented but untested |
 | Grok (xAI API) | No | Yes (plus legacy SSE) | Authorization token + headers | API request payload | Documented but untested |
 | Cursor (docs now published as Grok Build) | Yes (`~/.cursor/mcp.json` global, `.cursor/mcp.json` project) | Yes | OAuth + PKCE (DCR or static `auth`), headers, env interpolation | `mcpServers` map | Documented but untested |
-| Visual Studio Code + GitHub Copilot | Yes (`.vscode/mcp.json` with `servers` + `inputs`; `~/.copilot/mcp-config.json` portable format) | Yes (`type: "http"`; SSE fallback) | OAuth, secret-storage inputs, env refs | MCP: Add Server command | Documented but untested; 128-tool per-request cap documented by Microsoft |
 | Windsurf / Devin Desktop (Windsurf became Devin Desktop in June 2026; legacy paths still read) | Yes (`%AppData%\devin\mcp_config.json`; legacy `~/.codeium/windsurf/mcp_config.json`) | Yes (`serverUrl` + headers; OAuth for remote only) | OAuth (remote), headers, env | Settings → Tools → Add Server | Documented but untested |
 | JetBrains IDEs (AI Assistant 2025.1+) | Yes (Settings → Tools → AI Assistant → MCP; Import from Claude) | Yes (plus legacy SSE) | Not documented | Settings UI JSON | Documented but untested |
 | Zed | Yes (`context_servers` in settings.json) | Yes | Headers or MCP OAuth | settings.json | Documented but untested |
@@ -40,7 +37,7 @@ Verification dates and sources reflect research on 2026-12-19 against official v
 
 - The stdio server command is `python -m fl_studio_mcp serve` from an installed package (console alias `flmcp`). Windows clients that shell out through `npx` wrappers are irrelevant here: a direct interpreter command avoids the historical `cmd /c npx` quoting problems.
 - Every local client should run the server as the same OS user as FL Studio; the file-RPC bridge directory is per-user and never shared.
-- Client tool caps are mostly context-driven; the only hard documented cap found is VS Code Copilot's 128 tools per request. The project exposes 14 compact tools by default and an `all` toolset of 255 flat tools; compact is the recommended exposure for constrained clients.
+- Client tool caps are mostly context-driven; the project exposes 14 compact tools by default and an `all` toolset of 255 flat tools; compact is the recommended exposure for constrained clients.
 - Remote HTTP (once implemented) will require OAuth 2.1 with protected-resource metadata, audience-bound tokens and no token passthrough, per the MCP authorization specification. The existing Secure MCP Tunnel keeps working unchanged and remains the supported remote path for ChatGPT.
 - Do not configure one tunnel identity for multiple purposes: the FL Studio Plugin Pro tunnel is separate from any other tunnel by design.
 
@@ -51,5 +48,4 @@ Verification dates and sources reflect research on 2026-12-19 against official v
 - Anthropic: code.claude.com/docs/en/mcp, support.claude.com custom connectors article
 - Google: github.com/google-gemini/gemini-cli MCP docs, antigravity.google/docs/mcp
 - xAI: docs.grok.com (remote MCP tools, connectors, custom MCP tunneling, Grok Bot MCP, Grok Build/Cursor docs)
-- Microsoft: code.visualstudio.com MCP configuration reference and Copilot MCP docs, github.com/microsoft/mcp Fabric troubleshooting (128-tool cap)
 - Cognition/Devin: docs.devin.ai (Cascade MCP, Devin Desktop FAQ); JetBrains: jetbrains.com/help/ai-assistant/mcp.html; zed.dev/docs/ai/mcp; docs.cline.bot; docs.roocode.com; librechat.ai; docs.openwebui.com

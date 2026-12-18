@@ -3,7 +3,7 @@
 Status: target architecture; baseline imported from upstream 1.0.0. See [upstream architecture](UPSTREAM_ARCHITECTURE.md) for the existing bridge implementation; qualify differences in each batch.
 
 ## Minimal system
-Any MCP client (ChatGPT, Claude, Gemini, Grok, Cursor, VS Code Copilot, Windsurf, custom agents) -> standard MCP stdio -> local MCP server.
+Any MCP client (ChatGPT, Claude, Grok, Cursor, Windsurf, custom agents) -> standard MCP stdio -> local MCP server.
 ChatGPT web -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> same local stdio MCP.
 Optional future remote access -> standard authenticated Streamable HTTP on the same server (roadmap Batch 05).
 The remote connection uses a dedicated FL Studio Plugin Pro tunnel, not the CodexPro Full tunnel. Keep their connection identities, credentials, configuration and lifecycles independent. Local stdio needs neither tunnel nor any AI-vendor account.

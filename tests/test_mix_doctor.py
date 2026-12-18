@@ -408,3 +408,22 @@ def test_gain_stage_dry_run_then_apply_remeasures_master(monkeypatch):
     assert actual["ok"] and actual["master_verified"] and actual["checkpoint"]
     assert [x["track"] for x in actual["applied"]] == [1, 0]
     assert events.index("save") < events.index("mixer.setVolumeDb")
+
+
+def test_mutating_mixer_tools_are_not_read_only(monkeypatch):
+    """The peak-watch/diagnose/masking tools start playback and solo/mute tracks;
+    their annotations must not advertise read-only to auto-approving clients."""
+    from anyio import run
+    from mcp.client import Client
+
+    from fl_studio_mcp.server import build_app
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            for name in ("mixer_peak_watch", "mixer_diagnose", "mixer_compare_masking"):
+                annotations = tools[name].annotations
+                assert annotations is not None and annotations.read_only_hint is not True, name
+
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+    run(exercise)
