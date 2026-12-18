@@ -600,7 +600,7 @@ def register(tools: ToolRegistrar) -> None:
         ],
         ppq: Annotated[
             int,
-            Field(description="Ticks per quarter note written to the score header (default 96, FL's default)."),
+            Field(strict=True, description="Ticks per quarter note written to the score header (default 96, FL's default)."),
         ] = 96,
         beats_per_bar: Annotated[
             float,
@@ -608,11 +608,11 @@ def register(tools: ToolRegistrar) -> None:
         ] = 4.0,
         channel: Annotated[
             int,
-            Field(description="Default 0-based channel number stored in each note record when a note has no `channel` key (default 0)."),
+            Field(strict=True, description="Default 0-based channel number stored in each note record when a note has no `channel` key (default 0)."),
         ] = 0,
         overwrite: Annotated[
             bool,
-            Field(description="If True (default), replace an existing `.fsc` at `output_path`."),
+            Field(strict=True, description="If True (default), replace an existing `.fsc` at `output_path`."),
         ] = True,
     ) -> dict[str, Any]:
         """Write notes to a native FL Studio Score file (`.fsc`) offline, verified by re-parsing the bytes before an atomic write.

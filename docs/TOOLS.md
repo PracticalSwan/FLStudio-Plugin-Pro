@@ -43,7 +43,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `fl_history` | limit?, include_failed?, include_rolled_back?, tool_prefix? | read | List recent mutating fLMCP tool calls in the current server session with their rollback strategy (`checkpoint`, `inverse`, `fl_undo`, or `manual`). |
 | `fl_rollback` | steps?, entry_id?, allow_fl_undo?, allow_global_undo?, allow_prior_session?, skip_blocked?, dry_run? | write ⚠ | Preview journal recovery; execute only a generation-bound guarded tempo inverse. |
 | `fl_session_console` | project_path?, project_name?, include_html? | read | Collect the state the fLMCP Session Console (MCP App `ui://flmcp/session-console`) renders: project, version timeline, project memory, recent tool journal and console tool names. |
-| `fl_run_benchmark` | categories?, task_ids?, include_markdown? | read | Run the offline FLBench producer benchmark (50 tasks across 10 categories: discovery, composition, FLP compiling, stems, mixing, sound design, samples, reliability, v1_compiler, v1_production) and return a pass/fail scorecard. |
+| `fl_run_benchmark` | categories?, task_ids?, include_markdown? | write | Run the offline FLBench producer benchmark (50 tasks across 10 categories: discovery, composition, FLP compiling, stems, mixing, sound design, samples, reliability, v1_compiler, v1_production) and return a pass/fail scorecard. |
 
 ## `transport` — Playback, recording, tempo and time signature (17)
 

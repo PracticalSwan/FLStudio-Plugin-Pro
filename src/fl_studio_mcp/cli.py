@@ -849,6 +849,16 @@ def cmd_uninstall(a: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int | None:
     argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "serve-http":
+        parser = argparse.ArgumentParser(prog="flmcp serve-http",
+                                         description="Run the MCP server over Streamable HTTP on loopback.")
+        parser.add_argument("--host", default="127.0.0.1")
+        parser.add_argument("--port", type=int, default=8420)
+        args = parser.parse_args(argv[1:])
+        from .server import main as serve
+
+        serve(http=True, host=args.host, port=args.port)
+        return 0
     if not argv or argv[0] == "serve":
         from .server import main as serve
 

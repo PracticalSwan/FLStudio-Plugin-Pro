@@ -6,6 +6,8 @@ from collections.abc import Callable
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import Context
+from mcp.server.mcpserver.exceptions import ToolError
+
 from pydantic import Field
 
 from .. import __version__, session_console
@@ -454,6 +456,13 @@ def register(
         groups to save context tokens. Use `fl_list_toolsets` to inspect active groups and
         `fl_search_tools` to look up exact tool names first.
 
+        Stdio-only by design: the tool registry is process-global, so allowing changes from an
+        HTTP transport would make one connection's `tools/list` depend on another's calls.
+
+        The `tools/list_changed` notification is emitted, but the server advertises
+        `tools.listChanged=false` (an SDK capability limitation), so clients that gate on the
+        capability must call `tools/list` again themselves after changing toolsets.
+
         Mutates only this MCP server session's registered tool surface (idempotent for already
         enabled/disabled targets; never alters FL Studio project state or files). Respects
         `FLMCP_DISABLE_TOOLS` exclusions and protects core discovery tools from removal. Raises
@@ -462,6 +471,10 @@ def register(
         """
         if manage_toolsets is None:
             return {"ok": False, "error": "Dynamic toolset management is unavailable in this registration context"}
+        # The registry is process-global; over an HTTP transport a change here would
+        # vary other connections' tool lists, which the MCP spec forbids.
+        if getattr(getattr(ctx, "request_context", None), "request", None) is not None:
+            raise ToolError("fl_enable_toolsets is stdio-only; restart the server with a different FLMCP_TOOLSETS to change exposure")
         outcome = manage_toolsets(enable=enable, disable=disable)
         if outcome.get("changed"):
             try:
@@ -657,7 +670,7 @@ def register(
             state["html"] = session_console.build_console_html(state)
         return state
 
-    @tools.read("Run FLBench Suite")
+    @tools.write("Run FLBench Suite", idempotent=False)
     def fl_run_benchmark(
         categories: Annotated[
             list[str] | None,

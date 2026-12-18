@@ -17,6 +17,7 @@ from typing import Any
 from anyio import Lock
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextContent
 
 from . import __version__, action_journal, paths, prompts, session_console
@@ -131,11 +132,33 @@ def build_app() -> MCPServer:
         return build_remote_app(profile)
     fl_state_lock = Lock()
     journal = _make_journal()
+    # Filled after the MCPServer is constructed so the middleware can consult the
+    # SDK's derived input schemas; absent/unavailable means the check is skipped.
+    schema_lookup: dict[str, Any] = {}
 
     async def serialize_fl_calls(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        bearer_error = _http_bearer_error(ctx)
+        if bearer_error is not None:
+            raise MCPError(bearer_error)
         params = ctx.params or {}
         tool_name = params.get("name") if ctx.method == "tools/call" else None
         tool_args = params.get("arguments") if ctx.method == "tools/call" else None
+        mcp_server = schema_lookup.get("mcp")
+        if tool_name and isinstance(tool_args, dict) and mcp_server is not None:
+            # Flat tools otherwise ignore unknown argument names (pydantic default),
+            # so a typo'd setter could silently no-op. Routers are unaffected: their
+            # own schemas expose exactly the top-level keys they accept.
+            try:
+                schema = mcp_server._tool_input_schema(tool_name)
+            except Exception:
+                schema = None
+            if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+                unknown = sorted(set(tool_args) - set(schema["properties"]))
+                if unknown:
+                    err = (f"Unknown arguments for {tool_name}: {', '.join(unknown)}. Valid arguments: "
+                           f"{', '.join(sorted(schema['properties'])) or 'none'}.")
+                    journal.record(tool_name, tool_args, ok=False, error=err)
+                    return CallToolResult(is_error=True, content=[TextContent(type="text", text=err)])
         pattern = None
         if tool_name == "mixer_bulk" and isinstance(tool_args, dict):
             pattern = tool_args.get("name_pattern")
@@ -235,12 +258,48 @@ def build_app() -> MCPServer:
     r_project.register(mcp)
     _register_session_console(mcp)
     prompts.register(mcp)
+    schema_lookup["mcp"] = mcp
 
     log.info("flmcp %s initialised", __version__)
     return mcp
 
 
-def main() -> None:
+# Streamable HTTP (Batch 05): loopback-first, bearer-token, fail-closed.
+# The OAuth 2.1 resource-server flow from the MCP authorization spec is required
+# before any non-loopback exposure; this entry point is for local personal use.
+_HTTP_BEARER_TOKEN: str | None = None
+
+
+def _http_bearer_error(ctx) -> str | None:
+    """Return an error message when an HTTP-transport request lacks the bearer
+    token. Stdio requests carry no HTTP request object and always pass."""
+    if _HTTP_BEARER_TOKEN is None:
+        return None
+    request = getattr(ctx, "request", None)
+    if request is None:
+        return None
+    headers = getattr(request, "headers", None)
+    authorization = headers.get("authorization") if headers is not None else None
+    if authorization == f"Bearer {_HTTP_BEARER_TOKEN}":
+        return None
+    return "Unauthorized: missing or invalid bearer token"
+
+
+def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> None:
+    global _HTTP_BEARER_TOKEN
+    token = os.environ.get("FLMCP_HTTP_TOKEN", "")
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    if http:
+        if not token:
+            raise SystemExit(
+                "Refusing to start HTTP transport without FLMCP_HTTP_TOKEN set; "
+                "an unauthenticated MCP endpoint must never be exposed.")
+        if not loopback and os.environ.get("FLMCP_HTTP_ALLOW_REMOTE") != "1":
+            raise SystemExit(
+                "Refusing to bind a non-loopback address. Local personal use only: "
+                "set FLMCP_HTTP_ALLOW_REMOTE=1 and provision the MCP OAuth 2.1 "
+                "resource-server flow before exposing this endpoint remotely.")
+        _HTTP_BEARER_TOKEN = token
     app = build_app()
     if sys.platform == "darwin":
         from .bridge_client import get_client
@@ -248,11 +307,29 @@ def main() -> None:
         client = get_client()
         client.prepare_wake()
         try:
-            app.run()
+            if http:
+                from mcp.server.transport_security import TransportSecuritySettings
+
+                app.run(transport="streamable-http", host=host, port=port,
+                        json_response=True, stateless_http=True,
+                        transport_security=TransportSecuritySettings(
+                            enable_dns_rebinding_protection=True,
+                            allowed_hosts=[host, "127.0.0.1", "localhost"]))
+            else:
+                app.run()
         finally:
             client.close()
     else:
-        app.run()
+        if http:
+            from mcp.server.transport_security import TransportSecuritySettings
+
+            app.run(transport="streamable-http", host=host, port=port,
+                    json_response=True, stateless_http=True,
+                    transport_security=TransportSecuritySettings(
+                        enable_dns_rebinding_protection=True,
+                        allowed_hosts=[host, "127.0.0.1", "localhost"]))
+        else:
+            app.run()
 
 
 if __name__ == "__main__":

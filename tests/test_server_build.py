@@ -839,3 +839,21 @@ def test_session_console_root_diff_armed_state_and_flat_switch(tmp_path):
     # The confirm survived the re-render: rollback, then the quiet refresh that follows it.
     assert out["rollbackCalls"] == ["version_rollback", "session_console"]
     assert out["flatRefresh"] == {"name": "fl_session_console", "arguments": {"project_path": "/tmp/Track.flp"}}
+
+
+def test_unknown_tool_arguments_are_rejected_with_valid_list():
+    """Flat tools must not silently ignore unknown argument names (a typo'd setter
+    would no-op). The middleware returns an isError result listing valid params."""
+    from anyio import run
+    from mcp.client import Client
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            bad = await client.call_tool("fl_ping", {"not_a_real_arg": 1})
+            assert bad.is_error
+            text = bad.content[0].text
+            assert "Unknown arguments for fl_ping" in text and "not_a_real_arg" in text
+            good = await client.call_tool("fl_ping", {})
+            assert not good.is_error
+
+    run(exercise)
