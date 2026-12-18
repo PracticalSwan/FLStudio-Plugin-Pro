@@ -591,24 +591,24 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `channels.setStepSequence` | `h_channels_set_step_sequence` | `channel_set_step_sequence`, `gen_emit_drum_pattern_step_seq`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
 | `channels.setSwing` | `h_channels_set_swing` | `channel_set_swing`, `register` | Live reversible 0 to 0.25 to 0, independent readback, 2026-12-18 |
 | `channels.setVolume` | `h_channels_set_volume` | `channel_set_volume`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
-| `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Pending/conditional; not live-qualified here |
-| `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Pending/conditional; not live-qualified here |
+| `channels.solo` | `h_channels_solo` | `channel_solo`, `register` | Live dispatch acknowledged, 2026-12-19; bounded: `isChannelSolo` reports true before and after solo/unsolo requests on the single-channel fixture and after a pristine fixture reload, so a state change and unsolo are not establishable on this fixture (API 45 semantics) |
+| `channels.triggerNote` | `h_channels_trigger_note` | `channel_trigger_note`, `register` | Live trigger and velocity-0 note-off with acknowledged receipts, 2026-12-19; no persistent project change |
 | `meta.info` | `h_meta_info` | `fl_bridge_info`, `register` | Additional existing-generation read response; not changed-native qualification |
 | `meta.introspect` | `h_meta_introspect` | `fl_introspect`, `register` | Live Batch 04 |
 | `meta.ping` | `h_meta_ping` | `project_save`, `register` | Live Batch 04 |
 | `mixer.allTracks` | `h_mixer_all_tracks` | `mixer_all_tracks`, `mixer_bulk`, `mixer_compare_masking`, `mixer_organize`, `read_layout`, `register` | Live read response |
-| `mixer.arm` | `h_mixer_arm` | `mixer_arm`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.arm` | `h_mixer_arm` | `mixer_arm`, `register` | Live arm/disarm with independent `isTrackArmed` readback; global recording stayed off, 2026-12-19 |
 | `mixer.checkpointTrack` | `h_mixer_checkpoint_track` | — | Live independent mixer checkpoint; exact restored unused-insert state, 2026-12-18 |
 | `mixer.colorValue` | `h_mixer_color_value` | `mixer_bulk`, `register` | Live strict RGB color conversion, 2026-12-18 |
 | `mixer.count` | `h_mixer_count` | `mixer_count`, `register` | Live read response |
 | `mixer.fxSlots` | `h_mixer_fx_slots` | `_eq2_limiter_slots`, `mixer_apply_chain`, `mixer_fx_slots`, `register` | Live read response |
 | `mixer.getEQ` | `h_mixer_get_eq` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_auto_unmask`, `mixer_get_eq`, `register` | Live read response |
 | `mixer.linkChannelToTrack` | `h_mixer_link_channel` | `mixer_link_to_channel`, `register` | Corrected matching-script live qualification (96 PPQ, 4/4, single channel) |
-| `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.loadEffect` | `h_mixer_load_effect` | `mixer_load_effect`, `register` | Live: loaded Fruity Delay 3 into insert 2 slot 0 from the install-side factory preset with slot-name readback, 2026-12-19; no unload action exists, so the fixture is restored by project reload; cross-drive typed resolver defect fixed in source (factory same-name retry and FL-drive staging) with regression tests |
 | `mixer.mute` | `h_mixer_mute` | `mixer_mute`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.peaks` | `h_mixer_peaks` | `_watch_peaks`, `mixer_peaks`, `register` | Live idle track and all-track meter responses, 2026-12-17 |
 | `mixer.route` | `h_mixer_route` | `mixer_route`, `register` | Live unused-insert master route disable and restore, independent readback, 2026-12-18 |
-| `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.select` | `h_mixer_select` | `mixer_select`, `register` | Live dispatch acknowledged with echoed selection, 2026-12-19; no independent active-track getter in the API 45 mapping, so readback stays dependent |
 | `mixer.setColor` | `h_mixer_set_color` | `mixer_set_color`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
 | `mixer.setEQBand` | `h_mixer_set_eq_band` | `mixer_set_eq_band`, `register` | Live normalized band-0 gain 0.5 to 0.6 to 0.5; other parameters conditional, 2026-12-18 |
 | `mixer.setName` | `h_mixer_set_name` | `mixer_set_name`, `register` | Live reversible control; independent readback and restoration, 2026-12-18 |
@@ -620,7 +620,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `mixer.setVolume` | `h_mixer_set_volume` | `mixer_set_volume`, `register` | Prior representative evidence |
 | `mixer.setVolumeDb` | `h_mixer_set_volume_db` | `mixer_set_volume_db`, `register` | Live: -6/+3 dB with independent readback and complete insert restoration; other ranges conditional |
 | `mixer.snapshot` | `h_mixer_snapshot` | `mixer_diagnose`, `mixer_gain_stage`, `register` | Additional existing-generation read response; not changed-native qualification |
-| `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Pending/conditional; not live-qualified here |
+| `mixer.solo` | `h_mixer_solo` | `_capture_solo`, `mixer_compare_masking`, `mixer_solo`, `register` | Live solo/unsolo with independent `isTrackSolo` readback, 2026-12-19 |
 | `mixer.trackInfo` | `h_mixer_track_info` | `_read_master_state`, `mixer_auto_match_reference`, `mixer_set_volume_db`, `mixer_track_info`, `register` | Live Batch 04 |
 | `patterns.clear` | `h_patterns_clear` | `pattern_clear`, `register` | Pending/conditional; not live-qualified here |
 | `patterns.clone` | `h_patterns_clone` | `pattern_clone`, `register` | Pending/conditional; not live-qualified here |
@@ -663,19 +663,19 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `playlist.soloTrack` | `h_playlist_solo_track` | `playlist_solo_track`, `register` | Pending/conditional; not live-qualified here |
 | `playlist.trackCount` | `h_playlist_count` | `playlist_track_count`, `register` | Live read response |
 | `playlist.trackInfo` | `h_playlist_track_info` | `playlist_track_info`, `register` | Live read response |
-| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Live explicit no-plugin response; positive plugin fixture pending |
+| `plugins.findParam` | `h_plugins_find_param` | `_apply_eq2_limiter_plan`, `_read_eq2_limiter_state`, `displays`, `plugin_find_param`, `register`, `write_all` | Live positive on loaded Fruity Delay 3 (4 matches for "time"), 2026-12-19; prior no-plugin negative response retained |
 | `plugins.fpcPads` | `h_plugins_fpc_pads` | `plugin_fpc_pads`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Live explicit no-plugin response; positive plugin fixture pending |
-| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
+| `plugins.getParam` | `h_plugins_get_param` | `_read_eq2_limiter_state`, `displays`, `plugin_get_param`, `register` | Live positive on loaded Fruity Delay 3 with value and display-string readback, 2026-12-19; prior no-plugin negative response retained |
+| `plugins.isValid` | `h_plugins_is_valid` | `plugin_is_valid`, `register` | Live positive on loaded Fruity Delay 3 and negative on empty slots, 2026-12-19 |
 | `plugins.listMixerTrack` | `h_plugins_list_mixer_track` | `plugin_list_mixer_track`, `register` | Additional existing-generation read response; not changed-native qualification |
-| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
-| `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
-| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Existing fixture no-plugin response; loaded-plugin qualification pending |
-| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Live explicit no-plugin response; positive plugin fixture pending |
-| `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Pending/conditional; not live-qualified here |
-| `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` | Pending/conditional; not live-qualified here |
+| `plugins.name` | `h_plugins_name` | `plugin_name`, `plugin_patch_morph`, `register` | Live positive on loaded Fruity Delay 3, 2026-12-19; prior no-plugin negative response retained |
+| `plugins.nextPreset` | `h_plugins_next_preset` | `plugin_next_preset`, `register` | Live preset navigation with parameter-snapshot change evidence, 2026-12-19; preset-name getter unavailable so exact preset indexing stays unknown |
+| `plugins.paramCount` | `h_plugins_param_count` | `plugin_param_count`, `register` | Live positive on loaded Fruity Delay 3 (26), 2026-12-19; prior no-plugin negative response retained |
+| `plugins.params` | `h_plugins_params` | `plugin_params`, `register` | Live positive on loaded Fruity Delay 3 (26 named parameters), 2026-12-19; prior no-plugin negative response retained |
+| `plugins.presetCount` | `h_plugins_preset_count` | `plugin_preset_count`, `register` | Live positive on loaded Fruity Delay 3 (10), 2026-12-19; prior no-plugin negative response retained |
+| `plugins.prevPreset` | `h_plugins_prev_preset` | `plugin_prev_preset`, `register` | Live preset navigation with parameter-snapshot evidence, 2026-12-19; return to a loaded .fst init state is not establishable because the preset index/name is unreadable |
+| `plugins.setParam` | `h_plugins_set_param` | `plugin_set_param`, `register` | Live normalized set with independent value/display readback and restoration, 2026-12-19 |
+| `plugins.setParamValue` | `h_plugins_set_param_value` | `plugin_set_param_value`, `register` | Live real-unit set (60% verified true) with readback and restoration, 2026-12-19; out-of-range target (120% on a capped parameter) leaves the value unchanged and reports verified false |
 | `plugins.setPreset` | `h_plugins_set_preset` | `plugin_set_preset`, `register` | Pending/conditional; not live-qualified here |
 | `plugins.showEditor` | `h_plugins_show_editor` | `plugin_show_editor`, `register` | Pending/conditional; not live-qualified here |
 | `project.changedFlag` | `h_project_changed_flag` | `_changed_flag_check`, `check`, `project_changed_flag`, `project_save`, `register` | Live read response |
@@ -692,7 +692,7 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `project.undo` | `h_project_undo` | `project_undo`, `register` | Pending/conditional; not live-qualified here |
 | `project.undoHistory` | `h_project_undo_history` | `project_undo_history`, `register` | Live read response |
 | `project.version` | `h_project_version` | `project_version`, `register` | Live read response |
-| `transport.jog` | `h_transport_jog` | `register`, `transport_jog` | Pending/conditional; not live-qualified here |
+| `transport.jog` | `h_transport_jog` | `register`, `transport_jog` | Live dispatch with acknowledged receipts, 2026-12-19; bounded: on the empty one-bar song fixture a press moved to the region end (383 ticks) and clamped, so general step-unit semantics are not established and the typed "16th-note steps" description did not match observed behavior |
 | `transport.length` | `h_transport_length` | `register`, `transport_song_length` | Live read response |
 | `transport.record` | `h_transport_record` | `register`, `transport_record` | Recording authorization/fixture required |
 | `transport.recordingOptions` | `h_transport_recording_options` | `register`, `transport_recording_options` | Live read response |
@@ -701,12 +701,12 @@ Qualification labels apply to the tested fixture and parameter cases only, not e
 | `transport.setPosition` | `h_transport_set_position` | `_section`, `register`, `transport_set_position` | Live: stopped absolute tick seeks 96/192/0, restored original transport; other units and boundaries conditional |
 | `transport.setRecordingOptions` | `h_transport_set_recording_options` | `register`, `transport_set_recording_options` | Live revision 3 native round trip; combined set, idempotent repeat, independent readback and restoration, 2026-12-19; overdub has no native getter |
 | `transport.setTempo` | `h_transport_set_tempo` | `register`, `transport_set_tempo` | Prior representative evidence |
-| `transport.setTimeSignature` | `h_transport_set_time_signature` | `register`, `transport_set_time_signature` | Invalid input rejected; positive change unqualified |
-| `transport.start` | `h_transport_start` | `_capture_solo`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_play` | Pending/conditional; not live-qualified here |
+| `transport.setTimeSignature` | `h_transport_set_time_signature` | `register`, `transport_set_time_signature` | Live positive 4/4→3/4→4/4, 2026-12-19: uncertain dispatch receipt reconciled by inspected operator disposition, fresh quarters-per-bar/PPB reads, and independent score-script numerator/denominator pair readback ([3,4], [4,4]); the 16-note score multiset stayed unchanged. Invalid inputs remain rejected |
+| `transport.start` | `h_transport_start` | `_capture_solo`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_play` | Live playback start with fresh `isPlaying` readback, 2026-12-19; Record-armed refusal unchanged |
 | `transport.status` | `h_transport_status` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_apply_intent`, `mixer_compare_masking`, `mixer_listen`, `piano_roll_export_midi`, `register`, `transport_status` | Live Batch 04 |
 | `transport.stepEdit` | `h_transport_step_edit` | `register`, `transport_step_edit` | Live: on/off with independent switch readback; observed switch to Pattern mode, subsequently restored Song mode; passthrough conditional |
-| `transport.stop` | `h_transport_stop` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_stop` | Pending/conditional; not live-qualified here |
-| `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` | Pending/conditional; not live-qualified here |
+| `transport.stop` | `h_transport_stop` | `_capture_solo`, `_section`, `_watch_peaks`, `mixer_compare_masking`, `mixer_listen`, `register`, `transport_stop` | Live stop with fresh `isPlaying` readback and position restoration, 2026-12-19 |
+| `transport.tapTempo` | `h_transport_tap_tempo` | `register`, `transport_tap_tempo` | Live four spaced pulses moved the tempo (126→145/147) with restoration via the qualified setter, 2026-12-19; rapid unspaced taps had no observed effect |
 | `transport.toggleCountdownBeforeRec` | `h_transport_toggle_countdown` | `register`, `transport_toggle_countdown_before_recording` | Live: toggle on/off with independent readback and restoration |
 | `transport.toggleMetronome` | `h_transport_toggle_metronome` | `register`, `transport_toggle_metronome` | Live: toggle on/off with independent readback and restoration |
 | `ui.browserNavigate` | `h_ui_browser_navigate` | `register`, `ui_browser_navigate` | Pending/conditional; not live-qualified here |
@@ -1366,3 +1366,15 @@ Fresh installed introspection reconfirmed 14 modules and 452 callable symbols. P
 The revision 3 controller was installed over revision 2 with a verified recovery copy; the installed bytes match the qualified source SHA-256 `45493f0051a5dcf0101bfd103c8324ae213f50f51295d2dcf428909758760d32`. FL Studio retained the same process and project; the controller identity became `25356:1797615751067414300:427657156000000` and the heartbeat reports native validation revision 3. A native recording-options round trip set metronome and countdown together, repeated the identical request to an idempotent no-change result, restored both switches to false, and reconciled each receipt; the final acknowledged receipt is `1797615769551057100`. The protected production Piano Roll script hash `c6f71184a61665b68e31910b137b6746d0b2856b0a98f8fb9b086983a1d7e729` is unchanged.
 
 A subsequent read-only harness (`evidence/batch04/native-rev3-continuation-20261219.py`) reverified the restored fixture under revision 3: 96 PPQ / 384 ticks per bar, 4/4, 126 BPM, song mode, stopped transport at position zero, one channel routed to mixer insert 1, two patterns with pattern 1 holding the exact historical 16-note score (independent score-script read matching the retained readback byte for byte) and pattern 2 empty, all five recording switches false, and selection restored to channel 0/pattern 1. The historical abandoned receipt remains untouched. The operation table records the revision 3 `transport.setRecordingOptions` qualification; the pending/conditional prefix count is now 38. Positive meter setter, loaded-plugin/device, and project identity cases remain pending as before.
+
+## Reversible controls, meter setter, plugin fixtures and port A/B (2026-12-19 ICT)
+
+On the retained revision 3 fixture, four qualification harnesses passed (`native-classb-controls-20261219`, `native-meter-setter-20261219`, `native-plugin-fixture-20261219`, `native-plugin-setparamvalue-20261219`):
+
+- **Transport**: playback start/stop with fresh `isPlaying` readback and position restoration; tap tempo (four spaced pulses, 126→145/147, restored 126); jog acknowledged but fixture-bounded (the press moved to the empty one-bar song region end and clamped; the typed "16th-note steps" description did not match observed behavior). Mixer solo/arm with independent readback and global recording unchanged; mixer select acknowledged with an echoed selection because no independent active-track getter exists in the API 45 mapping.
+- **Positive meter setter**: 4/4→3/4→4/4 with the safe recovery workflow required by the gate — the deliberately uncertain dispatch receipt was reconciled by inspected operator disposition (fresh idle transport), fresh quarters-per-bar and PPB reads, and an independent process-bound score-script numerator/denominator pair readback ([3,4] then [4,4]); the 16-note score multiset stayed unchanged throughout.
+- **Loaded-plugin fixtures**: Fruity Delay 3 loaded into insert 2 slot 0 from the install-side factory preset (no unload action exists, so restoration is by project reload). Positive qualification for `plugins.isValid/name/paramCount/params/getParam/findParam/presetCount/setParam/setParamValue` (60% real-unit set verified true with readback and restoration; an out-of-range 120% target honestly left the value unchanged) and preset navigation (parameter snapshots changed; exact preset indexing remains unreadable). `plugins.setPreset` and `plugins.showEditor` stay unqualified.
+- **Findings**: (1) the typed `mixer_load_effect` resolver staged cross-drive presets into the user temp folder, which can never work when FL installs on another drive than `%TEMP%`, and its zero-action refusal recorded a blocking unknown receipt (operator-acknowledged after inspection); fixed in source with a same-name factory retry on FL's drive and FL-drive staging, plus regression tests. (2) `channels.isChannelSolo` reports true on this single-channel fixture before and after solo/unsolo requests and after a pristine fixture reload, so channels.solo is bounded on this fixture. (3) An unspaced tap-tempo burst had no observed effect; spaced pulses work.
+- **Port −1 causal A/B**: the controlled restart harness (`restart-portab-20261219.py`) closed FL gracefully without saving (posted WM_CLOSE, then the N accelerator on the TMsgForm Confirm), set the saved fLMCP MIDI input registry Port from −1 to 0, relaunched the saved fixture, and observed the heartbeat for 100 seconds: idle calls stayed zero, falsifying the Port −1 hypothesis as the cause of missing OnIdle callbacks. Port was reverted to −1 with verified readback, and the pristine fixture was reloaded and fully reverified (16-note score exact, empty pattern 2, route 1, switches false, selection 0/1, empty FX slots) under the fresh controller identity `72492:1797620825847069300:432731859000000`.
+
+The operation table records the newly qualified rows; the pending/conditional prefix count is now 24. Remaining pending rows concentrate on playlist/arrangement/UI operations, the undo family, `plugins.setPreset`/`showEditor`/`fpcPads`, `channels.rerollLoopStarter`, `transport.setPlaybackSpeed`, and structural project operations; see [Batch 04](BATCH04.md).

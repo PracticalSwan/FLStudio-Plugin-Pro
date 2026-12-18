@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Optional
 
 from pydantic import Field
 
-from .. import fx_chains, fx_intents, mix_converge, mix_doctor, mix_macros, mix_session, session_console
+from .. import fx_chains, fx_intents, mix_converge, mix_doctor, mix_macros, mix_session, plugin_database, session_console
 from ..bridge_client import get_client
 from ._meta import ToolRegistrar
 
@@ -100,16 +100,44 @@ def _section(start_bar, end_bar):
         yield info, was_playing
 
 
-def _stage_preset(preset: Path, data_system: str) -> Path | None:
-    """Copy a preset to the temp folder when that is on FL's drive: FL loads presets only
-    through a path relative to its Data/System folder, and none reaches another drive."""
+def _staging_dir(data_system: str) -> Path | None:
+    """A presets folder on FL's own drive: the system temp folder when it is on the
+    same drive, otherwise the drive root ("X:\\fLMCP presets"). FL loads presets only
+    through a path relative to its Data/System folder, and none reaches another
+    drive, so staging on a different drive than FL can never work."""
+    if not data_system:
+        return None
     staging = Path(tempfile.gettempdir()) / "fLMCP presets"
-    if not data_system or Path(data_system).drive.lower() != staging.drive.lower():
+    if staging.drive.lower() != Path(data_system).drive.lower():
+        staging = Path(Path(data_system).anchor) / "fLMCP presets"
+    return staging
+
+
+def _stage_preset(preset: Path, data_system: str) -> Path | None:
+    """Copy a preset to a folder on FL's drive (see _staging_dir)."""
+    staging = _staging_dir(data_system)
+    if staging is None:
         return None
     staging.mkdir(parents=True, exist_ok=True)
     target = staging / preset.name
     shutil.copyfile(preset, target)
     return target
+
+
+def _same_name_factory_on_fl_drive(name: str, data_system: str) -> Path | None:
+    """A same-named factory database entry on FL's own drive, so a cross-drive
+    user-database preset can be loaded read-only without staging a copy."""
+    drive = Path(data_system).drive.lower() if data_system else ""
+    if not drive:
+        return None
+    for base in plugin_database._factory_plugin_db_dirs():
+        if base.drive.lower() != drive:
+            continue
+        for folder in plugin_database.KINDS:
+            for fst in sorted((base / folder).rglob("*.fst")):
+                if plugin_database._display_name(fst.stem).lower() == name.lower():
+                    return fst.resolve()
+    return None
 
 
 def _edit(action, **params):
@@ -1290,9 +1318,12 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         fl_dir = str(install) if install else None
         result = client.call("mixer.loadEffect", track=track, preset=str(entry_path), fl_dir=fl_dir)
         if result.get("other_drive"):
-            staged = _stage_preset(entry_path, str(result.get("data_system") or ""))
-            if staged is not None:
-                result = client.call("mixer.loadEffect", track=track, preset=str(staged), fl_dir=fl_dir)
+            data_system_str = str(result.get("data_system") or "")
+            retry = _same_name_factory_on_fl_drive(entry.name, data_system_str)
+            if retry is None:
+                retry = _stage_preset(entry_path, data_system_str)
+            if retry is not None:
+                result = client.call("mixer.loadEffect", track=track, preset=str(retry), fl_dir=fl_dir)
         result.pop("other_drive", None)
         result.pop("data_system", None)
         result["plugin"] = entry_name

@@ -286,6 +286,7 @@ def test_load_effect_stages_a_preset_from_another_drive(monkeypatch, tmp_path):
     preset.write_bytes(b"fst")
     monkeypatch.setattr(plugin_database, "resolve",
                         lambda name, kind: plugin_database.PluginEntry("Fruity Limiter", "effect", "Dynamics", preset))
+    monkeypatch.setattr(plugin_database, "_factory_plugin_db_dirs", lambda: [])
     staging = tmp_path / "temp"
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(staging))
     data_system = str(Path(staging.anchor) / "FL" / "Data" / "System")
@@ -299,6 +300,41 @@ def test_load_effect_stages_a_preset_from_another_drive(monkeypatch, tmp_path):
     result = mixer_tools._stage_preset(preset, data_system)
     assert result == staging / "fLMCP presets" / "Fruity Limiter.fst" and result.read_bytes() == b"fst"
     assert mixer_tools._stage_preset(preset, "") is None
+
+
+def test_load_effect_prefers_a_same_name_factory_preset_on_fls_drive(monkeypatch, tmp_path):
+    from fl_studio_mcp import plugin_database
+
+    user_preset = tmp_path / "userdb" / "Fruity Limiter.fst"
+    user_preset.parent.mkdir(parents=True)
+    user_preset.write_bytes(b"fst")
+    monkeypatch.setattr(plugin_database, "resolve",
+                        lambda name, kind: plugin_database.PluginEntry("Fruity Limiter", "effect", "Dynamics", user_preset))
+    factory_db = tmp_path / "FL" / "Data" / "Patches" / "Plugin database"
+    factory_preset = factory_db / "Effects" / "Fruity Limiter.fst"
+    factory_preset.parent.mkdir(parents=True)
+    factory_preset.write_bytes(b"factory")
+    monkeypatch.setattr(plugin_database, "_factory_plugin_db_dirs", lambda: [factory_db])
+    data_system = str(tmp_path / "FL" / "Data" / "System")
+    client = LoadClient()
+    client.data_system = data_system
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    result = _tool("mixer_load_effect")(track=1, plugin="fruity limiter")
+    assert result["ok"] is True and "other_drive" not in result
+    assert client.calls[1][1]["preset"] == str(factory_preset.resolve())
+
+
+def test_staging_dir_moves_to_fls_drive_when_temp_differs(monkeypatch, tmp_path):
+    import tempfile
+    from pathlib import Path
+
+    from fl_studio_mcp.tools import mixer as mixer_tools
+
+    temp = tmp_path / "temp"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp))
+    assert mixer_tools._staging_dir("D:\\FL\\Data\\System") == Path("D:\\") / "fLMCP presets"
+    assert mixer_tools._staging_dir(str(Path(temp.anchor) / "FL" / "Data" / "System")) == temp / "fLMCP presets"
+    assert mixer_tools._staging_dir("") is None
 
 
 def test_set_volume_db_verifies_with_a_second_read(monkeypatch):
