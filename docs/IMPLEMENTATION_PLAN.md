@@ -2,6 +2,10 @@
 
 **Status: Batches 01–02 representative qualification accepted with documented restrictions; .4 audit corrections and restricted remote stdio preflight implemented. Batch 03 restricted representative Windows qualification and corrective acceptance passed, including the refreshed ChatGPT mutation schema, stale replay rejection, local/remote coordination and controlled interruption recovery.** Later batches require separate owner authorization. Specification: REQUIREMENTS.md; architecture: ARCHITECTURE.md; test protocol: VERIFICATION.md. This is an outcome-level roadmap, not a file-level patch plan: the upstream baseline is pinned and imported; consult BASELINE.md and current local status. Derive exact files, interfaces, commands and expected test outputs from the real source at each batch start.
 
+## Product direction (revised 2026-12-19)
+
+FL Studio Plugin Pro is an MCP-first, AI-platform-independent integration: a standalone MCP server for FL Studio that any compatible AI assistant, coding agent or automation application can connect to through standardized interfaces. ChatGPT stays supported through its official Secure MCP Tunnel, but the product must not depend on ChatGPT, OpenAI services or any proprietary integration mechanism. Local stdio is the primary integration method; the optional OpenAI Secure MCP Tunnel and a future standard Streamable HTTP transport are connectivity mechanisms, not product dependencies. Platform-specific adapters are optional, lightweight and reuse the same core operations; no duplicated execution engines. Client compatibility is documented with evidence classes in [COMPATIBILITY.md](COMPATIBILITY.md); do not advertise untested compatibility. Batches 05–06 (below) carry the standards, transport and multi-client qualification work; later batches are unchanged except for renumbering.
+
 ## Gate procedure (applies to every batch)
 1. Verify workspace/Git state, current status and owner authorization. Confirm prerequisites and relevant version/edition/client capabilities.
 2. Inspect affected implementation and tests; record exact batch scope, source files, test commands and acceptance targets in STATUS.md before code changes.
@@ -18,13 +22,15 @@
 | 02 | Reliable local stdio and shared bridge | 01 PASS + approval |
 | 03 | Real ChatGPT Secure MCP Tunnel integration | 02 PASS + approval |
 | 04 | Native API completeness and Piano Roll | 03 PASS + approval |
-| 05 | Advanced project/playlist/automation operations | 04 PASS + approval |
-| 06 | Plugin/sound design and sample/audio workflows | 05 PASS + approval |
-| 07 | Audio intelligence, mix/master and rendering | 06 PASS + approval |
-| 08 | Validated production skills and agent workflows | 07 PASS + approval |
-| 09 | Reference-faithful Figma design | 08 PASS + approval |
-| 10 | Desktop application and integration | 09 PASS + approval |
-| 11 | Full-system qualification and distribution | 10 PASS + approval |
+| 05 | MCP standards compliance and transport independence | 04 PASS + approval |
+| 06 | Multi-client safety and interoperability qualification | 05 PASS + approval |
+| 07 | Advanced project/playlist/automation operations | 06 PASS + approval |
+| 08 | Plugin/sound design and sample/audio workflows | 07 PASS + approval |
+| 09 | Audio intelligence, mix/master and rendering | 08 PASS + approval |
+| 10 | Validated production skills and agent workflows | 09 PASS + approval |
+| 11 | Reference-faithful Figma design | 10 PASS + approval |
+| 12 | Desktop application and integration | 11 PASS + approval |
+| 13 | Full-system qualification and distribution | 12 PASS + approval |
 
 ## Batch 01 — upstream baseline and environment
 **Scope:** Prepare local source and establish trust in foundation, not add product features. Do not overwrite planning files or create nested Git repos accidentally.
@@ -56,46 +62,63 @@
 - [ ] Qualify every applicable operation on isolated FL projects; mark conditional/manual/unavailable with reason and alternative. Include negative and boundary cases, existing regressions and actual note/route checks.
 **Gate:** complete inventory; all advertised native operations verified or transparently limited, no false claims or unresolved material defects. No assumption every GUI feature has native coverage. **Disposition (2026-12-18 ICT):** blocked partial checkpoint; [Batch 04](BATCH04.md) and [installed API inventory](BATCH04_API_INVENTORY.md). Explicit changed-target abandonment reconciled the stopped-generation receipt without replay. Matching revision 2 installed; 1/512 step boundaries, 192 PPQ / 3/4, 7/2, 7/8 conversions, channel reorder, both actual partial-insertion rollback paths and original fixture restoration passed. Targeted reads now use PID-bound deferred publication; pre-publication queue/target and post-callback readiness checks passed 16 red-to-green cases and representative two-process native read concurrency; broader GUI/concurrency completeness remains pending. Additional native read, reversible mixer/channel controls and loop-mode/pattern-navigation round trips passed. Native project binding remains unverified after same-process project transition without a callback; actual remote health reports target mismatch. Additional native mixer dB, absolute tick seek and recording-switch round trips passed on revision 2. Step Edit mode side effect was restored. Recording-options source revision 3 adds complete preflight and strict Boolean validation; revision 3 is installed and positively live-qualified (2026-12-19) with a read-only fixture reverification. Positive meter setter, loaded-plugin/device and remaining applicable operations/signatures still require qualification. No Batch 05.
 
-## Batch 05 — advanced arrangement and FLP
+## Batch 05 — MCP standards compliance and transport independence
+- [ ] Audit the server against the current stable MCP specification (research 2026-12-19: revision 2026-07-28, stateless protocol with per-request `_meta`; earlier initialize-handshake revisions remain in wide use). Pin the exact target revision(s) per deployment surface and document the dual-era behavior of the pinned SDK (`mcp[cli]>=2.3,<3`).
+- [ ] Verify protocol conformance points that matter for this server: version/capability behavior, tool discovery and deterministic ordering, strict input schemas (JSON Schema 2020-12), structured tool output with `outputSchema`, tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`), error taxonomy (protocol errors vs `isError` tool results), cancellation notifications, progress reporting, and the annotations/values actually exposed by the 14 compact and 255 flat tools.
+- [ ] Keep standard local stdio as the primary transport; qualify installed-package behavior outside the source workspace for each supported client configuration format (see COMPATIBILITY.md).
+- [ ] Evaluate and, if authorized, implement an optional standard Streamable HTTP transport for remote clients on the current revision's shape: single POST endpoint, no protocol-level sessions or resumability, `Origin` validation, OAuth 2.1 resource-server authentication (RFC 9728 metadata, audience-bound tokens, no token passthrough), least-privilege capability profiles identical to the existing restricted remote stdio profile. Do not implement the deprecated HTTP+SSE transport or custom protocols.
+- [ ] Qualify with an independent standards-compliant harness: MCP Inspector CLI plus the official conformance scenarios for the claimed revision; real stdio initialization, tool discovery, malformed requests, unsupported protocol versions, disconnect and reconnect behavior, multiple independent client sessions. No paid AI inference for deterministic protocol checks.
+- [ ] Preserve the existing Secure MCP Tunnel path and the restricted remote profile; do not remove a working transport before its replacement is qualified.
+**Gate:** documented target revision(s), conformance evidence from an independent harness, stdio unaffected, optional HTTP (if authorized) authenticated and restricted by the same capability profiles, no regression in qualified local or tunnel behavior. If a standard transport cannot satisfy the safety model, document the limitation rather than inventing a custom protocol.
+
+## Batch 06 — multi-client safety and interoperability qualification
+- [ ] Research and document secure multi-client operation: session/connection isolation, per-client capability scoping, stale authorization, concurrent requests, disconnects, conflicting mutations and shared-bridge serialization across local and remote clients.
+- [ ] Extend the existing shared-lock and receipt discipline to multi-client cases: two or more genuinely independent clients (e.g., Claude Code + VS Code + ChatGPT tunnel) working the same project; verify coordination, no duplicate mutations, correct receipt reconciliation and fail-closed behavior on identity changes.
+- [ ] Live-qualify the client matrix rows that are practical without paid inference: real local stdio sessions from at least two different vendors' clients against a disposable project; reclassify rows in COMPATIBILITY.md from "documented but untested" to "verified" only after actual connection, discovery, invocation and independent native readback.
+- [ ] Publish per-client configuration guides (exact config files, Windows-specific notes) from verified evidence; keep ChatGPT-specific instructions as one guide among several, not the product definition.
+- [ ] Verify security invariants across clients: a client cannot bypass authorization by changing providers, altering request metadata, invoking a transport directly or supplying fabricated project identity; authorization remains enforced by the server and native bridge.
+**Gate:** multi-client evidence on real clients with independent native readback, updated compatibility matrix with verification dates, no cross-client collisions or false successes, documented limits for clients that cannot be tested. Paid subscriptions, accounts or credentials require separate authorization.
+
+## Batch 07 — advanced arrangement and FLP
 - [ ] Audit existing parser/writer, unknown event preservation, plugin state, copy/replace semantics and versions. Test no-op and edited round trips, native reopen, sample dependencies, unsaved/live save conflicts and undo limits.
 - [ ] Implement missing practical playlist clip, pattern/automation lifecycle, timeline and arrangement features using best available native/FLP method.
 - [ ] Targeted GUI fallback only for gaps: identify process/window/dialog/focus and verify postcondition; test DPI, window change, modal dialogs, cancellation and concurrent user edits. No broad OS control.
 - [ ] Build a complex multi-section editable arrangement and verify timing, routing, saved/reopened state, render and original fixture preservation.
 **Gate:** safe structural edits and representative full arrangement; no unexplained unknown-event loss or live overwrite; clearly classified coverage.
 
-## Batch 06 — plugins, sound design, samples and audio editing
+## Batch 08 — plugins, sound design, samples and audio editing
 - [ ] Discover actual instruments/effects/licenses and parameter descriptors; qualify mapping to physical units for important stock plugins; no assumed linear normalized mapping.
 - [ ] Prioritize installed 3x Osc, Sytrus/FLEX/other stock synths, Sampler/FPC/Slicex, Parametric EQ 2, Limiter, Maximus and common reverb/delay. Add dedicated third-party adapters only with actual installed plugin and justified need.
 - [ ] Verify synth patch creation, preset/state restoration, automation, effects chain, sidechain routing, sample import/chop/stretch/loop/fade and recording/vocal editing as supported. User participation/recording authorization where needed.
 - [ ] Validate missing plugins, unsupported presets, licensed/trial states, plugin crashes, sample rates, missing assets, source preservation and audible output.
 **Gate:** real rendered instruments and samples with intended changes; native state and audio evidence; conditional support accurately reported.
 
-## Batch 07 — audio intelligence and mix/master
+## Batch 09 — audio intelligence and mix/master
 - [ ] Reuse existing DSP; validate peak/RMS, LUFS, true peak, dynamics, spectrum, phase/stereo, silence, beat/key confidence, section/reference comparisons against independent signals and implementations.
 - [ ] Qualify actual rendering and format/stem boundaries, plugin tails and sample rates. Prefer render-first; optional capture only if verified FL source and driver, no unrelated desktop audio.
 - [ ] Verify mixer gain staging, EQ response, compression/sidechain behavior, panning, reverb/delay, level-matched A/B and mastering. Avoid fixed universal loudness targets.
 - [ ] Test client audio modality separately (can receive/display/play vs can perceptually analyze). Provide metrics and previews if direct listening unavailable.
 **Gate:** reproducible correct analysis and verified rendered audio, before/after evidence, no misleading claims of perceptual evaluation.
 
-## Batch 08 — music production skills
+## Batch 10 — music production skills
 - [ ] Complete source review and licensing register per RESEARCH.md. Evaluate upstream playbooks; develop eight canonical skills with progressive references and genre variations; map each to actual supported tools.
 - [ ] Run baseline vs skill-assisted tasks on controlled briefs, same environment/model where feasible. Score completion, tool errors, unsupported actions, audio/structure evidence, unnecessary calls, quality and cost. Human listening for subjective judgments.
 - [ ] Qualify original projects across several genres plus editing an existing test multitrack, sample/audio and available VST tasks. Complete editable FLP, render, reopen and review.
 - [ ] Revise or remove ineffective/duplicated skills. Test bounded iterative producer workflow: inspect, plan, execute, measure, evaluate, refine, deliver.
 **Gate:** actual skill execution through MCP and real FL Studio; qualified audio and production artifacts; no inflated quality claims. Final genre scope reflects tested evidence.
 
-## Batch 09 — Figma design
+## Batch 11 — Figma design
 - [ ] Inspect exact Community reference, license, components, design tokens, dimensions, typography and states. Duplicate/adapt only when authorized; do not invent unavailable reference details.
 - [ ] Design five focused screens with real backend state and error flows. Review layout, accessibility, scaling and visual consistency. Obtain owner design approval before implementation.
 **Gate:** accessible reference and license, approved project-specific Figma design with documented tokens and states. If reference inaccessible, BLOCKED pending source access or owner-approved alternative.
 
-## Batch 10 — desktop application
+## Batch 12 — desktop application
 - [ ] Select lightweight GUI stack after testing reference fidelity, native packaging and overhead. Reuse existing project/service APIs.
 - [ ] Implement overview, connections, capabilities, activity, settings; service lifecycle, actual health, selected client configuration, diagnostics, credentials handling, bounded logs and optional startup.
 - [ ] Verify real desktop screenshots against approved Figma at representative sizes and display scaling; test disconnected/error/pending states, long paths, keyboard navigation, service failure, config preservation and startup/shutdown.
 **Gate:** visual and functional parity with approved design, no redundant engine or unnecessary background service, qualified real connectivity and diagnostics.
 
-## Batch 11 — full-system release qualification
+## Batch 13 — full-system release qualification
 - [ ] Run full applicable unit, integration, live, protocol, security and audio suites. Review material risks in VERIFICATION.md. Repeat representative production from clean starts.
 - [ ] Test clean install, upgrade, bridge/server compatibility, selected client setup, uninstall/rollback and scoped cleanup; preserve unrelated user data. Qualify platform claims only on tested environments.
 - [ ] Audit dependencies/license/attribution, secrets, documentation, capability status, reproducibility and release artifact contents. Establish release version only on actual evidence.

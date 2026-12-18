@@ -3,11 +3,17 @@
 Status: target architecture; baseline imported from upstream 1.0.0. See [upstream architecture](UPSTREAM_ARCHITECTURE.md) for the existing bridge implementation; qualify differences in each batch.
 
 ## Minimal system
-ChatGPT -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> local stdio MCP.
-Codex/Claude/other hosts -> same local stdio MCP entry point.
-The remote connection uses a dedicated FL Studio Plugin Pro tunnel, not the CodexPro Full tunnel. Keep their connection identities, credentials, configuration and lifecycles independent. Local stdio needs neither tunnel.
+Any MCP client (ChatGPT, Claude, Gemini, Grok, Cursor, VS Code Copilot, Windsurf, custom agents) -> standard MCP stdio -> local MCP server.
+ChatGPT web -> official OpenAI Secure MCP Tunnel -> official tunnel-client -> same local stdio MCP.
+Optional future remote access -> standard authenticated Streamable HTTP on the same server (roadmap Batch 05).
+The remote connection uses a dedicated FL Studio Plugin Pro tunnel, not the CodexPro Full tunnel. Keep their connection identities, credentials, configuration and lifecycles independent. Local stdio needs neither tunnel nor any AI-vendor account.
 MCP -> shared typed operation registry -> FL Studio bridge / validated FLP engine / audio DSP / targeted FL Studio GUI fallback.
 Desktop control panel -> same local configuration and status operations; not a separate production engine.
+
+The MCP server is the primary public integration interface; the bridge, operation handlers, validation, recovery, authorization and execution logic stay independent of individual AI providers. Platform-specific adapters must be optional and thin, reusing the same core operations; no duplicated execution engines and no unnecessary abstraction of working components.
+
+## Transport and standards direction
+Standard MCP stdio is the primary transport and works with no vendor account. The project pins `mcp[cli]>=2.3,<3` (official SDK 2.x, which serves the current stateless 2026-07-28 revision and earlier initialize-handshake revisions from the same server). A future optional Streamable HTTP transport must follow the standard shape — single POST endpoint, no protocol-level sessions or resumability, `Origin` validation, OAuth 2.1 resource-server authentication (protected-resource metadata, audience-bound tokens, no token passthrough) — and reuse the same restricted capability profiles as the existing remote stdio profile. Do not implement the deprecated HTTP+SSE transport or custom transport protocols; retire a working transport only after its replacement is qualified.
 
 Prefer one existing bridge and one execution contract. Preserve upstream package layout and transport if qualified. No public listener or third-party remote tunnel; no independent hosted backend. A persistent coordinator is optional only if the existing bridge and lightweight interprocess synchronization fail measured tests.
 
