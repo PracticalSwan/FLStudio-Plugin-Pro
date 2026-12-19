@@ -124,6 +124,37 @@ def _latest_console_telemetry() -> dict[str, Any]:
     return {k: v for k, v in telemetry.items() if k not in {"tools", "tool_actions"}}
 
 
+def _oauth_kwargs() -> dict[str, Any]:
+    """MCPServer auth kwargs when FLMCP_OAUTH_ISSUER is configured (Batch 05).
+
+    The SDK serves the RFC 9728 protected-resource metadata document and proper
+    401 `WWW-Authenticate` challenges; JwksTokenVerifier validates issued JWTs
+    against the issuer's JWKS. Static-token loopback mode (FLMCP_HTTP_TOKEN) does
+    not use this path. An authorization server is always external: this project
+    never issues, proxies, or stores tokens.
+    """
+    issuer = os.environ.get("FLMCP_OAUTH_ISSUER")
+    if not issuer:
+        return {}
+    from mcp.server.auth.settings import AuthSettings
+
+    from .http_auth import JwksTokenVerifier
+
+    resource = os.environ.get("FLMCP_OAUTH_RESOURCE") or "http://127.0.0.1:8420"
+    scopes = [s.strip() for s in os.environ.get("FLMCP_OAUTH_SCOPES", "").split(",") if s.strip()]
+    auth = AuthSettings(
+        issuer_url=issuer,
+        resource_server_url=resource,
+        required_scopes=scopes or None,
+        validate_token_resource=False,
+    )
+    verifier = JwksTokenVerifier(
+        issuer=issuer, audience=resource,
+        jwks_uri=os.environ.get("FLMCP_OAUTH_JWKS_URI") or None,
+    )
+    return {"auth": auth, "token_verifier": verifier}
+
+
 def build_app() -> MCPServer:
     profile = os.environ.get("FLMCP_REMOTE_PROFILE", "")
     if profile:
@@ -252,6 +283,7 @@ def build_app() -> MCPServer:
             "`ui://flmcp/session-console`)."
         ),
         middleware=[serialize_fl_calls],
+        **_oauth_kwargs(),
     )
 
     _toolsets.register(mcp, journal=journal)
@@ -288,18 +320,25 @@ def _http_bearer_error(ctx) -> str | None:
 def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> None:
     global _HTTP_BEARER_TOKEN
     token = os.environ.get("FLMCP_HTTP_TOKEN", "")
+    oauth_configured = bool(_oauth_kwargs())
     loopback = host in ("127.0.0.1", "localhost", "::1")
     if http:
-        if not token:
+        if not oauth_configured and not token:
             raise SystemExit(
-                "Refusing to start HTTP transport without FLMCP_HTTP_TOKEN set; "
-                "an unauthenticated MCP endpoint must never be exposed.")
-        if not loopback and os.environ.get("FLMCP_HTTP_ALLOW_REMOTE") != "1":
-            raise SystemExit(
-                "Refusing to bind a non-loopback address. Local personal use only: "
-                "set FLMCP_HTTP_ALLOW_REMOTE=1 and provision the MCP OAuth 2.1 "
-                "resource-server flow before exposing this endpoint remotely.")
-        _HTTP_BEARER_TOKEN = token
+                "Refusing to start HTTP transport without authentication: set "
+                "FLMCP_OAUTH_ISSUER (OAuth 2.1 resource server) or FLMCP_HTTP_TOKEN "
+                "(loopback static token).")
+        if oauth_configured:
+            # The SDK's auth middleware issues proper 401 challenges; the static
+            # token check stays off so the two mechanisms cannot conflict.
+            _HTTP_BEARER_TOKEN = None
+        else:
+            if not loopback and os.environ.get("FLMCP_HTTP_ALLOW_REMOTE") != "1":
+                raise SystemExit(
+                    "Refusing to bind a non-loopback address with a static token. "
+                    "Configure FLMCP_OAUTH_ISSUER for remote exposure (OAuth 2.1 "
+                    "resource server) or set FLMCP_HTTP_ALLOW_REMOTE=1 to override.")
+            _HTTP_BEARER_TOKEN = token
     app = build_app()
     if sys.platform == "darwin":
         from .bridge_client import get_client

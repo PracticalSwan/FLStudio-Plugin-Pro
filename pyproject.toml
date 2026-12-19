@@ -42,6 +42,12 @@ audio = [
 gui = [
     "dearpygui>=1.9",
 ]
+# Streamable HTTP with OAuth 2.1 resource-server JWT validation (Batch 05).
+# Only needed for `serve-http` with FLMCP_OAUTH_ISSUER configured; stdio and the
+# static-token loopback entry do not import this module.
+http = [
+    "pyjwt[crypto]>=2.8",
+]
 # Polyphonic transcription via Spotify Basic Pitch (chords / full-mix content).
 # These are the runtime deps Basic Pitch needs, all of which install cleanly on
 # Python 3.10–3.12. Basic Pitch ITSELF must be installed separately with
