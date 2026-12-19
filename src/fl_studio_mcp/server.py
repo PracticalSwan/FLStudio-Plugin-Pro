@@ -12,7 +12,10 @@ import inspect
 import logging
 import os
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mcp.server.transport_security import TransportSecuritySettings
 
 from anyio import Lock
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
@@ -170,7 +173,7 @@ def build_app() -> MCPServer:
     async def serialize_fl_calls(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
         bearer_error = _http_bearer_error(ctx)
         if bearer_error is not None:
-            raise MCPError(bearer_error)
+            raise MCPError(code=-32000, message=bearer_error)
         params = ctx.params or {}
         tool_name = params.get("name") if ctx.method == "tools/call" else None
         tool_args = params.get("arguments") if ctx.method == "tools/call" else None
@@ -317,6 +320,18 @@ def _http_bearer_error(ctx) -> str | None:
     return "Unauthorized: missing or invalid bearer token"
 
 
+def _transport_security(host: str) -> "TransportSecuritySettings":
+    """DNS-rebinding protection whose allowed hosts accept the bound host with any
+    port (requests arrive as `host:port`) plus the loopback aliases. Callers enforce
+    loopback binding separately, so the loopback aliases are defense in depth."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    hosts = [host, f"{host}:*", "127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=sorted(set(hosts)))
+
+
 def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> None:
     global _HTTP_BEARER_TOKEN
     token = os.environ.get("FLMCP_HTTP_TOKEN", "")
@@ -347,26 +362,18 @@ def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> No
         client.prepare_wake()
         try:
             if http:
-                from mcp.server.transport_security import TransportSecuritySettings
-
                 app.run(transport="streamable-http", host=host, port=port,
                         json_response=True, stateless_http=True,
-                        transport_security=TransportSecuritySettings(
-                            enable_dns_rebinding_protection=True,
-                            allowed_hosts=[host, "127.0.0.1", "localhost"]))
+                        transport_security=_transport_security(host))
             else:
                 app.run()
         finally:
             client.close()
     else:
         if http:
-            from mcp.server.transport_security import TransportSecuritySettings
-
             app.run(transport="streamable-http", host=host, port=port,
                     json_response=True, stateless_http=True,
-                    transport_security=TransportSecuritySettings(
-                        enable_dns_rebinding_protection=True,
-                        allowed_hosts=[host, "127.0.0.1", "localhost"]))
+                    transport_security=_transport_security(host))
         else:
             app.run()
 
