@@ -612,6 +612,7 @@ def test_approved_http_environment_refuses_drifted_capture(monkeypatch):
         launch.approved_http_environment("read", None, operator_approve=True)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the launcher is Windows-qualified; main() parser.errors elsewhere")
 def test_operator_approval_branch_keeps_tunnel_client_executable(monkeypatch, tmp_path):
     """Regression (audit): the approval branch must not rebind the launcher's
     verified tunnel-client path; run_authenticated still receives the .exe."""
