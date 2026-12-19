@@ -8,6 +8,7 @@ or:
 
 from __future__ import annotations
 
+import hmac
 import inspect
 import logging
 import os
@@ -315,18 +316,24 @@ def _http_bearer_error(ctx) -> str | None:
         return None
     headers = getattr(request, "headers", None)
     authorization = headers.get("authorization") if headers is not None else None
-    if authorization == f"Bearer {_HTTP_BEARER_TOKEN}":
+    if authorization and authorization.startswith("Bearer ") and hmac.compare_digest(
+            authorization[7:], _HTTP_BEARER_TOKEN):
         return None
     return "Unauthorized: missing or invalid bearer token"
 
 
 def _transport_security(host: str) -> "TransportSecuritySettings":
     """DNS-rebinding protection whose allowed hosts accept the bound host with any
-    port (requests arrive as `host:port`) plus the loopback aliases. Callers enforce
-    loopback binding separately, so the loopback aliases are defense in depth."""
+    port (requests arrive as `host:port`; IPv6 arrives bracketed) plus the loopback
+    aliases. Callers enforce loopback binding separately, so the loopback aliases
+    are defense in depth."""
     from mcp.server.transport_security import TransportSecuritySettings
 
-    hosts = [host, f"{host}:*", "127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*"]
+    host_forms = [host, f"{host}:*"]
+    if ":" in host and not host.startswith("["):
+        host_forms.append(f"[{host}]:*")
+    hosts = host_forms + ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*",
+                          "[::1]", "[::1]:*"]
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=sorted(set(hosts)))
@@ -334,6 +341,15 @@ def _transport_security(host: str) -> "TransportSecuritySettings":
 
 def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> None:
     global _HTTP_BEARER_TOKEN
+    if http and os.environ.get("FLMCP_REMOTE_PROFILE"):
+        # The restricted remote profile is a stdio-only surface: serving it over
+        # HTTP here would bypass both the bearer check and the OAuth verifier
+        # (build_remote_app installs neither), failing open on a write-capable
+        # tool. Remote exposure goes through the dedicated tunnel client instead.
+        raise SystemExit(
+            "Refusing to serve the restricted remote profile over HTTP: it has no "
+            "HTTP-layer authentication. Use the dedicated tunnel client (stdio) for "
+            "remote access.")
     token = os.environ.get("FLMCP_HTTP_TOKEN", "")
     oauth_configured = bool(_oauth_kwargs())
     loopback = host in ("127.0.0.1", "localhost", "::1")

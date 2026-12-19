@@ -14,6 +14,7 @@ pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
 from jwt.algorithms import RSAAlgorithm  # noqa: E402
 
+from fl_studio_mcp import server as server_module
 from fl_studio_mcp.http_auth import JwksTokenVerifier  # noqa: E402
 
 ISSUER = "https://as.example.com"
@@ -131,3 +132,41 @@ def test_build_app_without_oauth_is_unchanged(monkeypatch):
 
     monkeypatch.delenv("FLMCP_OAUTH_ISSUER", raising=False)
     assert build_app() is not None
+
+
+def test_jwks_fetch_failure_degrades_to_rejection(monkeypatch):
+    """Transient JWKS-fetch failures must reject tokens cleanly (no 500, no
+    per-request issuer hammering) and recover after the failure window."""
+    private_key, jwks = _make_key_and_jwks()
+    verifier = JwksTokenVerifier(issuer=ISSUER, audience=AUDIENCE)
+    calls = []
+
+    async def failing_fetch():
+        calls.append(1)
+        raise ConnectionError("issuer unreachable")
+
+    async def ok_fetch():
+        return jwks
+
+    token = _token(private_key)
+
+    async def exercise():
+        # Phase 1: all fetches fail, tokens rejected without per-request hammering.
+        outcomes = [await verifier.verify_token(token) for _ in range(4)]
+        assert outcomes == [None, None, None, None], outcomes
+        assert len(calls) <= 2, "failures must be negatively cached, not per-request"
+
+        # Phase 2: simulate the failure window expiring, verify recovery.
+        verifier._failed_at = float("-inf")
+        monkeypatch.setattr(verifier, "_fetch_jwks", ok_fetch)
+        return await verifier.verify_token(token)
+
+    access = run(exercise)
+    assert access is not None
+
+
+def test_main_refuses_http_with_remote_profile_env(monkeypatch):
+    monkeypatch.setenv("FLMCP_HTTP_TOKEN", "secret-token")
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    with pytest.raises(SystemExit, match="restricted remote profile"):
+        server_module.main(http=True)

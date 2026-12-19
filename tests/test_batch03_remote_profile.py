@@ -66,6 +66,7 @@ def test_dedicated_stdio_entrypoint_defaults_to_restricted_read(monkeypatch,tmp_
     from mcp import StdioServerParameters
     monkeypatch.delenv("FLMCP_REMOTE_PROFILE",raising=False)
     monkeypatch.delenv("FLMCP_REMOTE_TARGET",raising=False)
+    monkeypatch.delenv("FLMCP_REMOTE_OPERATOR_BOUND", raising=False)
     params=StdioServerParameters(command=sys.executable,
         args=["-m","fl_studio_mcp.remote_profile"],
         env={"FLMCP_TOOLSETS":"all,compact,unsupported","FLMCP_BRIDGE_DIR":str(tmp_path/"absent"),
@@ -80,3 +81,62 @@ def test_dedicated_stdio_entrypoint_defaults_to_restricted_read(monkeypatch,tmp_
             result=await app.call_tool("remote_health",{})
             assert result.is_error and str(tmp_path) not in str(result.content)
     run(exercise)
+
+
+def _fake_exchange_factory(identity, ready=True):
+    """A plain function (not bound-method compatible) for use with Mock(side_effect=...)."""
+    def fake(action, payload):
+        if action == "meta.ping":
+            return {"protocol": 3, "id": 1, "identity": identity, "ok": True,
+                    "result": {"bridge_version": "1.0.0+batch02.4", "protocol": 3,
+                               "identity": identity, "project_state": "ready",
+                               "project_binding_verified": False}}
+        if action == "project.metadata":
+            return {"protocol": 3, "id": 2, "identity": identity, "ok": True,
+                    "result": {"title": "t", "channel_count": 1, "pattern_count": 2,
+                               "mixer_tracks": 3, "tempo": 126000}}
+        raise AssertionError("unexpected: " + action)
+    return fake
+
+
+def test_operator_bound_target_passes_gate_drift_still_refuses(monkeypatch, tmp_path):
+    """Operator-mediated binding satisfies the target gate without the absent
+    native flag; any identity drift still refuses (fail-closed preserved)."""
+    from fl_studio_mcp import bridge_client
+
+    run = __import__("anyio").run
+
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    monkeypatch.setenv("FLMCP_REMOTE_TARGET", json.dumps(IDENTITY))
+    monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_BOUND", "1")
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all,compact,unsupported")
+    monkeypatch.setenv("FLMCP_DISABLE_TOOLS", "")
+
+    drift_identity = dict(IDENTITY, controller="999:drift")
+    fake = _fake_exchange_factory(IDENTITY)
+    mock_exchange = Mock(side_effect=fake)
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", mock_exchange)
+
+    async def exercise():
+        async with Client(build_app()) as app:
+            tools = {t.name for t in (await app.list_tools()).tools}
+            assert "remote_project_metadata" in tools
+            # Gate passes: operator bound, identity matches.
+            result = await app.call_tool("remote_project_metadata", {})
+            assert not result.is_error, str(result.content)[:200]
+
+    run(exercise)
+    # The stub must have been called for meta.ping (health) and project.metadata.
+    assert mock_exchange.call_count >= 2
+
+    # Drift scenario: identity mismatch still refuses despite operator binding.
+    drift_fake = _fake_exchange_factory(drift_identity)
+    drift_mock = Mock(side_effect=drift_fake)
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", drift_mock)
+
+    async def drift_exercise():
+        async with Client(build_app()) as app:
+            return await app.call_tool("remote_project_metadata", {})
+
+    refused = run(drift_exercise)
+    assert refused.is_error

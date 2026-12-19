@@ -22,6 +22,7 @@ _OS_ENV = frozenset({
 })
 _REMOTE_ENV = frozenset({
     "FLMCP_REMOTE_PROFILE", "FLMCP_REMOTE_TARGET", "FLMCP_REMOTE_TEMPOS",
+    "FLMCP_REMOTE_OPERATOR_BOUND",
     "FLMCP_MIDI_PORT", "FLMCP_USER_DATA_DIR", "FLMCP_BRIDGE_DIR",
 })
 _KEY_ENV = "FLSP_TUNNEL_RUNTIME_KEY"
@@ -34,7 +35,7 @@ def clean_environment(source, *, server=False):
 
 
 def remote_environment(source, profile, target, tempos, *, user_data_dir=None, bridge_dir=None,
-                       midi_port="fLMCP"):
+                       midi_port="fLMCP", operator_bound=False):
     from .bridge_client import parse_approved_tempos
     from .protocol import decode_object, valid_identity
 
@@ -45,6 +46,12 @@ def remote_environment(source, profile, target, tempos, *, user_data_dir=None, b
             or len(midi_port) > 256 or any(ord(c) < 32 for c in midi_port)):
         raise ValueError("Expected an explicit MIDI port name")
     env.update(FLMCP_REMOTE_PROFILE=profile, FLMCP_MIDI_PORT=midi_port)
+    if operator_bound and target:
+        # Operator-mediated explicit binding (approved smallest alternative for the
+        # API 45 identity limitation): the operator running the approval at this
+        # machine vouches for the pinned generation; any identity drift downstream
+        # still fails closed via exact target matching.
+        env["FLMCP_REMOTE_OPERATOR_BOUND"] = "1"
     for name, value in (("FLMCP_USER_DATA_DIR", user_data_dir), ("FLMCP_BRIDGE_DIR", bridge_dir)):
         if value is not None:
             directory = Path(value)
@@ -412,6 +419,30 @@ def prune_completed_profiles(root, *, keep=_KEEP_COMPLETED, preserve=None):
                 raise RuntimeError("Completed run directory remained after cleanup")
 
 
+def approve_operator_target(ping, directory: Path) -> None:
+    """Record an operator-mediated target binding (approved smallest alternative).
+
+    API 45 provides no reliable native project identity, so `project_binding_verified`
+    can never be produced. The operator running this approval at the machine vouches
+    for the currently ready generation; the binding record documents that vouching.
+    Every downstream drift check (exact identity/generation match) still fails closed.
+    """
+    identity = ping.get("identity")
+    record = {
+        "binding": "operator-mediated",
+        "identity": identity,
+        "pid": ping.get("pid"),
+        "project_state": ping.get("project_state"),
+        "timestamp": time.time(),
+        "limitation": "API 45 provides no native project identity; the operator "
+                      "personally verified the loaded project and vouches for this "
+                      "generation. Any identity drift refuses further remote access.",
+    }
+    path = directory / "operator-target-binding.json"
+    path.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    print("Operator-mediated target binding recorded:", path, flush=True)
+
+
 def main():
     if sys.argv[1:] == ["--stdio"]:
         server_main()
@@ -425,6 +456,10 @@ def main():
     parser.add_argument("--user-data-dir", type=Path, help="Explicit existing FL user-data directory")
     parser.add_argument("--bridge-dir", type=Path, help="Explicit existing shared bridge directory")
     parser.add_argument("--midi-port", default="fLMCP", help="Explicit local MIDI wake port")
+    parser.add_argument("--operator-approve-target", action="store_true",
+                        help="Operator-mediated target binding: vouch for the currently ready "
+                             "generation at this machine (API 45 identity limitation). Requires "
+                             "the project verified ready in FL Studio; drift still fails closed.")
     parser.add_argument("--prepare-only", action="store_true", help="Create a nonsecret local profile; no network or key")
     parser.add_argument("--replace-key", action="store_true", help="Prompt for and validate a replacement runtime key")
     args = parser.parse_args()
@@ -436,7 +471,8 @@ def main():
         parser.error("Verified official tunnel-client executable required")
     env = remote_environment(os.environ, args.profile, args.target, args.tempos,
                              user_data_dir=args.user_data_dir, bridge_dir=args.bridge_dir,
-                             midi_port=args.midi_port)
+                             midi_port=args.midi_port,
+                             operator_bound=args.operator_approve_target)
     if re.fullmatch(r"tunnel_[a-z0-9]{32}", args.tunnel_id) is None:
         parser.error("Expected a newly provisioned official tunnel ID")
     # Claim before creating profiles, prompting, rotating or launching children.
@@ -473,7 +509,12 @@ def main():
             raise SystemExit("Selected MIDI wake port is unavailable; refusing to start")
         ping = BridgeClient().ping()
         if ping.get("project_binding_verified") is not True:
-            raise SystemExit("Native project binding is not verified; refusing target approval")
+            if not args.operator_approve_target:
+                raise SystemExit(
+                    "Native project binding is not verified; refusing target approval "
+                    "(pass --operator-approve-target after personally verifying the "
+                    "loaded project at the FL window to vouch for this generation)")
+            approve_operator_target(ping, directory)
         if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
                 or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
                 or ping.get("bridge_version") != __version__):

@@ -36,6 +36,10 @@ def build_remote_app(profile: str) -> MCPServer:
     target = decode_object(raw_target.encode("utf-8")) if raw_target else None
     if target is not None and not valid_identity(target):
         raise ValueError("Invalid operator-selected remote target")
+    # Operator-mediated binding: the launcher recorded the operator's explicit
+    # vouching for the pinned generation (API 45 cannot produce the native
+    # project_binding_verified flag). Exact identity matching still fails closed.
+    operator_bound = target is not None and os.environ.get("FLMCP_REMOTE_OPERATOR_BOUND") == "1"
     allowed_tempos: frozenset[int] = frozenset()
     if profile == "tempo":
         if target is None:
@@ -107,12 +111,16 @@ def build_remote_app(profile: str) -> MCPServer:
         return {"online": True, "build": __version__, "matching_build": matching_build,
                 "target_matches": matched,
                 "project_binding_verified": info.get("project_binding_verified") is True,
+                "operator_bound": operator_bound,
                 "project_ready": info.get("project_state") == "ready",
                 "profile": profile}
 
     def require_target() -> None:
         info = health()
-        if not all(info[key] is True for key in ("matching_build", "target_matches", "project_binding_verified", "project_ready")):
+        binding_ok = (info["project_binding_verified"]
+                      or (operator_bound and target is not None))
+        if not all((info["matching_build"], info["target_matches"],
+                    binding_ok, info["project_ready"])):
             raise ToolError("Remote project is not the locally approved ready generation")
 
     def status() -> dict[str, Any]:

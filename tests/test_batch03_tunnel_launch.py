@@ -447,3 +447,28 @@ def test_completed_retention_preserves_unknown_and_changed_profiles(tmp_path):
 def test_pair_accepts_exact_native_values(pair, expected):
     target = '{"controller":"123:test","project":0}'
     assert launch.remote_environment({}, "tempo", target, pair)["FLMCP_REMOTE_TEMPOS"] == expected
+
+
+def test_remote_environment_carries_operator_binding_flag():
+    env = launch.remote_environment(
+        {}, "tempo", '{"controller":"74056:1797673721623622900:485626984000000","project":0}', "126,127",
+        operator_bound=True)
+    assert env.get("FLMCP_REMOTE_OPERATOR_BOUND") == "1"
+    assert "FLMCP_REMOTE_TARGET" in env
+
+
+def test_remote_environment_without_binding_flag_omits_marker():
+    env = launch.remote_environment(
+        {}, "read", '{"controller":"74056:1797673721623622900:485626984000000","project":0}', None,
+        operator_bound=False)
+    assert "FLMCP_REMOTE_OPERATOR_BOUND" not in env
+
+
+def test_approve_operator_target_writes_attestation(tmp_path):
+    import json as json_mod
+    ping = {"identity": {"controller": "74056:x:1", "project": 0}, "pid": 74056,
+            "project_state": "ready"}
+    launch.approve_operator_target(ping, tmp_path)
+    record = json_mod.loads((tmp_path / "operator-target-binding.json").read_text(encoding="utf-8"))
+    assert record["binding"] == "operator-mediated" and record["identity"] == ping["identity"]
+    assert record["pid"] == 74056 and "API 45" in record["limitation"]
