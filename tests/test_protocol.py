@@ -1150,3 +1150,19 @@ def test_remote_health_distinguishes_matching_id_from_verified_binding(idle, mon
     run(exercise)
     native_status.assert_not_called()
     assert client.recovery_status()["status"] == "none"
+
+
+def test_patterns_clear_timeout_carries_modal_hint(idle, monkeypatch):
+    """A bridge-unavailable timeout during patterns.clear must name the modal
+    Confirm behavior so the operator knows why the bridge looks unavailable."""
+    def blocking_clear(_params):
+        time.sleep(5)
+
+    monkeypatch.setitem(idle._HANDLERS, "patterns.clear", blocking_clear)
+    monkeypatch.setattr(BridgeClient, "_wait_for_response",
+                        lambda *_a, **_kw: (_ for _ in ()).throw(
+                            RPCError("patterns.clear", "bridge unavailable: FL Studio not running")))
+    client = BridgeClient()
+    with pytest.raises(RPCError, match="modal Confirm dialog"):
+        client.call("patterns.clear", index=2)
+    assert client.recovery_status()["status"] == "unknown"

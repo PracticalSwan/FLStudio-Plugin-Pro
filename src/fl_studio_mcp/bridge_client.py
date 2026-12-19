@@ -1067,7 +1067,14 @@ class BridgeClient:
                             self._persist_operation(record, "unknown", time.monotonic() + 0.25)
                         except OSError:
                             log.warning("Could not update pending receipt %s", request_id)
-                        raise RPCError(action, f"{exc}; request {request_id} execution status unknown") from exc
+                        modal_hint = ""
+                        if action == "patterns.clear":
+                            # FL 26.2.1 opens a modal Confirm for this action; the
+                            # controller cannot answer the heartbeat while it is up,
+                            # which reads as "bridge unavailable" here.
+                            modal_hint = ("; patterns.clear opens a modal Confirm dialog in "
+                                          "FL 26.2.1 - answer it at the FL window, then reconcile")
+                        raise RPCError(action, f"{exc}{modal_hint}; request {request_id} execution status unknown") from exc
                     raise
 
                 if policy is not None and action == "transport.status" and isinstance(response.get("result"), dict):
