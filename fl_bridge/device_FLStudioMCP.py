@@ -2203,7 +2203,7 @@ def _close_enough(got, want, unit=""):
 def h_plugins_fpc_pads(p):
     index = int(p["index"])
     if not 0 <= index < channels.channelCount(True):
-        raise ValueError("Channel index out of range")
+        raise _RejectedBeforeDispatch("Channel index out of range")
     fields = ("PAD_Count", "PAD_Semitone", "PAD_Color", "PAD_Empty", "PAD_Muted")
     if not hasattr(plugins, "getPadInfo") or not all(hasattr(midi, k) for k in fields):
         return _unsupported("Reading drum pads", "plugins.getPadInfo and PAD_* constants")

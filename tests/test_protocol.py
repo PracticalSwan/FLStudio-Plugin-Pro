@@ -1154,11 +1154,12 @@ def test_remote_health_distinguishes_matching_id_from_verified_binding(idle, mon
 
 def test_patterns_clear_timeout_carries_modal_hint(idle, monkeypatch):
     """A bridge-unavailable timeout during patterns.clear must name the modal
-    Confirm behavior so the operator knows why the bridge looks unavailable."""
-    def blocking_clear(_params):
-        time.sleep(5)
+    Confirm behavior so the operator knows why the bridge looks unavailable.
 
-    monkeypatch.setitem(idle._HANDLERS, "patterns.clear", blocking_clear)
+    The simulated controller handler returns instantly: the simulated transport
+    failure comes from the patched _wait_for_response, and a slow handler here
+    would hold the idle-thread fixture past its join timeout under load."""
+    monkeypatch.setitem(idle._HANDLERS, "patterns.clear", lambda _params: {"ok": True})
     monkeypatch.setattr(BridgeClient, "_wait_for_response",
                         lambda *_a, **_kw: (_ for _ in ()).throw(
                             RPCError("patterns.clear", "bridge unavailable: FL Studio not running")))
