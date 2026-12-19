@@ -847,6 +847,20 @@ def cmd_uninstall(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_approve_remote_target(a: argparse.Namespace) -> int:
+    from .tunnel_launch import approved_http_environment
+
+    if a.profile == "tempo" and not a.tempos:
+        print("approve-remote-target: --profile tempo requires --tempos (two approved BPM values)",
+              file=sys.stderr)
+        return 2
+    env = approved_http_environment(a.profile, a.tempos, operator_approve=a.operator_approve_target)
+    print("Set these variables for `flmcp serve-http`, together with FLMCP_OAUTH_ISSUER "
+          "or a loopback FLMCP_HTTP_TOKEN:")
+    print(json.dumps(env, indent=1, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int | None:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "serve-http":
@@ -902,6 +916,14 @@ def main(argv: list[str] | None = None) -> int | None:
     p = sub.add_parser("uninstall", help="remove FL scripts and client registrations")
     p.add_argument("--keep-clients", action="store_true")
     p.set_defaults(func=cmd_uninstall)
+
+    p = sub.add_parser("approve-remote-target",
+                       help="print the restricted-profile environment for serve-http, bound to the loaded project")
+    p.add_argument("--profile", choices=("read", "tempo"), default="read")
+    p.add_argument("--tempos", help="two approved BPM values, required only for the tempo profile")
+    p.add_argument("--operator-approve-target", action="store_true",
+                   help="vouch for the currently loaded project (the controller cannot prove it on this API)")
+    p.set_defaults(func=cmd_approve_remote_target)
 
     a = parser.parse_args(argv)
     if a.cmd == "recover":

@@ -9,6 +9,10 @@ from fl_studio_mcp import midi_wake as wake
 @pytest.fixture
 def mac(monkeypatch):
     midi, cf = Mock(), Mock()
+    # Import the modules the tests exercise while sys.platform is still real:
+    # imports under the darwin patch can pull urllib.request for the first
+    # time, whose module-level code loads the macOS-only _scproxy.
+    from fl_studio_mcp import bridge_client, server  # noqa: F401
     monkeypatch.setattr(wake.sys, "platform", "darwin")
     monkeypatch.delenv("FLMCP_MIDI_PORT", raising=False)
     monkeypatch.setattr(wake, "_coremidi", lambda: (midi, cf, [10, 11]))
@@ -94,7 +98,10 @@ def test_virtual_source_fallback_override_and_lifecycle(mac, monkeypatch, config
     assert midi.MIDIEndpointDispose.call_count == midi.MIDIClientDispose.call_count == 1
 
 
-def test_bridge_holds_virtual_source_until_closed(mac, monkeypatch, tmp_path):
+def test_bridge_holds_virtual_source_until_closed(tmp_path, mac, monkeypatch):
+    # tmp_path resolves before `mac` patches the global sys.platform: pytest's
+    # own temp-root ownership check dispatches on sys.platform and would call
+    # the POSIX-only os.getuid() on Windows while the patch is active.
     from fl_studio_mcp.bridge_client import BridgeClient
     from fl_studio_mcp.tools import meta
     from test_fl_windows import Registrar
@@ -130,7 +137,9 @@ def test_bridge_reconnect_rediscovers_external_destination(tmp_path, monkeypatch
     assert client._wake_sender is not original and discover.call_count == 2
 
 
-def test_stdio_server_publishes_virtual_source_before_run(mac, monkeypatch, tmp_path):
+def test_stdio_server_publishes_virtual_source_before_run(tmp_path, mac, monkeypatch):
+    # Same fixture-order requirement as above: tmp_path must resolve while
+    # sys.platform is still the real one.
     from fl_studio_mcp import bridge_client, server
 
     midi, _ = mac
@@ -143,7 +152,8 @@ def test_stdio_server_publishes_virtual_source_before_run(mac, monkeypatch, tmp_
         midi.MIDIEndpointDispose.assert_not_called()
         raise RuntimeError("stdio closed")
 
-    monkeypatch.setattr(server, "build_app", lambda: Mock(run=run))
+    # main() passes the transport keyword through to build_app; stdio passes http=False.
+    monkeypatch.setattr(server, "build_app", lambda **kwargs: Mock(run=run))
     with pytest.raises(RuntimeError, match="stdio closed"):
         server.main()
     midi.MIDIEndpointDispose.assert_called_once()

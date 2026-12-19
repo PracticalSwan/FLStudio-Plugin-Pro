@@ -22,7 +22,7 @@ _OS_ENV = frozenset({
 })
 _REMOTE_ENV = frozenset({
     "FLMCP_REMOTE_PROFILE", "FLMCP_REMOTE_TARGET", "FLMCP_REMOTE_TEMPOS",
-    "FLMCP_REMOTE_OPERATOR_BOUND",
+    "FLMCP_REMOTE_OPERATOR_BOUND", "FLMCP_REMOTE_OPERATOR_FINGERPRINT",
     "FLMCP_MIDI_PORT", "FLMCP_USER_DATA_DIR", "FLMCP_BRIDGE_DIR",
 })
 _KEY_ENV = "FLSP_TUNNEL_RUNTIME_KEY"
@@ -35,7 +35,7 @@ def clean_environment(source, *, server=False):
 
 
 def remote_environment(source, profile, target, tempos, *, user_data_dir=None, bridge_dir=None,
-                       midi_port="fLMCP", operator_bound=False):
+                       midi_port="fLMCP"):
     from .bridge_client import parse_approved_tempos
     from .protocol import decode_object, valid_identity
 
@@ -46,12 +46,6 @@ def remote_environment(source, profile, target, tempos, *, user_data_dir=None, b
             or len(midi_port) > 256 or any(ord(c) < 32 for c in midi_port)):
         raise ValueError("Expected an explicit MIDI port name")
     env.update(FLMCP_REMOTE_PROFILE=profile, FLMCP_MIDI_PORT=midi_port)
-    if operator_bound and target:
-        # Operator-mediated explicit binding (approved smallest alternative for the
-        # API 45 identity limitation): the operator running the approval at this
-        # machine vouches for the pinned generation; any identity drift downstream
-        # still fails closed via exact target matching.
-        env["FLMCP_REMOTE_OPERATOR_BOUND"] = "1"
     for name, value in (("FLMCP_USER_DATA_DIR", user_data_dir), ("FLMCP_BRIDGE_DIR", bridge_dir)):
         if value is not None:
             directory = Path(value)
@@ -419,13 +413,95 @@ def prune_completed_profiles(root, *, keep=_KEEP_COMPLETED, preserve=None):
                 raise RuntimeError("Completed run directory remained after cleanup")
 
 
-def approve_operator_target(ping, directory: Path) -> None:
+def record_operator_approval(env, metadata):
+    """Bind the remote process to the operator-approved project state.
+
+    Operator-mediated explicit binding (approved smallest alternative for the API
+    45 identity limitation): the operator running the approval at this machine
+    vouches for the pinned generation and its structural fingerprint, taken from
+    a fresh `project.metadata`. Both reach the remote process together; the
+    profile refuses a flag without the fingerprint, so the marker alone can never
+    satisfy the target gate. Returns the recorded fingerprint.
+    """
+    from .remote_profile import project_state
+
+    state = project_state(metadata if isinstance(metadata, dict) else {})
+    if any(state[key] is None for key in state):
+        raise ValueError("Operator approval requires a complete project fingerprint")
+    env["FLMCP_REMOTE_OPERATOR_BOUND"] = "1"
+    env["FLMCP_REMOTE_OPERATOR_FINGERPRINT"] = json.dumps(state, sort_keys=True, separators=(",", ":"))
+    print("Operator approval binds project "
+          f"'{state['title']}' (channels={state['channel_count']}, patterns={state['pattern_count']}, "
+          f"mixer tracks={state['mixer_tracks']}, PPQ={state['ppq']}); verify this is the "
+          "project you just checked at the FL window", flush=True)
+    return state
+
+
+def capture_consistent_approval(client, ping, env):
+    """Capture the operator-approved fingerprint consistently (audit A08).
+
+    Identity arrives in one bridge exchange and the fingerprint in a second, so
+    a same-process project transition during capture could pair the approved
+    generation's identity with another project's fingerprint. Read metadata
+    twice around a second ping and require both to be stable; any drift refuses
+    the approval and the operator re-runs it with the intended project open.
+    A transition that completes entirely before the capture stays the
+    documented operator-vouching risk, not something this check can detect.
+    """
+    from .remote_profile import project_state
+
+    first = client.call("project.metadata")
+    recheck = client.ping()
+    second = client.call("project.metadata")
+    if recheck.get("identity") != ping.get("identity") or recheck.get("project_state") != "ready":
+        raise ValueError("The bridge identity changed during approval capture")
+    state = project_state(first if isinstance(first, dict) else {})
+    if state != project_state(second if isinstance(second, dict) else {}):
+        raise ValueError("The loaded project changed during approval capture; "
+                         "re-run approval with the intended project open")
+    return record_operator_approval(env, first)
+
+
+def approved_http_environment(profile, tempos, *, operator_approve):
+    """FLMCP_REMOTE_* variables for `flmcp serve-http`, bound to the live target.
+
+    The launcher's checks and operator decision without a tunnel: the bridge must
+    be ready and match this build; when the controller cannot prove which project
+    is loaded, `operator_approve` records the project fingerprint. The result
+    holds no secrets; serve-http still needs OAuth or a loopback static token.
+    """
+    from . import __version__
+    from .bridge_client import BridgeClient
+    from .protocol import PROTOCOL, valid_identity
+
+    client = BridgeClient()
+    ping = client.ping()
+    if (ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
+            or ping.get("bridge_version") != __version__
+            or not valid_identity(ping.get("identity"))):
+        raise SystemExit("Selected project generation is not ready; refusing to bind")
+    env = remote_environment({}, profile, json.dumps(ping["identity"]), tempos)
+    if ping.get("project_binding_verified") is not True:
+        if not operator_approve:
+            raise SystemExit(
+                "Native project binding is not verified; refusing to bind (pass "
+                "--operator-approve-target after personally verifying the loaded "
+                "project at the FL window)")
+        try:
+            capture_consistent_approval(client, ping, env)
+        except ValueError as exc:
+            raise SystemExit(f"Refusing target approval: {exc}") from None
+    return env
+
+
+def approve_operator_target(ping, directory: Path, state) -> None:
     """Record an operator-mediated target binding (approved smallest alternative).
 
     API 45 provides no reliable native project identity, so `project_binding_verified`
     can never be produced. The operator running this approval at the machine vouches
-    for the currently ready generation; the binding record documents that vouching.
-    Every downstream drift check (exact identity/generation match) still fails closed.
+    for the currently ready generation; the binding record documents that vouching
+    and the project fingerprint every later remote call must still match. Identity
+    drift and fingerprint drift both fail closed.
     """
     identity = ping.get("identity")
     record = {
@@ -433,10 +509,14 @@ def approve_operator_target(ping, directory: Path) -> None:
         "identity": identity,
         "pid": ping.get("pid"),
         "project_state": ping.get("project_state"),
+        "project_fingerprint": state,
         "timestamp": time.time(),
         "limitation": "API 45 provides no native project identity; the operator "
                       "personally verified the loaded project and vouches for this "
-                      "generation. Any identity drift refuses further remote access.",
+                      "generation. Identity drift refuses further remote access; a "
+                      "same-process project transition is detected only through the "
+                      "recorded project fingerprint (title, channel/pattern/mixer-track "
+                      "counts, PPQ).",
     }
     path = directory / "operator-target-binding.json"
     path.write_text(json.dumps(record, indent=1), encoding="utf-8")
@@ -471,8 +551,7 @@ def main():
         parser.error("Verified official tunnel-client executable required")
     env = remote_environment(os.environ, args.profile, args.target, args.tempos,
                              user_data_dir=args.user_data_dir, bridge_dir=args.bridge_dir,
-                             midi_port=args.midi_port,
-                             operator_bound=args.operator_approve_target)
+                             midi_port=args.midi_port)
     if re.fullmatch(r"tunnel_[a-z0-9]{32}", args.tunnel_id) is None:
         parser.error("Expected a newly provisioned official tunnel ID")
     # Claim before creating profiles, prompting, rotating or launching children.
@@ -508,17 +587,25 @@ def main():
         if wake_port_name(midi_output_names()) is None:
             raise SystemExit("Selected MIDI wake port is unavailable; refusing to start")
         ping = BridgeClient().ping()
+        # Establish the launch conditions before anything is approved or recorded.
+        if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
+                or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
+                or ping.get("bridge_version") != __version__):
+            raise SystemExit("Selected project generation is not ready; refusing to start")
         if ping.get("project_binding_verified") is not True:
             if not args.operator_approve_target:
                 raise SystemExit(
                     "Native project binding is not verified; refusing target approval "
                     "(pass --operator-approve-target after personally verifying the "
                     "loaded project at the FL window to vouch for this generation)")
-            approve_operator_target(ping, directory)
-        if (ping.get("identity") != json.loads(env["FLMCP_REMOTE_TARGET"])
-                or ping.get("project_state") != "ready" or ping.get("protocol") != PROTOCOL
-                or ping.get("bridge_version") != __version__):
-            raise SystemExit("Selected project generation is not ready; refusing to start")
+            try:
+                # Distinct name: `client` is the verified tunnel-client executable
+                # path that run_authenticated executes below.
+                bridge = BridgeClient()
+                state = capture_consistent_approval(bridge, ping, env)
+            except ValueError as exc:
+                raise SystemExit(f"Refusing target approval: {exc}") from None
+            approve_operator_target(ping, directory, state)
     run_authenticated(client, directory, env, stored_key_path(args.tunnel_id),
                       replace_key=args.replace_key)
     mark_completed(directory)

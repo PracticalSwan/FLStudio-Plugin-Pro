@@ -12,6 +12,29 @@ from fl_studio_mcp.server import build_app
 IDENTITY = {"controller": "123:test", "project": 3}
 
 
+def test_prompts_get_is_invalid_params_on_restricted_profile(monkeypatch, tmp_path):
+    """Restricted profiles expose no prompts; prompts/get answers -32602 on
+    both protocol eras instead of the SDK's internal-error mapping."""
+    from mcp.shared.exceptions import MCPError
+    from mcp.types import INVALID_PARAMS
+
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    monkeypatch.delenv("FLMCP_REMOTE_TARGET", raising=False)
+    monkeypatch.setenv("FLMCP_TOOLSETS", "compact")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR", str(tmp_path))
+
+    async def exercise(mode):
+        async with Client(build_app(), mode=mode) as app:
+            try:
+                await app.get_prompt("no_such_prompt", {})
+                return "no-error"
+            except MCPError as exc:
+                return exc.code
+
+    assert run(exercise, "2026-07-28") == INVALID_PARAMS
+    assert run(exercise, "legacy") == INVALID_PARAMS
+
+
 @pytest.mark.parametrize("profile, expected", [
     ("read", {"remote_health", "remote_project_metadata", "remote_transport_status"}),
     ("tempo", {"remote_health", "remote_project_metadata", "remote_transport_status", "remote_set_tempo"}),
@@ -83,7 +106,11 @@ def test_dedicated_stdio_entrypoint_defaults_to_restricted_read(monkeypatch,tmp_
     run(exercise)
 
 
-def _fake_exchange_factory(identity, ready=True):
+METADATA = {"title": "t", "channel_count": 1, "pattern_count": 2, "mixer_tracks": 3,
+            "ppq": 96, "tempo": 126.0, "selected_pattern": 1}
+
+
+def _fake_exchange_factory(identity, metadata=METADATA):
     """A plain function (not bound-method compatible) for use with Mock(side_effect=...)."""
     def fake(action, payload):
         if action == "meta.ping":
@@ -93,50 +120,113 @@ def _fake_exchange_factory(identity, ready=True):
                                "project_binding_verified": False}}
         if action == "project.metadata":
             return {"protocol": 3, "id": 2, "identity": identity, "ok": True,
-                    "result": {"title": "t", "channel_count": 1, "pattern_count": 2,
-                               "mixer_tracks": 3, "tempo": 126000}}
+                    "result": dict(metadata)}
         raise AssertionError("unexpected: " + action)
     return fake
 
 
-def test_operator_bound_target_passes_gate_drift_still_refuses(monkeypatch, tmp_path):
-    """Operator-mediated binding satisfies the target gate without the absent
-    native flag; any identity drift still refuses (fail-closed preserved)."""
-    from fl_studio_mcp import bridge_client
-
-    run = __import__("anyio").run
+def _bind_operator(monkeypatch, tmp_path):
+    from fl_studio_mcp.remote_profile import project_state
 
     monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
     monkeypatch.setenv("FLMCP_REMOTE_TARGET", json.dumps(IDENTITY))
     monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_BOUND", "1")
+    monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_FINGERPRINT", json.dumps(project_state(METADATA)))
     monkeypatch.setenv("FLMCP_TOOLSETS", "all,compact,unsupported")
     monkeypatch.setenv("FLMCP_DISABLE_TOOLS", "")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR", str(tmp_path))
 
-    drift_identity = dict(IDENTITY, controller="999:drift")
-    fake = _fake_exchange_factory(IDENTITY)
-    mock_exchange = Mock(side_effect=fake)
-    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", mock_exchange)
 
+def _call(name, args):
     async def exercise():
         async with Client(build_app()) as app:
-            tools = {t.name for t in (await app.list_tools()).tools}
-            assert "remote_project_metadata" in tools
-            # Gate passes: operator bound, identity matches.
-            result = await app.call_tool("remote_project_metadata", {})
-            assert not result.is_error, str(result.content)[:200]
+            return await app.call_tool(name, args)
+    return run(exercise)
 
-    run(exercise)
-    # The stub must have been called for meta.ping (health) and project.metadata.
-    assert mock_exchange.call_count >= 2
 
-    # Drift scenario: identity mismatch still refuses despite operator binding.
-    drift_fake = _fake_exchange_factory(drift_identity)
-    drift_mock = Mock(side_effect=drift_fake)
-    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", drift_mock)
+def test_operator_bound_target_passes_gate_identity_drift_still_refuses(monkeypatch, tmp_path):
+    """Operator-mediated binding satisfies the target gate without the absent
+    native flag; any identity drift still refuses (fail-closed preserved)."""
+    from fl_studio_mcp import bridge_client
 
-    async def drift_exercise():
-        async with Client(build_app()) as app:
-            return await app.call_tool("remote_project_metadata", {})
+    _bind_operator(monkeypatch, tmp_path)
+    exchange = Mock(side_effect=_fake_exchange_factory(IDENTITY))
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", exchange)
 
-    refused = run(drift_exercise)
-    assert refused.is_error
+    assert not _call("remote_project_metadata", {}).is_error
+    # Gate + fingerprint reads: ping and metadata, in that order.
+    assert [c.args[0] for c in exchange.call_args_list] == ["meta.ping", "project.metadata", "project.metadata"]
+
+    drift = Mock(side_effect=_fake_exchange_factory(dict(IDENTITY, controller="999:drift")))
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", drift)
+    refused = _call("remote_project_metadata", {})
+    assert refused.is_error and "approved ready generation" in str(refused.content)
+    assert [c.args[0] for c in drift.call_args_list] == ["meta.ping"]
+
+
+@pytest.mark.parametrize("replaced", [
+    {"title": "Other project"},            # File > Open
+    {"title": "", "channel_count": 1, "pattern_count": 1, "mixer_tracks": 2, "ppq": 345},  # File > New
+    {"channel_count": 7}, {"pattern_count": 9}, {"mixer_tracks": 125}, {"ppq": 345},
+])
+def test_operator_bound_fingerprint_drift_refuses_every_bound_tool(monkeypatch, tmp_path, replaced):
+    """A same-process transition keeps the controller generation on API 45, so
+    identity still matches; the approved fingerprint must catch the new project."""
+    from fl_studio_mcp import bridge_client
+
+    _bind_operator(monkeypatch, tmp_path)
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", Mock(side_effect=_fake_exchange_factory(IDENTITY)))
+    assert not _call("remote_project_metadata", {}).is_error
+    health = _call("remote_health", {}).structured_content
+    assert health["approval_state_matches"] is True
+
+    exchange = Mock(side_effect=_fake_exchange_factory(IDENTITY, {**METADATA, **replaced}))
+    monkeypatch.setattr(bridge_client.BridgeClient, "_exchange", exchange)
+    for name in ("remote_project_metadata", "remote_transport_status"):
+        refused = _call(name, {})
+        assert refused.is_error and "re-approval" in str(refused.content), (replaced, name)
+    # The gate stops every dispatch beyond its own ping + fingerprint reads.
+    assert {c.args[0] for c in exchange.call_args_list} == {"meta.ping", "project.metadata"}
+    # remote_health stays available so the remote side can diagnose the refusal.
+    health = _call("remote_health", {})
+    assert not health.is_error and health.structured_content["operator_bound"] is True
+    assert health.structured_content["target_matches"] is True
+    assert health.structured_content["approval_state_matches"] is False
+
+
+@pytest.mark.parametrize("fingerprint", [
+    None, "", "{}", "not json", '{"title":"t"}',
+    '{"title":"t","channel_count":1,"pattern_count":2,"mixer_tracks":3,"ppq":null}',
+    '{"title":null,"channel_count":1,"pattern_count":2,"mixer_tracks":3,"ppq":96}',
+    '{"title":"t","channel_count":true,"pattern_count":2,"mixer_tracks":3,"ppq":96}',
+])
+def test_operator_flag_without_complete_fingerprint_fails_closed(monkeypatch, fingerprint):
+    """The marker alone (or with a partial/weak record) can never satisfy the gate."""
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    monkeypatch.setenv("FLMCP_REMOTE_TARGET", json.dumps(IDENTITY))
+    monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_BOUND", "1")
+    if fingerprint is None:
+        monkeypatch.delenv("FLMCP_REMOTE_OPERATOR_FINGERPRINT", raising=False)
+    else:
+        monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_FINGERPRINT", fingerprint)
+    with pytest.raises(ValueError, match="Operator binding"):
+        build_app()
+
+
+def test_operator_binding_without_target_fails_closed(monkeypatch):
+    from fl_studio_mcp.remote_profile import project_state
+
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    monkeypatch.delenv("FLMCP_REMOTE_TARGET", raising=False)
+    monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_BOUND", "1")
+    monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_FINGERPRINT", json.dumps(project_state(METADATA)))
+    with pytest.raises(ValueError, match="Operator binding"):
+        build_app()
+
+
+def test_build_app_never_serves_remote_profile_unauthenticated_http(monkeypatch):
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+    monkeypatch.delenv("FLMCP_REMOTE_TARGET", raising=False)
+    monkeypatch.delenv("FLMCP_OAUTH_ISSUER", raising=False)
+    with pytest.raises(ValueError, match="requires OAuth or a static token"):
+        build_app(http=True)

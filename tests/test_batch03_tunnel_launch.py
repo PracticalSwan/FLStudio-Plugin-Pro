@@ -449,26 +449,214 @@ def test_pair_accepts_exact_native_values(pair, expected):
     assert launch.remote_environment({}, "tempo", target, pair)["FLMCP_REMOTE_TEMPOS"] == expected
 
 
-def test_remote_environment_carries_operator_binding_flag():
+def test_remote_environment_never_carries_operator_binding():
+    """Only record_operator_approval installs a binding; inherited markers are dropped."""
+    foreign = {"FLMCP_REMOTE_OPERATOR_BOUND": "1",
+               "FLMCP_REMOTE_OPERATOR_FINGERPRINT": '{"title":"forged"}'}
     env = launch.remote_environment(
-        {}, "tempo", '{"controller":"74056:1797673721623622900:485626984000000","project":0}', "126,127",
-        operator_bound=True)
-    assert env.get("FLMCP_REMOTE_OPERATOR_BOUND") == "1"
+        foreign, "tempo", '{"controller":"74056:1797673721623622900:485626984000000","project":0}', "126,127")
+    assert "FLMCP_REMOTE_OPERATOR_BOUND" not in env
+    assert "FLMCP_REMOTE_OPERATOR_FINGERPRINT" not in env
     assert "FLMCP_REMOTE_TARGET" in env
 
 
-def test_remote_environment_without_binding_flag_omits_marker():
-    env = launch.remote_environment(
-        {}, "read", '{"controller":"74056:1797673721623622900:485626984000000","project":0}', None,
-        operator_bound=False)
-    assert "FLMCP_REMOTE_OPERATOR_BOUND" not in env
+_METADATA = {"title": "t", "channel_count": 2, "pattern_count": 2, "mixer_tracks": 18,
+             "ppq": 96, "tempo": 126.0, "selected_pattern": 1, "has_unsaved_changes": True}
+
+
+def test_record_operator_approval_binds_flag_with_fingerprint():
+    from fl_studio_mcp.remote_profile import project_state
+
+    env = {}
+    state = launch.record_operator_approval(env, _METADATA)
+    assert env["FLMCP_REMOTE_OPERATOR_BOUND"] == "1"
+    assert json.loads(env["FLMCP_REMOTE_OPERATOR_FINGERPRINT"]) == state
+    # The fingerprint names and structures the project only.
+    assert state == {"title": "t", "channel_count": 2, "pattern_count": 2,
+                     "mixer_tracks": 18, "ppq": 96} == project_state(_METADATA)
+    assert state == project_state({**_METADATA, "tempo": 127.0, "selected_pattern": 2,
+                                   "has_unsaved_changes": False})
+
+
+@pytest.mark.parametrize("metadata", [
+    {},                                                    # unreadable
+    {**_METADATA, "ppq": None},                            # incomplete
+    {**_METADATA, "channel_count": -1},
+    {**_METADATA, "title": None},
+    "not-a-dict",
+])
+def test_record_operator_approval_refuses_incomplete_fingerprint(metadata):
+    env = {}
+    with pytest.raises(ValueError):
+        launch.record_operator_approval(env, metadata)
+    assert env == {}, "a refused approval must bind nothing"
 
 
 def test_approve_operator_target_writes_attestation(tmp_path):
-    import json as json_mod
     ping = {"identity": {"controller": "74056:x:1", "project": 0}, "pid": 74056,
             "project_state": "ready"}
-    launch.approve_operator_target(ping, tmp_path)
-    record = json_mod.loads((tmp_path / "operator-target-binding.json").read_text(encoding="utf-8"))
+    state = {"title": "t", "channel_count": 2, "pattern_count": 2, "mixer_tracks": 18, "ppq": 96}
+    launch.approve_operator_target(ping, tmp_path, state)
+    record = json.loads((tmp_path / "operator-target-binding.json").read_text(encoding="utf-8"))
     assert record["binding"] == "operator-mediated" and record["identity"] == ping["identity"]
     assert record["pid"] == 74056 and "API 45" in record["limitation"]
+    assert record["project_fingerprint"] == state
+    assert "fingerprint" in record["limitation"]
+
+
+def test_approved_http_environment_binds_like_the_launcher(monkeypatch):
+    """`flmcp approve-remote-target` applies the launcher's checks and the same
+    explicit operator decision, and emits only non-secret FLMCP_REMOTE_* values."""
+    from fl_studio_mcp import __version__, bridge_client
+    from fl_studio_mcp.protocol import PROTOCOL
+
+    def install(verified=False, **overrides):
+        ping = {"identity": {"controller": "74056:x:1", "project": 0}, "project_state": "ready",
+                "protocol": PROTOCOL, "bridge_version": __version__,
+                "project_binding_verified": verified, **overrides}
+        monkeypatch.setattr(bridge_client.BridgeClient, "ping", lambda self: ping)
+        monkeypatch.setattr(bridge_client.BridgeClient, "call", lambda self, action, **params: dict(_METADATA))
+
+    install()
+    with pytest.raises(SystemExit, match="operator-approve-target"):
+        launch.approved_http_environment("read", None, operator_approve=False)
+    env = launch.approved_http_environment("tempo", "126,127", operator_approve=True)
+    assert env["FLMCP_REMOTE_PROFILE"] == "tempo" and env["FLMCP_REMOTE_TEMPOS"] == "126.0,127.0"
+    assert json.loads(env["FLMCP_REMOTE_TARGET"]) == {"controller": "74056:x:1", "project": 0}
+    assert env["FLMCP_REMOTE_OPERATOR_BOUND"] == "1"
+    assert json.loads(env["FLMCP_REMOTE_OPERATOR_FINGERPRINT"]) == {
+        "title": "t", "channel_count": 2, "pattern_count": 2, "mixer_tracks": 18, "ppq": 96}
+    assert set(env) <= launch._REMOTE_ENV, "the printed environment must hold remote settings only"
+
+    install(verified=True)  # a controller that proves the project needs no operator vouching
+    env = launch.approved_http_environment("read", None, operator_approve=False)
+    assert "FLMCP_REMOTE_OPERATOR_BOUND" not in env and "FLMCP_REMOTE_OPERATOR_FINGERPRINT" not in env
+
+    for broken in ({"project_state": "busy"}, {"bridge_version": "0.0.0-other"}, {"protocol": 99},
+                   {"identity": None}):
+        install(**broken)
+        with pytest.raises(SystemExit, match="not ready"):
+            launch.approved_http_environment("read", None, operator_approve=True)
+
+
+class _StubCaptureClient:
+    """Bridge-client double for capture_consistent_approval: scripted pings and
+    metadata reads."""
+
+    def __init__(self, ping, metadata):
+        self._ping, self._metadata = ping, metadata
+        self.pings, self.calls = 0, 0
+
+    def ping(self):
+        self.pings += 1
+        return self._ping[self.pings - 1] if self.pings <= len(self._ping) else self._ping[-1]
+
+    def call(self, action, **params):
+        self.calls += 1
+        assert action == "project.metadata"
+        return self._metadata[self.calls - 1] if self.calls <= len(self._metadata) else self._metadata[-1]
+
+
+_PING = {"identity": {"controller": "74056:x:1", "project": 0}, "project_state": "ready"}
+
+
+def test_capture_consistent_approval_refuses_project_drift():
+    """A same-process project transition during capture pairs one generation's
+    identity with another project's fingerprint (audit A08); the approval must
+    refuse instead of recording the wrong project."""
+    client = _StubCaptureClient([_PING], [dict(_METADATA), {**_METADATA, "title": "other"}])
+    with pytest.raises(ValueError, match="changed during approval capture"):
+        launch.capture_consistent_approval(client, _PING, {})
+    assert client.calls == 2 and client.pings == 1
+
+
+def test_capture_consistent_approval_refuses_identity_drift():
+    """The capture's recheck ping must still report the approved identity; a
+    bridge restart with a new generation in between refuses the approval."""
+    recheck = {**_PING, "identity": {"controller": "different:x", "project": 0}}
+    client = _StubCaptureClient([recheck], [dict(_METADATA), dict(_METADATA)])
+    with pytest.raises(ValueError, match="identity changed during approval capture"):
+        launch.capture_consistent_approval(client, _PING, {})
+
+
+def test_capture_consistent_approval_binds_stable_state():
+    env = {}
+    state = launch.capture_consistent_approval(
+        _StubCaptureClient([_PING], [dict(_METADATA), dict(_METADATA)]), _PING, env)
+    assert env["FLMCP_REMOTE_OPERATOR_BOUND"] == "1"
+    assert json.loads(env["FLMCP_REMOTE_OPERATOR_FINGERPRINT"]) == state
+    assert state == {"title": "t", "channel_count": 2, "pattern_count": 2,
+                     "mixer_tracks": 18, "ppq": 96}
+
+
+def test_approved_http_environment_refuses_drifted_capture(monkeypatch):
+    """End to end through `flmcp approve-remote-target`: capture-time drift is a
+    refusal, not a silently recorded wrong fingerprint."""
+    from fl_studio_mcp import __version__, bridge_client
+    from fl_studio_mcp.protocol import PROTOCOL
+
+    ping = {"identity": {"controller": "74056:x:1", "project": 0}, "project_state": "ready",
+            "protocol": PROTOCOL, "bridge_version": __version__,
+            "project_binding_verified": False}
+    reads = {"n": 0}
+
+    def fake_call(self, action, **params):
+        reads["n"] += 1
+        if reads["n"] >= 2:  # the second metadata read sees a different project
+            return {**_METADATA, "title": "other", "channel_count": 3}
+        return dict(_METADATA)
+
+    monkeypatch.setattr(bridge_client.BridgeClient, "ping", lambda self: dict(ping))
+    monkeypatch.setattr(bridge_client.BridgeClient, "call", fake_call)
+    with pytest.raises(SystemExit, match="changed during approval capture"):
+        launch.approved_http_environment("read", None, operator_approve=True)
+
+
+def test_operator_approval_branch_keeps_tunnel_client_executable(monkeypatch, tmp_path):
+    """Regression (audit): the approval branch must not rebind the launcher's
+    verified tunnel-client path; run_authenticated still receives the .exe."""
+    exe = tmp_path / "official-client.exe"
+    exe.write_bytes(b"")
+    root_appdata = tmp_path / "appdata"
+    root_appdata.mkdir()  # main() expects an existing LOCALAPPDATA
+    env_copy = dict(os.environ)
+    env_copy["LOCALAPPDATA"] = str(root_appdata)
+    target = '{"controller":"74056:1797673721623622900:485626984000000","project":0}'
+    env_copy["FLMCP_REMOTE_TARGET"] = target
+    from fl_studio_mcp import __version__, bridge_client
+    from fl_studio_mcp.protocol import PROTOCOL
+
+    ping = {"identity": json.loads(target), "project_state": "ready",
+            "protocol": PROTOCOL, "bridge_version": __version__,
+            "project_binding_verified": False}
+    forwarded = {}
+    monkeypatch.setattr(launch, "remote_environment", lambda *args, **kwargs: env_copy)
+    monkeypatch.setattr(launch, "claim_lifecycle", lambda tunnel_id: None)
+    monkeypatch.setattr(launch, "prune_completed_profiles", lambda *args, **kwargs: None)
+    monkeypatch.setattr(launch.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(bridge_client.BridgeClient, "ping", lambda self: dict(ping))
+    monkeypatch.setattr(bridge_client.BridgeClient, "call",
+                        lambda self, action, **params: dict(_METADATA))
+    monkeypatch.setattr("fl_studio_mcp.midi_wake.wake_port_name", lambda names: "fLMCP")
+    monkeypatch.setattr("fl_studio_mcp.midi_wake.midi_output_names", lambda: ["fLMCP"])
+    monkeypatch.setattr(launch, "run_authenticated",
+                        lambda client, *args, **kwargs: forwarded.update(client=client))
+    monkeypatch.setattr(launch, "mark_completed", lambda directory: None)
+    monkeypatch.setattr("sys.argv", ["tunnel_launch", "--client", str(exe),
+                                     "--tunnel-id", "tunnel_" + "a" * 32,
+                                     "--target", target, "--operator-approve-target"])
+    launch.main()
+    assert str(forwarded["client"]).casefold().endswith("official-client.exe"), forwarded
+
+
+def test_cli_approve_remote_target_prints_environment(monkeypatch, capsys):
+    from fl_studio_mcp import cli, tunnel_launch as launch_module
+
+    seen = []
+    monkeypatch.setattr(launch_module, "approved_http_environment",
+                        lambda profile, tempos, *, operator_approve: seen.append((profile, tempos, operator_approve))
+                        or {"FLMCP_REMOTE_PROFILE": profile})
+    assert cli.main(["approve-remote-target", "--profile", "tempo", "--tempos", "126,127",
+                     "--operator-approve-target"]) == 0
+    assert seen == [("tempo", "126,127", True)]
+    assert json.loads(capsys.readouterr().out.split("\n", 1)[1]) == {"FLMCP_REMOTE_PROFILE": "tempo"}

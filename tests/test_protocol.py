@@ -1022,6 +1022,123 @@ def test_remote_profile_with_actual_native_protocol_harness(idle, monkeypatch):
     assert local.call("transport.status")["bpm"]==126
 
 
+def _operator_bound_tempo_harness(idle, monkeypatch):
+    """Real controller harness in the API 45 posture (no native binding flag),
+    bound through operator approval. Returns the moving parts the tests use."""
+    from fl_studio_mcp import remote_profile
+    from fl_studio_mcp.remote_profile import project_state
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE","tempo")
+    monkeypatch.setenv("FLMCP_REMOTE_TARGET",json.dumps(idle._identity()))
+    monkeypatch.setenv("FLMCP_REMOTE_TEMPOS","126,127")
+    monkeypatch.delenv("FLMCP_DISABLE_ACTIONS",raising=False)
+    native={"bpm":126000,"writes":[]}
+    project={"title":"Approved project","channel_count":1,"pattern_count":2,"mixer_tracks":3,"ppq":96}
+    monkeypatch.setattr(idle.mixer,"getCurrentTempo",lambda: native["bpm"])
+    monkeypatch.setattr(idle.transport,"isPlaying",lambda:0)
+    monkeypatch.setattr(idle.transport,"isRecording",lambda:0)
+    def set_tempo(_event,value,_flags):
+        native["bpm"]=value
+        native["writes"].append(value)
+    monkeypatch.setattr(idle.general,"processRECEvent",set_tempo)
+    monkeypatch.setitem(idle._HANDLERS,"project.metadata",
+                        lambda _: {**project,"tempo":native["bpm"]/1000})
+    monkeypatch.setitem(idle._HANDLERS,"transport.status",lambda _: {
+        "bpm":native["bpm"]/1000,"is_playing":False,"is_recording":False})
+    local=BridgeClient()
+    monkeypatch.setattr(remote_profile,"get_client",lambda:local)
+
+    def approve():
+        # What `--operator-approve-target` / `flmcp approve-remote-target` record.
+        monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_BOUND","1")
+        monkeypatch.setenv("FLMCP_REMOTE_OPERATOR_FINGERPRINT",
+                           json.dumps(project_state(local.call("project.metadata"))))
+    approve()
+    return SimpleNamespace(native=native, project=project, local=local, approve=approve)
+
+
+async def _remote_tempo(client,bpm,expected,token):
+    return await client.call_tool("remote_set_tempo",{
+        "bpm":bpm,"expected_bpm":expected,"expected_revision":token})
+
+
+async def _remote_revision(client):
+    result=await client.call_tool("remote_transport_status",{})
+    assert not result.is_error,str(result.content)[:200]
+    return result.structured_content["mutation_revision"]
+
+
+def test_operator_bound_remote_profile_with_actual_native_protocol_harness(idle, monkeypatch):
+    """The real API 45 posture: no native binding flag. Operator-mediated binding
+    must carry through the BridgeClient layer (the profile gate alone left every
+    non-ping action refused), and a same-process project change must refuse."""
+    from anyio import run
+    from mcp.client import Client
+    from fl_studio_mcp.server import build_app
+    wired=_operator_bound_tempo_harness(idle,monkeypatch)
+    native,project=wired.native,wired.project
+    async def exercise():
+        async with Client(build_app()) as client:
+            health=(await client.call_tool("remote_health",{})).structured_content
+            assert health["operator_bound"] is True and health["target_matches"] is True
+            assert health["project_binding_verified"] is False
+            metadata=await client.call_tool("remote_project_metadata",{})
+            assert not metadata.is_error,str(metadata.content)[:200]
+            assert metadata.structured_content["title"]=="Approved project"
+            approved=await _remote_revision(client)
+            changed=await _remote_tempo(client,127,126,approved)
+            assert not changed.is_error and changed.structured_content["verified"]
+            restored=await _remote_tempo(client,126,127,await _remote_revision(client))
+            assert not restored.is_error and restored.structured_content["bpm"]==126
+            assert native["writes"]==[127000,126000]
+            latest=await _remote_revision(client)  # valid revision for the current state
+
+            # File > New / Open in the same FL process: identity unchanged, project replaced.
+            project.update(title="Other project",ppq=345)
+            for name in ("remote_project_metadata","remote_transport_status"):
+                refused=await client.call_tool(name,{})
+                assert refused.is_error and "re-approval" in str(refused.content),name
+            # The one write-capable tool is stopped by the fingerprint gate itself,
+            # with a still-valid revision and tempo: only the project differs.
+            refused=await _remote_tempo(client,127,126,latest)
+            assert refused.is_error and "re-approval" in str(refused.content),str(refused.content)[:200]
+            assert native["writes"]==[127000,126000],"no tempo dispatch after the drift"
+            health=(await client.call_tool("remote_health",{})).structured_content
+            assert health["project_ready"] is True and health["approval_state_matches"] is False
+
+            # Running the approval again on the new project restores remote access.
+            wired.approve()
+        async with Client(build_app()) as client:
+            metadata=await client.call_tool("remote_project_metadata",{})
+            assert not metadata.is_error and metadata.structured_content["title"]=="Other project"
+            health=(await client.call_tool("remote_health",{})).structured_content
+            assert health["approval_state_matches"] is True
+    run(exercise)
+
+
+def test_operator_bound_tempo_rechecks_the_project_right_before_dispatch(idle, monkeypatch):
+    """A project loaded after the gate passed but before the single dispatch
+    (same process, same identity) must not receive the tempo write."""
+    from anyio import run
+    from mcp.client import Client
+    from fl_studio_mcp.server import build_app
+    wired=_operator_bound_tempo_harness(idle,monkeypatch)
+    async def exercise():
+        async with Client(build_app()) as client:
+            approved=await _remote_revision(client)
+            swapped=[]
+            def status_after_project_load(_):
+                if not swapped:  # File > New lands after the gate, before the dispatch
+                    swapped.append(True)
+                    wired.project.update(title="Other project",channel_count=5)
+                return {"bpm":wired.native["bpm"]/1000,"is_playing":False,"is_recording":False}
+            monkeypatch.setitem(idle._HANDLERS,"transport.status",status_after_project_load)
+            refused=await _remote_tempo(client,127,126,approved)
+            assert swapped and refused.is_error and "re-approval" in str(refused.content),str(refused.content)[:200]
+    run(exercise)
+    assert wired.native["writes"]==[],"the tempo write must not reach the replaced project"
+    assert wired.local.call("transport.status")["bpm"]==126
+
+
 def test_restricted_internal_native_dispatch_rejects_other_actions(idle):
     client=BridgeClient()
     with bridge_client.restricted_native_scope(frozenset({"meta.ping","transport.status"}),idle._identity()):

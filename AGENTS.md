@@ -9,6 +9,17 @@
 - Automatically commit and push reviewed, verified batch changes to the intended repository/branch when authorized. Inspect status, diff, staged paths, branch, upstream, remote and visibility; exclude private records, credentials and generated assets. Verify remote HEAD and CI. If a batch is blocked, publish only independently verified safe checkpoints with explicit incomplete status; never publish broken or misleading changes. No force-push, history rewrite, tags, package publishing, releases or production deployment without separate authorization. Contributors use focused PRs; maintainers review before merge.
 - Preserve upstream history and license notices. Do not inherit upstream publishing credentials, registries or release workflows.
 
+## Operator-collaboration sessions
+- When the maintainer is present, open with a numbered operator step list: short exact actions or copy-pastable prompts, what to observe, and which steps wait for an explicit go signal. Put state-discarding steps last and mark where to stop. Use the operator's waiting time for work that needs no code change.
+- Prove every remote or tunnel path locally end to end against the real bridge before the operator uses a remote client. Stubbed transports hide lower-layer refusals; give new gating logic a full-stack test through the real controller harness (`tests/test_protocol.py`).
+- Verify operator-reported results independently (native readback, bridge receipts, read-only window capture) and label operator attestation versus verified evidence.
+- Request state-changing actions as one exact authorization line naming PIDs and targets. Re-verify each process identity immediately before acting and never stop anything outside the authorized list.
+- Run independent subagents in parallel for research-and-run tasks, new-file implementation and audits; the main agent owns source edits and integration. Close audit findings directly and record fail-to-pass evidence for each defect fix.
+
+## Unattended sessions
+- When the operator is absent, prefer supported programmatic automation over manual FL Studio interaction; do not stop for visual confirmations, interactive dialogs or human attestation. Where a genuinely operator-dependent requirement cannot be satisfied autonomously, document the exact limitation, classify the remaining external verification honestly, and continue every independent task.
+- Never impersonate the operator, fabricate approval or attest to unobserved results. Genuine approval boundaries stay in force: operator-mediated binding requires a real human at approval time, and steps that need one are deferred and recorded, not simulated.
+
 ## Product constraints
 - Reuse qualified upstream Python, MCP and FL Studio bridge architecture. Prefer native API; use FLP, DSP and focused GUI fallbacks for actual gaps.
 - Local stdio plus official OpenAI Secure MCP Tunnel exclusively for remote personal ChatGPT integration. Use a dedicated FL Studio Plugin Pro tunnel with its own official connection identity, credentials, configuration and lifecycle; never reuse or modify the CodexPro Full tunnel. One operation implementation; coordinate multiple clients.

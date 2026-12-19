@@ -173,14 +173,22 @@ UNAVAILABLE = (
 
 _request_lock = threading.Lock()
 _workflow_identity: ContextVar[dict | None] = ContextVar("flmcp_workflow_identity", default=None)
-_remote_policy: ContextVar[tuple[frozenset[str], dict | None, frozenset[int], str | None] | None] = ContextVar("flmcp_remote_policy", default=None)
+# (actions, identity, approved tempos, expected revision, operator-bound)
+_remote_policy: ContextVar[
+    tuple[frozenset[str], dict | None, frozenset[int], str | None, bool] | None
+] = ContextVar("flmcp_remote_policy", default=None)
 
 
 @contextmanager
 def restricted_native_scope(actions: frozenset[str], identity: dict | None, tempos: frozenset[int] = frozenset(),
-                            *, expected_revision: str | None = None):
-    """Pin the operator-selected native allowlist and target for one remote call."""
-    marker = _remote_policy.set((actions, identity, tempos, expected_revision))
+                            *, expected_revision: str | None = None, operator_bound: bool = False):
+    """Pin the operator-selected native allowlist and target for one remote call.
+
+    `operator_bound` marks operator-mediated binding: API 45 cannot produce the
+    native flag, so the remote profile checks its recorded project fingerprint on
+    every call before any of these actions is dispatched.
+    """
+    marker = _remote_policy.set((actions, identity, tempos, expected_revision, operator_bound))
     try:
         yield
     finally:
@@ -938,7 +946,10 @@ class BridgeClient:
                 if policy is not None and action != "meta.ping":
                     # API 45 has missed actual project-load callbacks. Equal
                     # generation values alone cannot authenticate the project.
-                    if heartbeat.get("project_binding_verified") is not True:
+                    # Operator-mediated binding substitutes the remote profile's
+                    # per-call project-fingerprint check for the absent native
+                    # flag; the identity equality below still applies to both.
+                    if heartbeat.get("project_binding_verified") is not True and not policy[4]:
                         raise RPCError(action, "Remote project binding is not natively verified",
                                        status="rejected")
                     if identity != policy[1]:

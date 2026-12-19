@@ -8,7 +8,6 @@ or:
 
 from __future__ import annotations
 
-import hmac
 import inspect
 import logging
 import os
@@ -129,42 +128,23 @@ def _latest_console_telemetry() -> dict[str, Any]:
 
 
 def _oauth_kwargs() -> dict[str, Any]:
-    """MCPServer auth kwargs when FLMCP_OAUTH_ISSUER is configured (Batch 05).
+    """MCPServer auth kwargs for the full local server; the lazy import keeps
+    pyjwt and httpx out of stdio startup. See `http_auth.oauth_kwargs`."""
+    from .http_auth import oauth_kwargs
 
-    The SDK serves the RFC 9728 protected-resource metadata document and proper
-    401 `WWW-Authenticate` challenges; JwksTokenVerifier validates issued JWTs
-    against the issuer's JWKS. Static-token loopback mode (FLMCP_HTTP_TOKEN) does
-    not use this path. An authorization server is always external: this project
-    never issues, proxies, or stores tokens.
-    """
-    issuer = os.environ.get("FLMCP_OAUTH_ISSUER")
-    if not issuer:
-        return {}
-    from mcp.server.auth.settings import AuthSettings
-
-    from .http_auth import JwksTokenVerifier
-
-    resource = os.environ.get("FLMCP_OAUTH_RESOURCE") or "http://127.0.0.1:8420"
-    scopes = [s.strip() for s in os.environ.get("FLMCP_OAUTH_SCOPES", "").split(",") if s.strip()]
-    auth = AuthSettings(
-        issuer_url=issuer,
-        resource_server_url=resource,
-        required_scopes=scopes or None,
-        validate_token_resource=False,
-    )
-    verifier = JwksTokenVerifier(
-        issuer=issuer, audience=resource,
-        jwks_uri=os.environ.get("FLMCP_OAUTH_JWKS_URI") or None,
-    )
-    return {"auth": auth, "token_verifier": verifier}
+    return oauth_kwargs()
 
 
-def build_app() -> MCPServer:
+def build_app(*, http: bool = False) -> MCPServer:
     profile = os.environ.get("FLMCP_REMOTE_PROFILE", "")
     if profile:
         from .remote_profile import build_remote_app
 
-        return build_remote_app(profile)
+        # Streamable HTTP may serve the restricted profile only with HTTP-layer
+        # authentication (OAuth, or the loopback static token configured by main);
+        # stdio keeps the bare surface the dedicated tunnel client launches.
+        return build_remote_app(profile, http=http,
+                                static_token=_HTTP_BEARER_TOKEN if http else None)
     fl_state_lock = Lock()
     journal = _make_journal()
     # Filled after the MCPServer is constructed so the middleware can consult the
@@ -179,6 +159,29 @@ def build_app() -> MCPServer:
         tool_name = params.get("name") if ctx.method == "tools/call" else None
         tool_args = params.get("arguments") if ctx.method == "tools/call" else None
         mcp_server = schema_lookup.get("mcp")
+        if ctx.method == "prompts/get" and mcp_server is not None:
+            # The SDK raises ValueError for an unknown prompt or missing required
+            # argument, which the transport maps to -32603 "Internal server error";
+            # clients expect the protocol-level invalid-params error instead.
+            prompt_name = params.get("name")
+            prompt = (mcp_server._prompt_manager.get_prompt(prompt_name)
+                      if isinstance(prompt_name, str) else None)
+            if prompt is None:
+                raise MCPError(code=-32602, message=f"Unknown prompt: {prompt_name}")
+            arguments = params.get("arguments")
+            arguments = arguments if isinstance(arguments, dict) else {}
+            declared = {a.name for a in (prompt.arguments or [])}
+            missing = {a.name for a in (prompt.arguments or [])
+                       if a.required and a.name not in arguments}
+            if missing:
+                raise MCPError(code=-32602, message=f"Missing required arguments: {missing}")
+            # Undeclared argument names would otherwise die inside the SDK's
+            # render call and surface as -32603, the same failure class.
+            unknown = sorted(set(arguments) - declared)
+            if unknown:
+                err = (f"Unknown arguments for {prompt_name}: {', '.join(unknown)}. "
+                       f"Valid arguments: {', '.join(sorted(declared)) or 'none'}.")
+                raise MCPError(code=-32602, message=err)
         if tool_name and isinstance(tool_args, dict) and mcp_server is not None:
             # Flat tools otherwise ignore unknown argument names (pydantic default),
             # so a typo'd setter could silently no-op. Routers are unaffected: their
@@ -287,6 +290,12 @@ def build_app() -> MCPServer:
             "`ui://flmcp/session-console`)."
         ),
         middleware=[serialize_fl_calls],
+        # Stateless JSON HTTP cannot hold a SEP-2575 subscriptions/listen stream
+        # open (the request/response pair is the whole stream), so a served
+        # listener would strand clients mid-request. `False` leaves the method
+        # unserved, which also stops advertising subscriptions and change
+        # notifications; stdio keeps the default in-process bus.
+        subscriptions=False if http else None,
         **_oauth_kwargs(),
     )
 
@@ -304,56 +313,91 @@ def build_app() -> MCPServer:
 # The OAuth 2.1 resource-server flow from the MCP authorization spec is required
 # before any non-loopback exposure; this entry point is for local personal use.
 _HTTP_BEARER_TOKEN: str | None = None
+_MIN_HTTP_TOKEN_CHARS = 32  # a guessable token would defeat the only loopback credential
 
 
 def _http_bearer_error(ctx) -> str | None:
     """Return an error message when an HTTP-transport request lacks the bearer
     token. Stdio requests carry no HTTP request object and always pass."""
-    if _HTTP_BEARER_TOKEN is None:
-        return None
-    request = getattr(ctx, "request", None)
-    if request is None:
-        return None
-    headers = getattr(request, "headers", None)
-    authorization = headers.get("authorization") if headers is not None else None
-    if authorization and authorization.startswith("Bearer ") and hmac.compare_digest(
-            authorization[7:], _HTTP_BEARER_TOKEN):
-        return None
-    return "Unauthorized: missing or invalid bearer token"
+    from .http_auth import bearer_error
+
+    return bearer_error(ctx, _HTTP_BEARER_TOKEN)
 
 
 def _transport_security(host: str) -> "TransportSecuritySettings":
     """DNS-rebinding protection whose allowed hosts accept the bound host with any
     port (requests arrive as `host:port`; IPv6 arrives bracketed) plus the loopback
-    aliases. Callers enforce loopback binding separately, so the loopback aliases
-    are defense in depth."""
+    aliases. Origins mirror that: the SDK rejects every request carrying an
+    `Origin` header unless it is allowlisted, so browser-based local clients
+    (same-origin loopback pages) need the loopback origins; remote web origins
+    stay rejected. Callers enforce loopback binding separately, so the loopback
+    aliases are defense in depth."""
     from mcp.server.transport_security import TransportSecuritySettings
 
     host_forms = [host, f"{host}:*"]
     if ":" in host and not host.startswith("["):
+        # A bare IPv6 host is only valid in an Origin when bracketed.
         host_forms.append(f"[{host}]:*")
+    # Origins mirror the Host forms, except a bare IPv6 host: only its bracketed
+    # spelling can ever match an Origin (the loopback literals below already
+    # cover [::1]). Hosts with a port ("host:port") stay valid as origins.
+    if ":" in host and not host.startswith("["):
+        origin_forms = [f"[{host}]:*"]
+    else:
+        origin_forms = host_forms
+    origins = ["http://127.0.0.1", "http://127.0.0.1:*", "http://localhost", "http://localhost:*",
+               "http://[::1]", "http://[::1]:*"]
+    origins += [f"{scheme}://{form}" for form in origin_forms for scheme in ("http", "https")]
     hosts = host_forms + ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*",
                           "[::1]", "[::1]:*"]
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=sorted(set(hosts)))
+        allowed_hosts=sorted(set(hosts)),
+        allowed_origins=sorted(set(origins)))
+
+
+def _serve_http(app: MCPServer, host: str, port: int) -> None:
+    """Run Streamable HTTP (stateless, JSON responses) for either profile.
+
+    Static-token mode wraps the whole ASGI app so every method and path,
+    including the standalone SSE `GET /mcp`, is refused with 401 before any
+    routing; the SDK's per-request middleware alone cannot see that GET. OAuth
+    mode leaves the wrapping to the SDK's auth middleware. Same composition as
+    `MCPServer.run(transport="streamable-http")`.
+    """
+    import uvicorn
+
+    asgi = app.streamable_http_app(json_response=True, stateless_http=True,
+                                   transport_security=_transport_security(host), host=host)
+    if _HTTP_BEARER_TOKEN is not None:
+        from .http_auth import bearer_asgi_middleware
+
+        asgi = bearer_asgi_middleware(asgi, lambda: _HTTP_BEARER_TOKEN)
+    uvicorn.Server(uvicorn.Config(asgi, host=host, port=port)).run()
 
 
 def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> None:
     global _HTTP_BEARER_TOKEN
-    if http and os.environ.get("FLMCP_REMOTE_PROFILE"):
-        # The restricted remote profile is a stdio-only surface: serving it over
-        # HTTP here would bypass both the bearer check and the OAuth verifier
-        # (build_remote_app installs neither), failing open on a write-capable
-        # tool. Remote exposure goes through the dedicated tunnel client instead.
-        raise SystemExit(
-            "Refusing to serve the restricted remote profile over HTTP: it has no "
-            "HTTP-layer authentication. Use the dedicated tunnel client (stdio) for "
-            "remote access.")
     token = os.environ.get("FLMCP_HTTP_TOKEN", "")
-    oauth_configured = bool(_oauth_kwargs())
     loopback = host in ("127.0.0.1", "localhost", "::1")
+    if http and os.environ.get("FLMCP_OAUTH_ISSUER") and not os.environ.get("FLMCP_OAUTH_RESOURCE"):
+        # Tokens are audience-bound to this server's URL: derive it for a loopback
+        # bind instead of guessing, and never invent a public one.
+        if not loopback:
+            raise SystemExit("Set FLMCP_OAUTH_RESOURCE to the public URL of this server "
+                             "before binding a non-loopback address with OAuth.")
+        shown = f"[{host}]" if ":" in host else host
+        os.environ["FLMCP_OAUTH_RESOURCE"] = f"http://{shown}:{port}/mcp"
+    oauth_configured = bool(_oauth_kwargs())
     if http:
+        if not loopback and not os.environ.get("FLMCP_REMOTE_PROFILE"):
+            # The full local surface (all toolsets, journals, session console)
+            # is a local-only surface by design; whatever authenticates it,
+            # a non-loopback bind must select a restricted remote profile.
+            raise SystemExit(
+                "Refusing to serve the full local tool surface on a non-loopback "
+                "address. Non-loopback exposure serves the restricted remote "
+                "profiles only: set FLMCP_REMOTE_PROFILE=read or =tempo.")
         if not oauth_configured and not token:
             raise SystemExit(
                 "Refusing to start HTTP transport without authentication: set "
@@ -369,8 +413,16 @@ def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> No
                     "Refusing to bind a non-loopback address with a static token. "
                     "Configure FLMCP_OAUTH_ISSUER for remote exposure (OAuth 2.1 "
                     "resource server) or set FLMCP_HTTP_ALLOW_REMOTE=1 to override.")
+            if len(token) < _MIN_HTTP_TOKEN_CHARS:
+                raise SystemExit(
+                    f"Refusing a weak static token: FLMCP_HTTP_TOKEN needs at least "
+                    f"{_MIN_HTTP_TOKEN_CHARS} characters (for example the output of "
+                    "'python -c \"import secrets; print(secrets.token_urlsafe(24))\"').")
             _HTTP_BEARER_TOKEN = token
-    app = build_app()
+    # The restricted remote profile (FLMCP_REMOTE_PROFILE) is served over HTTP
+    # only through this authenticated path; it never starts unauthenticated
+    # because build_remote_app refuses an HTTP surface without OAuth or a token.
+    app = build_app(http=http)
     if sys.platform == "darwin":
         from .bridge_client import get_client
 
@@ -378,18 +430,14 @@ def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> No
         client.prepare_wake()
         try:
             if http:
-                app.run(transport="streamable-http", host=host, port=port,
-                        json_response=True, stateless_http=True,
-                        transport_security=_transport_security(host))
+                _serve_http(app, host, port)
             else:
                 app.run()
         finally:
             client.close()
     else:
         if http:
-            app.run(transport="streamable-http", host=host, port=port,
-                    json_response=True, stateless_http=True,
-                    transport_security=_transport_security(host))
+            _serve_http(app, host, port)
         else:
             app.run()
 

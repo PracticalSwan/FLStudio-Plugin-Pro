@@ -42,9 +42,9 @@ audio = [
 gui = [
     "dearpygui>=1.9",
 ]
-# Streamable HTTP with OAuth 2.1 resource-server JWT validation (Batch 05).
-# Only needed for `serve-http` with FLMCP_OAUTH_ISSUER configured; stdio and the
-# static-token loopback entry do not import this module.
+# OAuth 2.1 resource-server JWT validation for `serve-http` with FLMCP_OAUTH_ISSUER
+# (Batch 05). The pinned mcp SDK already requires pyjwt[crypto]; this extra only
+# states and floor-pins that requirement for the OAuth mode explicitly.
 http = [
     "pyjwt[crypto]>=2.8",
 ]
