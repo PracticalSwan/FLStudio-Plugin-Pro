@@ -8,7 +8,7 @@ FL Studio Plugin Pro is an MCP-first integration: any MCP-compatible AI assistan
 | --- | --- | --- |
 | Local stdio MCP server (`fl_studio_mcp serve`) | Standard MCP stdio; works offline, no ChatGPT/OpenAI account or tunnel required | Verified with official SDK clients and model-directed sessions (Batches 01–02, representative) |
 | ChatGPT remote connector | Official OpenAI Secure MCP Tunnel forwarding the local stdio server | Verified through actual ChatGPT writes with generation binding (Batch 03, restricted representative scope) |
-| Remote Streamable HTTP server | Standard MCP Streamable HTTP with OAuth 2.1 resource-server authentication | Planned; not implemented (roadmap Batch 05) |
+| Streamable HTTP server (`flmcp serve-http`) | Standard MCP Streamable HTTP, stateless JSON; loopback static bearer token, or OAuth 2.1 resource-server mode (`FLMCP_OAUTH_ISSUER` + JWKS validation, RFC 9728 metadata, 401 challenges) | Implemented and live-qualified on loopback (2026-12-19); remote exposure awaits the OAuth issuer setup and restricted-profile parity |
 
 **Classification used below** — *Verified*: qualified against this project on a tested installation. *Documented but untested*: the client's official documentation supports the connection pattern, but no live qualification against this project has been performed. *Experimental*: working pattern expected but only partially documented. *Unsupported*: no documented mechanism to connect a custom MCP server.
 
