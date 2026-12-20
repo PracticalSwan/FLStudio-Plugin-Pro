@@ -79,3 +79,22 @@ def test_fresh_heartbeat_does_not_reread_a_valid_file(monkeypatch, tmp_path):
     monkeypatch.setattr(bridge_client, "_read_object", reader)
     assert client._fresh_heartbeat() == valid
     assert reader.call_count == 1
+
+
+def test_solo_index_is_validated_for_raw_callers():
+    assert bridge_client._mutation_input_error("channels.solo", {})
+    assert bridge_client._mutation_input_error("channels.solo", {"solo": True})
+    assert bridge_client._mutation_input_error("channels.solo", {"index": -1, "solo": True})
+    assert bridge_client._mutation_input_error("channels.solo", {"index": 0, "solo": True}) is None
+
+
+def test_mutation_receipt_state_classification():
+    """The receipt-state decision for tracked mutations: ok results and
+    explicit markers classify first, then ok=False splits on the 'unchanged'
+    marker (zero-action refusal vs genuinely uncertain applied mutation)."""
+    state = bridge_client._mutation_receipt_state
+    assert state({"ok": True, "steps": 3}) is None
+    assert state({"ok": False, "unchanged": True, "error": "feature missing"}) == "rejected"
+    assert state({"ok": False, "error": "applied but unverifiable"}) == "unknown"
+    assert state({"ok": False, "status": "partial"}) == "partial"
+    assert state({"ok": True, "unchanged": True}) is None

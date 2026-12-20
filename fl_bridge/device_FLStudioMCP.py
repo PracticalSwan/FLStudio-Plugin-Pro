@@ -784,7 +784,7 @@ def _fpt(name, default=None):
 def h_transport_tap_tempo(_):
     fpt = _fpt("FPT_TapTempo")
     if fpt is None:
-        return {"ok": False, "error": "midi.FPT_TapTempo not available in this FL version"}
+        return {"ok": False, "unchanged": True, "error": "midi.FPT_TapTempo not available in this FL version"}
     transport.globalTransport(fpt, 1)
     return {"ok": True}
 
@@ -803,7 +803,7 @@ def h_transport_set_time_signature(p):
     rec_num = getattr(midi, "REC_MainTimeSigNum", None)
     rec_den = getattr(midi, "REC_MainTimeSigDen", None)
     if rec_num is None or rec_den is None:
-        return {"ok": False, "error": "REC_MainTimeSig* not available; set via UI or the General Settings.",
+        return {"ok": False, "unchanged": True, "error": "REC_MainTimeSig* not available; set via UI or the General Settings.",
                 "numerator": num, "denominator": den}
     flags = midi.REC_Control | midi.REC_UpdateControl
     general.processRECEvent(rec_num, num, flags)
@@ -816,7 +816,7 @@ def h_transport_set_time_signature(p):
 def h_transport_toggle_metronome(_):
     fpt = _fpt("FPT_Metronome")
     if fpt is None:
-        return {"ok": False, "error": "midi.FPT_Metronome not available"}
+        return {"ok": False, "unchanged": True, "error": "midi.FPT_Metronome not available"}
     transport.globalTransport(fpt, 1)
     return {"ok": True}
 
@@ -824,7 +824,7 @@ def h_transport_toggle_metronome(_):
 def h_transport_toggle_countdown(_):
     fpt = _fpt("FPT_CountDown") or _fpt("FPT_CountDownBeforeRecording")
     if fpt is None:
-        return {"ok": False, "error": "midi.FPT_CountDown* not available"}
+        return {"ok": False, "unchanged": True, "error": "midi.FPT_CountDown* not available"}
     transport.globalTransport(fpt, 1)
     return {"ok": True}
 
@@ -924,7 +924,7 @@ def h_transport_jog(p):
         raise _RejectedBeforeDispatch("Expected an integer step count within ±512 per call")
     fpt = _fpt("FPT_Jog")
     if fpt is None:
-        return {"ok": False, "error": "midi.FPT_Jog not available"}
+        return {"ok": False, "unchanged": True, "error": "midi.FPT_Jog not available"}
     for _ in range(abs(steps)):
         transport.globalTransport(fpt, 1 if steps > 0 else -1)
     return {"steps": steps}
@@ -2557,11 +2557,11 @@ def h_playlist_place_pattern(p):
     # There is no direct "place a pattern on a playlist track" API in FL.
     # Workaround: use the channel rack's paint on playlist via keystroke,
     # or expose via launchMapPages — not reliable. We document the limitation.
-    return {"ok": False, "error": "playlist.placePattern is not yet supported by FL's Python API; use ui.showWindow('playlist') + manual placement or arrangement jumps."}
+    return {"ok": False, "unchanged": True, "error": "playlist.placePattern is not yet supported by FL's Python API; use ui.showWindow('playlist') + manual placement or arrangement jumps."}
 
 
 def h_playlist_delete_clip(p):
-    return {"ok": False, "error": "playlist.deleteClip is not exposed by FL's Python API."}
+    return {"ok": False, "unchanged": True, "error": "playlist.deleteClip is not exposed by FL's Python API."}
 
 
 def h_playlist_refresh(_):
@@ -2608,11 +2608,11 @@ def h_playlist_add_marker(p):
             return {"ok": True, "position_bars": pos_bars, "name": name}
     except Exception as e:
         return {"ok": False, "error": str(e)}
-    return {"ok": False, "error": "arrangement.addAutoTimeMarker not available"}
+    return {"ok": False, "unchanged": True, "error": "arrangement.addAutoTimeMarker not available"}
 
 
 def h_playlist_delete_marker(p):
-    return {"ok": False, "error": "arrangement.* does not expose deleteMarker."}
+    return {"ok": False, "unchanged": True, "error": "arrangement.* does not expose deleteMarker."}
 
 
 # ---- arrangement -----------------------------------------------------------
@@ -2629,7 +2629,7 @@ def h_arr_list(_):
 
 
 def h_arr_select(p):
-    return {"ok": False, "error": "arrangement switching is not exposed by FL's Python API."}
+    return {"ok": False, "unchanged": True, "error": "arrangement switching is not exposed by FL's Python API."}
 
 
 def h_arr_selection_status(_):
@@ -2674,7 +2674,7 @@ def h_arr_jump_marker(p):
     if hasattr(arrangement, "jumpToMarker"):
         arrangement.jumpToMarker(direction, False)
         return {"direction": direction}
-    return {"ok": False, "error": "arrangement.jumpToMarker not available"}
+    return {"ok": False, "unchanged": True, "error": "arrangement.jumpToMarker not available"}
 
 
 def h_arr_play_time(_):
@@ -2993,11 +2993,11 @@ def h_project_snapshot(_):
 
 
 def h_project_new(p):
-    return {"ok": False, "error": "project.new requires UI interaction (File > New); not exposed by the Python API."}
+    return {"ok": False, "unchanged": True, "error": "project.new requires UI interaction (File > New); not exposed by the Python API."}
 
 
 def h_project_open(p):
-    return {"ok": False, "error": "opening files requires UI interaction; not supported via API."}
+    return {"ok": False, "unchanged": True, "error": "opening files requires UI interaction; not supported via API."}
 
 
 def h_project_save(_):
@@ -3059,7 +3059,7 @@ def h_project_save_undo(p):
 
 
 def h_project_render(p):
-    return {"ok": False, "error": "Rendering requires FL's render dialog; call ui.showWindow('playlist') then user triggers Ctrl+R."}
+    return {"ok": False, "unchanged": True, "error": "Rendering requires FL's render dialog; call ui.showWindow('playlist') then user triggers Ctrl+R."}
 
 
 def h_project_version(_):

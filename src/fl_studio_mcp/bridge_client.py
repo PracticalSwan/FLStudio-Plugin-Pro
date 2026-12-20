@@ -431,6 +431,12 @@ def _mutation_input_error(action, p):
         if type(p.get("steps")) is not int or isinstance(p["steps"], bool) \
                 or not -512 <= p["steps"] <= 512:
             return "Expected an integer step count within ±512"
+    if action in ("channels.solo", "channels.mute"):
+        # A raw/batch solo/mute without its index dies on KeyError inside the
+        # controller and wedges the mutation path (audit advisory).
+        index = p.get("index")
+        if type(index) is not int or isinstance(index, bool) or index < 0:
+            return "Expected a nonnegative integer channel index"
     numeric_required = {"channels.setSwing": ("amount", None),
                         "channels.setPitch": ("semitones", "index"),
                         "channels.setVolume": ("volume", "index"),
@@ -448,6 +454,23 @@ def _mutation_input_error(action, p):
             if type(index) is not int or isinstance(index, bool) or index < 0:
                 return f"Expected a nonnegative integer {index_key}"
     return None
+
+
+def _mutation_receipt_state(result: Any) -> str | None:
+    """Receipt state for one tracked-mutation result.
+
+    `incomplete_status` covers the explicit blocking markers; on top of it, a
+    result that is not ok is either a zero-action refusal (unchanged marker:
+    nothing was applied, so the receipt must not block other writers) or a
+    genuinely uncertain applied mutation ('unknown', which blocks until an
+    operator reconciles it).
+    """
+    state = incomplete_status(result)
+    if state is None and isinstance(result, dict) and result.get("ok", True) is not True:
+        if result.get("unchanged") is True:
+            return "rejected"
+        return "unknown"
+    return state
 
 
 def _check_action_policy(actions) -> None:
@@ -1051,17 +1074,9 @@ class BridgeClient:
                                 state = "failed"
                         else:
                             result = results[0]
-                            state = incomplete_status(result)
-                            if (state is None and isinstance(result, dict)
-                                    and result.get("ok", True) is not True):
-                                if result.get("unchanged") is True:
-                                    # A zero-action refusal (unsupported action or a
-                                    # pre-dispatch refusal): nothing was applied, so
-                                    # the receipt must not block other writers.
-                                    state = "rejected"
-                                    result["status"] = "rejected"
-                                else:
-                                    state = "unknown"
+                            state = _mutation_receipt_state(result)
+                            if state == "rejected" and isinstance(result, dict):
+                                result["status"] = "rejected"
                             if state == "unknown" and isinstance(result, dict):
                                 result.setdefault("status", "unknown")
                         final_state = "dispatched" if state == "pending" else state or "acknowledged"
