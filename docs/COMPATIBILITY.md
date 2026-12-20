@@ -7,7 +7,7 @@ FL Studio Plugin Pro is an MCP-first integration: any MCP-compatible AI assistan
 | Tier | Transport | Status |
 | --- | --- | --- |
 | Local stdio MCP server (`fl_studio_mcp serve`) | Standard MCP stdio; works offline, no ChatGPT/OpenAI account or tunnel required | Verified with official SDK clients and model-directed sessions (Batches 01–02, representative) |
-| ChatGPT remote connector | Official OpenAI Secure MCP Tunnel forwarding the local stdio server | Verified through actual ChatGPT writes with generation binding (Batch 03, restricted representative scope) |
+| ChatGPT remote connector | Official OpenAI Secure MCP Tunnel forwarding the local stdio server | Verified through actual ChatGPT writes with generation binding (Batch 03, restricted representative scope); tempo-profile writes with operator-mediated binding verified 2026-12-20 (stale-revision refusal and concurrent-peer-read rounds, three-client session) |
 | Streamable HTTP server (`flmcp serve-http`) | Standard MCP Streamable HTTP, stateless JSON; loopback-first, authenticated on every method and path — static bearer token (`FLMCP_HTTP_TOKEN`, minimum 32 characters) or OAuth 2.1 resource-server mode (`FLMCP_OAUTH_ISSUER` + JWKS validation, RFC 9728 metadata, 401 challenges); DNS-rebinding protection always on | Implemented and live-qualified on loopback (2026-12-19); restricted read/tempo profiles served over HTTP with the same authentication; non-loopback exposure requires the operator's own OAuth issuer/resource configuration |
 
 **Classification used below** — *Verified*: qualified against this project on a tested installation. *Documented but untested*: the client's official documentation supports the connection pattern, but no live qualification against this project has been performed. *Experimental*: working pattern expected but only partially documented. *Unsupported*: no documented mechanism to connect a custom MCP server.
@@ -19,7 +19,7 @@ Verification dates and sources reflect research on 2026-12-19 against official v
 | Client | Local stdio | Remote Streamable HTTP | Auth for a custom server | Configuration | Classification |
 | --- | --- | --- | --- | --- | --- |
 | **ZCode** | Yes (user-scope MCP config in `~/.zcode/cli/config.json` → `mcp.servers`) | Not needed (local) | None | Add server entry with `command` = venv python, `args` = `["-I","-m","fl_studio_mcp","serve"]`; auto-connects | **Verified** (2026-12-19: in-session `mcp__flstudio__fl_ping` + `fl_transport` + `fl_piano_roll` + `fl_project` tools returned live native state; 10-stage end-to-end workflow incl. reversible edit cycle and invalid-request rejection) |
-| ChatGPT (web) | No — official Secure MCP Tunnel or public HTTPS URL | Yes | OAuth (CIMD/DCR), API key, or none; workspace approval for custom servers | Plugins → Add custom MCP server → Connection: Tunnel or URL | Tunnel: Verified (Batch 03). Direct remote URL: Documented but untested |
+| ChatGPT (web) | No — official Secure MCP Tunnel or public HTTPS URL | Yes | OAuth (CIMD/DCR), API key, or none; workspace approval for custom servers | Plugins → Add custom MCP server → Connection: Tunnel or URL | Tunnel: Verified (Batch 03; tempo-profile round trip 2026-12-20 with operator-mediated binding). Direct remote URL: Documented but untested |
 | ChatGPT (desktop app) | Yes — shares `~/.codex/config.toml` with the Codex host | Yes | OAuth / bearer / session | Same config as Codex CLI | Documented but untested |
 | Codex CLI / Codex app | Yes (`[mcp_servers]` in `~/.codex/config.toml`, project `.codex/config.toml` for trusted projects) | Yes | OAuth, bearer env var, custom headers | `codex mcp add` | Documented but untested |
 | Claude Desktop | Yes (`mcpServers` in `claude_desktop_config.json`; **Microsoft Store build reads it from `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\`** — the app-shipped `README.txt` in that folder officially documents it as the data folder; the old MSIX-virtualized `%APPDATA%` path is tombstoned at update time and the in-app "Edit Config" button may open it) | Yes (custom connectors, cloud-side, HTTPS 443) | OAuth, API key, or none | Settings → Developer → Edit Config (note: on Store builds this may open the dead `%APPDATA%` path) | **Verified** (2026-12-19: Store build 19.39161.4.0; `fl_ping` + `fl_transport` status + expanded editing workflow with 16-note score read and 127→126 tempo round trip, independently confirmed) |
@@ -33,28 +33,9 @@ Verification dates and sources reflect research on 2026-12-19 against official v
 | LibreChat / Open WebUI | Yes (admin `mcpServers` in `librechat.yaml`); Open WebUI's documented path is the `mcpo` OpenAPI proxy | Yes | OAuth / admin config | Admin UI | Documented but untested |
 | Clients with only platform-proprietary plugins and no custom MCP support | — | — | — | — | Unsupported |
 
-## Per-client setup guides (verified clients)
+## Per-client setup guides
 
-### ZCode
-
-Add to `~/.zcode/cli/config.json` under `mcp.servers`:
-```json
-{"flstudio": {"type": "stdio", "command": "<venv-python>\Scripts\python.exe",
-  "args": ["-I","-m","fl_studio_mcp","serve"], "env": {"PYTHONUTF8": "1"}}}
-```
-Restart the session; tools appear as `mcp__flstudio__*`. Verified with `fl_ping`, `fl_transport`, `fl_piano_roll` and `fl_project` in a live session.
-
-### Claude Desktop (Microsoft Store build)
-
-Add `mcpServers` to `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json` (the Store build migrates its data here at update time; the in-app Edit Config button may point to the dead `%APPDATA%` path). Fully quit the app from the system tray, then restart. Verified with a model-directed editing workflow.
-
-### Claude Desktop (classic installer)
-
-Add `mcpServers` to `%APPDATA%\Claude\claude_desktop_config.json` with the same schema. Restart the app after editing.
-
-### ChatGPT (tunnel)
-
-See [Batch 03 setup](BATCH03.md). Requires the dedicated `tunnel-client` binary, a provisioned tunnel ID, and a DPAPI-protected runtime key.
+Verified setup guides with exact configuration files and Windows-specific notes live in [CLIENTS.md](CLIENTS.md) (ZCode, Claude Desktop — including the Microsoft Store build's migrated config path — and the ChatGPT tunnel flow). The matrix above stays the source of truth for per-row classification and dates.
 
 ## Practical configuration notes
 
