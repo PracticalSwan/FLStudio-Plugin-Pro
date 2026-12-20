@@ -1943,3 +1943,42 @@ def test_reroll_loop_starter_bad_target_rejected_before_dispatch(monkeypatch):
                                      "params": {"target": "everything"}})
     assert reply["ok"] is False and reply["status"] == "rejected"
     reroll.assert_not_called()
+
+
+def test_add_marker_honors_beats_per_bar(monkeypatch):
+    """Batch 07: the marker tick math hardcoded 4 quarter-notes per bar; under
+    any other time signature the marker landed at the wrong tick. The handler
+    must honor the project's actual quarters-per-bar, passed explicitly (the
+    transport status readback is the source of truth)."""
+    added = Mock()
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 96)
+    monkeypatch.setattr(bridge.arrangement, "addAutoTimeMarker", added)
+    result = bridge._execute("playlist.addMarker",
+                             {"position_bars": 2, "name": "Bridge", "beats_per_bar": 3})
+    assert result["ok"] is True
+    added.assert_called_once_with(576, "Bridge")  # 2 bars * 96 PPQ * 3 quarters
+
+
+def test_add_marker_rejects_invalid_beats_per_bar_and_position(monkeypatch):
+    added = Mock()
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 96)
+    monkeypatch.setattr(bridge.arrangement, "addAutoTimeMarker", added)
+    for params in ({"position_bars": 2, "beats_per_bar": 0},
+                   {"position_bars": 2, "beats_per_bar": 33},
+                   {"position_bars": -1},
+                   {"position_bars": float("nan")}):
+        reply = bridge._action_response({"action": "playlist.addMarker", "params": params})
+        assert reply["ok"] is False and reply["status"] == "rejected", params
+    added.assert_not_called()
+
+
+def test_add_marker_client_rejects_type_errors_before_dispatch(monkeypatch):
+    """Raw/batch callers bypass the typed schema: string beats_per_bar and a
+    negative/missing position are refused client-side before any dispatch."""
+    from fl_studio_mcp.bridge_client import _mutation_input_error
+
+    assert _mutation_input_error("playlist.addMarker", {"position_bars": 2, "beats_per_bar": "3"})
+    assert _mutation_input_error("playlist.addMarker", {"position_bars": -1})
+    assert _mutation_input_error("playlist.addMarker", {})
+    assert _mutation_input_error("playlist.addMarker",
+                                 {"position_bars": 2, "beats_per_bar": 3}) is None

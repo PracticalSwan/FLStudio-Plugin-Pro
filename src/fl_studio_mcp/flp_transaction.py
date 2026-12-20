@@ -74,6 +74,13 @@ SUPPORTED_OPS: dict[str, tuple[str, ...]] = {
     "graft_mixer_chain": ("mixer_track", "patch_path", "patch_graft", "source_mixer_track", "allow_newer"),
     # An Automation Clip channel (ev 234 envelope), optionally placed on a Playlist track.
     "add_automation_clip": ("name", "points", "color", "track", "start_bar"),
+    # Per-clip arrangement edits (Batch 07): target a clip by exact
+    # (track, position_bars); positions are 1-based bars on the offline timeline.
+    "delete_clip": ("track", "position_bars"),
+    "move_clip": ("track", "position_bars", "new_position_bars"),
+    "duplicate_clip": ("track", "position_bars", "new_position_bars"),
+    "trim_clip": ("track", "position_bars", "length_bars"),
+    "delete_marker": ("name",),
 }
 
 _FL_KEY_RE = re.compile(r"^FL Studio \d+$", re.IGNORECASE)
@@ -618,6 +625,27 @@ def _validate_op(op: str, payload: dict[str, Any], *, beats_per_bar: float = 4.0
         return _validate_graft_op(op, payload)
     if op == "add_automation_clip":
         return _validate_automation_op(payload, beats_per_bar=beats_per_bar)
+    if op in ("delete_clip", "move_clip", "duplicate_clip", "trim_clip"):
+        track = payload.get("track")
+        if isinstance(track, bool) or not isinstance(track, int) or track < 1:
+            raise ValueError(f"{op}: 'track' must be an integer >= 1 (1-based)")
+        bar = payload.get("position_bars")
+        if isinstance(bar, bool) or not isinstance(bar, (int, float)) or not bar >= 1.0:
+            raise ValueError(f"{op}: 'position_bars' must be a number >= 1.0 (1-based)")
+        if op in ("move_clip", "duplicate_clip"):
+            new_bar = payload.get("new_position_bars")
+            if isinstance(new_bar, bool) or not isinstance(new_bar, (int, float)) or not new_bar >= 1.0:
+                raise ValueError(f"{op}: 'new_position_bars' must be a number >= 1.0 (1-based)")
+        if op == "trim_clip":
+            length = payload.get("length_bars")
+            if isinstance(length, bool) or not isinstance(length, (int, float)) or not length > 0.0:
+                raise ValueError(f"{op}: 'length_bars' must be a positive number")
+        return payload
+    if op == "delete_marker":
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("delete_marker: 'name' must be the exact marker name to remove")
+        return {"name": name}
     key = allowed[0]
     items = _require_list_of_dicts(op, key, payload.get(key))
     if op == "add_patterns":
@@ -639,6 +667,7 @@ def _compile_kwargs(ops: list[dict[str, Any]], *, base_channel_count: int = 0, p
         "tempo": None, "title": None, "author": None, "genre": None,
         "channels": [], "patterns": [], "placements": [], "markers": [],
         "track_names": {}, "replace_clips": False, "mixer_chains": {},
+        "clip_edits": [], "remove_markers": [],
     }
     for entry in ops:
         op, data = entry["op"], entry["payload"]
@@ -687,6 +716,20 @@ def _compile_kwargs(ops: list[dict[str, Any]], *, base_channel_count: int = 0, p
                     "start_bar": data["start_bar"],
                     "length_ticks": max(1, length),
                 })
+        elif op in ("delete_clip", "move_clip", "duplicate_clip", "trim_clip"):
+            # Positions are 1-based bars on the offline timeline; convert to
+            # ticks for the writer's exact (track, position_ticks) matching.
+            ticks_per_bar = ppq * beats_per_bar
+            edit = {"track": int(data["track"]),
+                    "position_ticks": round((float(data["position_bars"]) - 1.0) * ticks_per_bar)}
+            if "new_position_bars" in data:
+                edit["new_position_ticks"] = round(
+                    (float(data["new_position_bars"]) - 1.0) * ticks_per_bar)
+            if "length_bars" in data:
+                edit["length_ticks"] = round(float(data["length_bars"]) * ticks_per_bar)
+            kw["clip_edits"].append((op, edit))
+        elif op == "delete_marker":
+            kw["remove_markers"].append({"name": data["name"]})
     for key in ("channels", "patterns", "placements", "markers", "track_names", "mixer_chains"):
         if not kw[key]:
             kw[key] = None

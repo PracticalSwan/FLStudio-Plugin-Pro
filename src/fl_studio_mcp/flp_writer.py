@@ -293,6 +293,69 @@ def _build_marker_events(markers: list[dict[str, Any]], unicode: bool) -> bytes:
     return b"".join(chunks)
 
 
+def _resolve_clip_edits(existing_clips, clip_edits):
+    """Apply ordered per-clip edits to the parsed arrangement clips (Batch 07).
+
+    `clip_edits` is a list of (op, spec) pairs applied in queued order; ops are
+    delete_clip / move_clip / duplicate_clip / trim_clip, each targeting a clip
+    by exact (track, position_ticks). Returns the edited clip list as placement
+    dicts, or None when no edits were requested. An ambiguous or missing target
+    raises rather than guessing.
+    """
+    if not clip_edits:
+        return None
+    clips = [dict(c) for c in existing_clips]
+
+    def _locate(op, spec):
+        track = int(spec["track"])
+        position = int(spec["position_ticks"])
+        matches = [i for i, c in enumerate(clips)
+                   if c["track"] == track and c["position_ticks"] == position]
+        if len(matches) != 1:
+            raise ValueError(
+                f"{op}: expected exactly one clip at track {track} position_ticks {position}, "
+                f"found {len(matches)}")
+        return matches[0]
+
+    for op, spec in clip_edits:
+        if op == "delete_clip":
+            del clips[_locate(op, spec)]
+        elif op == "move_clip":
+            i = _locate(op, spec)
+            new_position = int(spec["new_position_ticks"])
+            if new_position < 0:
+                raise ValueError("move_clip: new_position_ticks must be >= 0")
+            clips[i]["position_ticks"] = new_position
+        elif op == "duplicate_clip":
+            i = _locate(op, spec)
+            clone = dict(clips[i])
+            new_position = int(spec["new_position_ticks"])
+            if new_position < 0:
+                raise ValueError("duplicate_clip: new_position_ticks must be >= 0")
+            clone["position_ticks"] = new_position
+            clips.append(clone)
+        elif op == "trim_clip":
+            i = _locate(op, spec)
+            new_length = int(spec["length_ticks"])
+            if new_length <= 0:
+                raise ValueError("trim_clip: length_ticks must be >= 1")
+            clips[i]["length_ticks"] = new_length
+        else:
+            raise ValueError(f"unknown clip edit {op!r}")
+    placements = []
+    for c in clips:
+        row = {"track": c["track"], "position_ticks": c["position_ticks"],
+               "length_ticks": c["length_ticks"]}
+        if "pattern" in c:
+            row["pattern"] = c["pattern"]
+        elif "channel" in c:
+            row["channel"] = c["channel"]
+        else:
+            raise ValueError("existing clip without a pattern or channel reference")
+        placements.append(row)
+    return placements
+
+
 def arrange_flp(
     source_path: str | Path,
     output_path: str | Path | None = None,
@@ -303,6 +366,8 @@ def arrange_flp(
     arrangement_index: int = 0,
     beats_per_bar: float = 4.0,
     replace_clips: bool = False,
+    clip_edits: list[tuple[str, dict[str, Any]]] | None = None,
+    remove_markers: list[dict[str, Any]] | None = None,
     overwrite: bool = False,
     dry_run: bool = True,
 ) -> dict[str, Any]:
@@ -311,6 +376,12 @@ def arrange_flp(
     Adds (or replaces) pattern clips, timeline markers, and optional playlist track names
     inside a saved `.flp` project without disturbing any other FL event. Never overwrites
     `source_path` in place.
+
+    `clip_edits` is an ordered list of (op, spec) pairs — delete_clip /
+    move_clip / duplicate_clip / trim_clip, each targeting a clip by exact
+    `track` + `position_ticks` — and `remove_markers` (by exact `name` or
+    `position_ticks`); both rewrite the arrangement's existing events through
+    the same verified replace path (Batch 07).
     """
     src = Path(source_path).expanduser().resolve()
     if src.suffix.lower() != ".flp" or not src.is_file():
@@ -340,6 +411,46 @@ def arrange_flp(
 
     expanded_clips = _expand_placements(placements or [], ppq, beats_per_bar)
     expanded_markers = _expand_markers(markers, ppq, beats_per_bar)
+    events = list(flp_parser._iter_raw_events(memoryview(data)[22:]))
+    arr_before = next((a for a in before["arrangements"] if a["index"] == arrangement_index), None)
+    resolved_edits = _resolve_clip_edits(
+        arr_before["clips"] if arr_before else [], clip_edits or [])
+    if resolved_edits is not None:
+        # Clip edits rewrite the arrangement's existing clips: the edited set
+        # becomes the replacement content; newly requested placements append.
+        expanded_clips = resolved_edits + expanded_clips
+        replace_clips = True
+
+    remove_marker_names = {m["name"] for m in (remove_markers or [])
+                           if isinstance(m.get("name"), str)}
+    remove_marker_positions = {int(m["position_ticks"]) for m in (remove_markers or [])
+                               if isinstance(m.get("position_ticks"), (int, float))
+                               and not isinstance(m.get("position_ticks"), bool)}
+    drop_event_indices: set[int] = set()
+    removed_markers_count = 0
+    if remove_marker_names or remove_marker_positions:
+        cursor_arr = None if any(k == 99 for k, _, _ in events) else 0
+        i = 0
+        while i < len(events):
+            key, payload, _raw = events[i]
+            if key == 99:
+                cursor_arr = int.from_bytes(payload, "little")
+            elif cursor_arr == arrangement_index and key == 148:
+                # Marker run: ev 148 (position) + optional 33/34 + ev 205 (name).
+                run_end = i + 1
+                name = None
+                position = int.from_bytes(payload, "little") & 0x00FFFFFF
+                while run_end < len(events) and events[run_end][0] in (33, 34, 205):
+                    if events[run_end][0] == 205:
+                        name = flp_parser._string(events[run_end][1], unicode)
+                    run_end += 1
+                if (name is not None and name in remove_marker_names) \
+                        or position in remove_marker_positions:
+                    drop_event_indices.update(range(i, run_end))
+                    removed_markers_count += 1
+                i = run_end
+                continue
+            i += 1
     norm_track_names: dict[int, str] = {}
     for k, v in (track_names or {}).items():
         t_idx = int(k)
@@ -347,10 +458,11 @@ def arrange_flp(
             raise ValueError(f"track_names key {t_idx} must be 1–{max_tracks}")
         norm_track_names[t_idx] = str(v)
 
-    if not expanded_clips and not expanded_markers and not norm_track_names and not replace_clips:
-        raise ValueError("Provide at least one placement, marker, track_name, or replace_clips=True")
+    if not expanded_clips and not expanded_markers and not norm_track_names \
+            and not replace_clips and not drop_event_indices:
+        raise ValueError("Provide at least one placement, marker, track_name, clip edit, "
+                         "or remove_markers=True")
 
-    events = list(flp_parser._iter_raw_events(memoryview(data)[22:]))
     has_arr_events = any(k == 99 for k, _, _ in events)
     cur_arr: int | None = None if has_arr_events else 0
     arr_found = not has_arr_events and arrangement_index == 0
@@ -388,6 +500,8 @@ def arrange_flp(
     marker_blob = _build_marker_events(expanded_markers, unicode) if expanded_markers else b""
 
     for idx, (key, payload, raw_ev) in enumerate(events):
+        if idx in drop_event_indices:
+            continue  # removed marker run (Batch 07 remove_markers)
         if key == 99:
             # Leaving the target arrangement: insert markers/clips if still pending.
             if cur_arr == arrangement_index:
@@ -491,6 +605,8 @@ def arrange_flp(
         "cloned_existing_clip_template": used_template,
         "replace_clips": replace_clips,
         "clips_before": len(arr_before["clips"]) if arr_before else 0,
+        "clips_edited": len(resolved_edits) if resolved_edits is not None else 0,
+        "markers_removed": removed_markers_count,
         "clips_added": len(expanded_clips),
         "clips_after": len(arr_after["clips"]) if arr_after else 0,
         "markers_added": len(expanded_markers),

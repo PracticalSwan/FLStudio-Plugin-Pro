@@ -852,6 +852,8 @@ def _patch_existing_flp_bytes(
     markers: list[dict[str, Any]] | None = None,
     track_names: dict[str, str] | None = None,
     replace_clips: bool = False,
+    clip_edits: list[tuple[str, dict[str, Any]]] | None = None,
+    remove_markers: list[dict[str, Any]] | None = None,
     beats_per_bar: float = 4.0,
     mixer_chains: dict[str, Any] | None = None,
 ) -> bytes:
@@ -870,7 +872,16 @@ def _patch_existing_flp_bytes(
     existing_ch_count = (max((int(c["index"]) for c in inspected["channels"]), default=-1) + 1)
     existing_pat_ids = {int(p["index"]) for p in inspected["patterns"]}
     extra_channels = list(channels or [])
-    extra_patterns = [p for p in (patterns or []) if int(p["index"]) not in existing_pat_ids]
+    # Enrichment must refuse a requested pattern index the project already has
+    # (the transaction path refuses it at preview/commit); silently dropping the
+    # request made the edit vanish without trace (Batch 07 audit finding).
+    duplicate_patterns = sorted(int(p["index"]) for p in (patterns or [])
+                                if int(p["index"]) in existing_pat_ids)
+    if duplicate_patterns:
+        raise ValueError(
+            f"Pattern {duplicate_patterns[0]} already exists in the project; "
+            "queue new patterns with unused indices")
+    extra_patterns = list(patterns or [])
 
     # Rebuild body: replace tempo/metadata if provided, insert new channels after last channel,
     # insert new patterns before arrangements/mixer.
@@ -950,12 +961,17 @@ def _patch_existing_flp_bytes(
             bytes(new_body), chains, unicode=unicode, target_version=version or None,
         ))
 
-    total_ch = existing_ch_count + len(extra_channels)
-    size, fmt, _old_cnt, hdr_ppq = struct.unpack_from("<IHHH", source_bytes, 4)
+    size, fmt, declared_ch_count, hdr_ppq = struct.unpack_from("<IHHH", source_bytes, 4)
+    # Preserve the DECLARED channel count when it is higher than the parsed
+    # count (e.g. a future FL encoding channel records via extended events the
+    # parser cannot decode semantically) — shrinking it would make FL drop the
+    # trailing channels on reopen (Batch 07 audit finding).
+    total_ch = max(declared_ch_count, existing_ch_count + len(extra_channels))
     rebuilt = b"FLhd" + struct.pack("<IHHH", size, fmt, total_ch, hdr_ppq) + b"FLdt" + struct.pack("<I", len(new_body)) + bytes(new_body)
 
-    # Apply arrangement placements / markers / track names via proven `flp_writer` engine if requested.
-    if placements or markers or track_names or replace_clips:
+    # Apply arrangement placements / markers / track names / per-clip edits via the
+    # proven `flp_writer` engine if requested.
+    if placements or markers or track_names or replace_clips or clip_edits or remove_markers:
         with tempfile.TemporaryDirectory(prefix="flmcp-flp-build-") as td:
             tmp_in = Path(td) / "stage.flp"
             tmp_out = Path(td) / "arranged.flp"
@@ -968,6 +984,8 @@ def _patch_existing_flp_bytes(
                 track_names=track_names,
                 beats_per_bar=beats_per_bar,
                 replace_clips=replace_clips,
+                clip_edits=clip_edits,
+                remove_markers=remove_markers,
                 overwrite=True,
                 dry_run=False,
             )
@@ -996,6 +1014,8 @@ def build_flp(
     mixer_tracks: dict[str, str] | None = None,
     beats_per_bar: float = 4.0,
     replace_clips: bool = False,
+    clip_edits: list[tuple[str, dict[str, Any]]] | None = None,
+    remove_markers: list[dict[str, Any]] | None = None,
     overwrite: bool = False,
     dry_run: bool = True,
     mixer_chains: dict[str, Any] | None = None,
@@ -1009,6 +1029,8 @@ def build_flp(
     path or an `extract_mixer_chain_graft` result; those tracks get the grafted FX slots
     and their `ev 225` parameters.
     """
+    if (clip_edits or remove_markers) and source_path is None:
+        raise ValueError("Per-clip edits and remove_markers require source_path (an existing .flp)")
     if isinstance(beats_per_bar, bool) or not math.isfinite(beats_per_bar) or beats_per_bar <= 0:
         raise ValueError("beats_per_bar must be finite and > 0")
     out_file = Path(output_path).expanduser().resolve()
@@ -1048,6 +1070,8 @@ def build_flp(
             markers=all_markers,
             track_names=track_names,
             replace_clips=replace_clips,
+            clip_edits=clip_edits,
+            remove_markers=remove_markers,
             beats_per_bar=beats_per_bar,
             mixer_chains=mixer_chains,
         )

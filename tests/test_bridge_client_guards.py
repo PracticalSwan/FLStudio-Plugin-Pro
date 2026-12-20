@@ -98,3 +98,4 @@ def test_mutation_receipt_state_classification():
     assert state({"ok": False, "error": "applied but unverifiable"}) == "unknown"
     assert state({"ok": False, "status": "partial"}) == "partial"
     assert state({"ok": True, "unchanged": True}) is None
+

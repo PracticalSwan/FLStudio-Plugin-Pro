@@ -212,7 +212,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `playlist_solo_track` | track, solo? | write | Solo, unsolo, or toggle solo on a 1-based Playlist track lane in FL Studio. |
 | `playlist_refresh` |  | write | Force FL Studio to repaint the Playlist window after bulk track or marker updates. |
 | `playlist_list_markers` |  | read | List all Playlist timeline marker names in chronological order starting at index 0. |
-| `playlist_add_marker` | position_bars, name? | write | Insert a named time marker on FL Studio's Playlist timeline at a bar offset. |
+| `playlist_add_marker` | position_bars, name?, beats_per_bar? | write | Insert a named time marker on FL Studio's Playlist timeline at a bar offset. |
 
 ## `arrangement` — Arrangement and timeline navigation (7)
 

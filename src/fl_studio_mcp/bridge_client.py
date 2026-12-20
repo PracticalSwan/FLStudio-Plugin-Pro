@@ -437,6 +437,43 @@ def _mutation_input_error(action, p):
         index = p.get("index")
         if type(index) is not int or isinstance(index, bool) or index < 0:
             return "Expected a nonnegative integer channel index"
+    if action == "playlist.addMarker":
+        position = p.get("position_bars")
+        if type(position) not in (int, float) or isinstance(position, bool) \
+                or position != position or position < 0 or position == float("inf"):
+            return "Expected a finite nonnegative position in bars"
+        beats = p.get("beats_per_bar", 4)
+        if type(beats) not in (int, float) or isinstance(beats, bool) \
+                or beats != beats or not 0.5 <= beats <= 32 or beats == float("inf"):
+            return "Expected quarter-notes per bar between 0.5 and 32"
+    if action in ("channels.solo", "channels.mute"):
+        # A raw/batch solo/mute without its index dies on KeyError inside the
+        # controller and wedges the mutation path (audit advisory).
+        index = p.get("index")
+        if type(index) is not int or isinstance(index, bool) or index < 0:
+            return "Expected a nonnegative integer channel index"
+    if action == "playlist.addMarker":
+        position = p.get("position_bars")
+        if type(position) not in (int, float) or isinstance(position, bool) \
+                or position != position or position < 0 or position == float("inf"):
+            return "Expected a finite nonnegative position in bars"
+        beats = p.get("beats_per_bar", 4)
+        if type(beats) not in (int, float) or isinstance(beats, bool) \
+                or beats != beats or not 0.5 <= beats <= 32 or beats == float("inf"):
+            return "Expected quarter-notes per bar between 0.5 and 32"
+    if action == "playlist.deleteSelectedClip":
+        # Range validation before dispatch: the handler refuses empty ranges,
+        # but raw/batch callers get the same guarantee client-side (audit).
+        track = p.get("track")
+        if type(track) is not int or isinstance(track, bool) or track < 1:
+            return "Expected a 1-based playlist track"
+        start, end = p.get("start_bar"), p.get("end_bar")
+        for key, value in (("start_bar", start), ("end_bar", end)):
+            if type(value) not in (int, float) or isinstance(value, bool) \
+                    or value != value or value < 1 or value == float("inf"):
+                return f"Expected a finite numeric {key} >= 1"
+        if start >= end:
+            return "Expected start_bar < end_bar"
     numeric_required = {"channels.setSwing": ("amount", None),
                         "channels.setPitch": ("semitones", "index"),
                         "channels.setVolume": ("volume", "index"),

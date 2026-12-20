@@ -225,20 +225,27 @@ def register(tools: ToolRegistrar) -> None:
     def playlist_add_marker(
         position_bars: Annotated[
             float,
-            Field(strict=True, description="0-based bar offset from the start of the Playlist timeline (4 quarter notes per bar; e.g. 0.0 = bar 1, 8.0 = bar 9)."),
+            Field(strict=True, description="0-based bar offset from the start of the Playlist timeline (e.g. 0.0 = bar 1, 8.0 = bar 9). Note: live markers use 0-based bars while the offline flp arrangement tools number bars 1-based."),
         ],
         name: Annotated[
             str,
             Field(strict=True, description="Display label for the new timeline marker (e.g. 'Chorus', 'Drop', 'Bridge')."),
         ] = "",
+        beats_per_bar: Annotated[
+            float,
+            Field(strict=True, ge=0.5, le=32,
+                  description="Quarter notes per bar at the marker position; pass `fl_transport(action='status').quarters_per_bar` so non-4/4 projects land the marker on the right tick."),
+        ] = 4.0,
     ) -> dict[str, Any]:
         """Insert a named time marker on FL Studio's Playlist timeline at a bar offset.
 
         Use to label arrangement sections for navigation with `arrangement_jump_marker` and
         `playlist_list_markers`. Note: FL's public API cannot delete markers once added
-        (undo with `project_undo` or remove in FL's Playlist header).
+        (undo with `project_undo`, remove in FL's Playlist header, or use the offline
+        flp arrangement tools on a saved project).
         """
-        return get_client().call("playlist.addMarker", position_bars=position_bars, name=name)
+        return get_client().call("playlist.addMarker", position_bars=position_bars, name=name,
+                                 beats_per_bar=beats_per_bar)
 
     @tools.write("Delete Timeline Marker", destructive=True)
     def playlist_delete_marker(

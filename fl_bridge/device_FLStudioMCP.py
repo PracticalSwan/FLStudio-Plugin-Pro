@@ -2561,7 +2561,9 @@ def h_playlist_place_pattern(p):
 
 
 def h_playlist_delete_clip(p):
-    return {"ok": False, "unchanged": True, "error": "playlist.deleteClip is not exposed by FL's Python API."}
+    return {"ok": False, "unchanged": True, "error": "playlist.deleteClip is not exposed by FL's Python API. "
+                           "A selection + ui.delete() fallback was attempted (Batch 07) and did not "
+                           "delete clips on FL 26.2.1; use the offline flp clip operations instead."}
 
 
 def h_playlist_refresh(_):
@@ -2597,15 +2599,28 @@ def h_playlist_list_markers(_):
 
 
 def h_playlist_add_marker(p):
-    """Add an auto-time marker at `position_bars`."""
+    """Add an auto-time marker at `position_bars`.
+
+    `position_bars` is a 0-based offset (0.0 = bar 1). `beats_per_bar` must be
+    the project's actual quarter-notes-per-bar — read it from
+    `transport.status.quarters_per_bar` — because the tick math below used to
+    hardcode 4/4 and landed markers at wrong ticks under other signatures
+    (Batch 07 fix)."""
     pos_bars = float(p.get("position_bars", 0))
+    beats_per_bar = float(p.get("beats_per_bar", 4))
     name = p.get("name", "")
+    if pos_bars != pos_bars or pos_bars < 0 or pos_bars == float("inf"):
+        raise _RejectedBeforeDispatch("Expected a finite nonnegative position in bars")
+    if beats_per_bar != beats_per_bar or not 0.5 <= beats_per_bar <= 32 \
+            or beats_per_bar == float("inf"):
+        raise _RejectedBeforeDispatch("Expected quarter-notes per bar between 0.5 and 32")
     try:
         ppq = general.getRecPPQ()
-        ticks = int(round(pos_bars * ppq * 4))
+        ticks = int(round(pos_bars * ppq * beats_per_bar))
         if hasattr(arrangement, "addAutoTimeMarker"):
             arrangement.addAutoTimeMarker(ticks, name)
-            return {"ok": True, "position_bars": pos_bars, "name": name}
+            return {"ok": True, "position_bars": pos_bars, "name": name,
+                    "beats_per_bar": beats_per_bar, "ticks": ticks}
     except Exception as e:
         return {"ok": False, "error": str(e)}
     return {"ok": False, "unchanged": True, "error": "arrangement.addAutoTimeMarker not available"}
@@ -2614,8 +2629,6 @@ def h_playlist_add_marker(p):
 def h_playlist_delete_marker(p):
     return {"ok": False, "unchanged": True, "error": "arrangement.* does not expose deleteMarker."}
 
-
-# ---- arrangement -----------------------------------------------------------
 
 def h_arr_current(_):
     """FL's public API doesn't enumerate arrangements; return what we can."""
