@@ -47,6 +47,9 @@ gui = [
 # states and floor-pins that requirement for the OAuth mode explicitly.
 http = [
     "pyjwt[crypto]>=2.8",
+    # http_auth.py imports httpx2 directly; declare it instead of relying on
+    # the SDK's transitive dependency (audit finding).
+    "httpx2>=2.10",
 ]
 # Polyphonic transcription via Spotify Basic Pitch (chords / full-mix content).
 # These are the runtime deps Basic Pitch needs, all of which install cleanly on

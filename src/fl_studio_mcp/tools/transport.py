@@ -260,7 +260,8 @@ def register(tools: ToolRegistrar) -> None:
     def transport_jog(
         steps: Annotated[
             int,
-            Field(strict=True, description="Signed number of 16th-note steps to move the playhead (positive = forward, negative = backward)."),
+            Field(strict=True, ge=-512, le=512,
+                  description="Signed number of 16th-note steps to move the playhead (positive = forward, negative = backward; at most 512 per call)."),
         ],
     ) -> dict[str, Any]:
         """Shift FL Studio's playhead relative to its current position by 16th-note steps.

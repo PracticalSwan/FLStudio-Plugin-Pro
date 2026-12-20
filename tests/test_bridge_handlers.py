@@ -1871,3 +1871,75 @@ def test_recording_options_native_exception_after_dispatch_remains_unknown(monke
                                      "params": {"metronome": True, "countdown": True}})
     assert reply["ok"] is False and reply["status"] == "unknown"
     assert toggle.call_count == 2
+
+
+def test_jog_rejects_over_bound_steps_before_dispatch(monkeypatch):
+    """Audit finding: transport.jog loops once per step inside FL's callback
+    thread, so a plausible unit mistake (jog by ticks, or a runaway count)
+    would freeze the DAW inside one callback. Anything beyond the ±512 bound
+    must be refused before any native call."""
+    gt = Mock()
+    monkeypatch.setattr(bridge.transport, "globalTransport", gt)
+    reply = bridge._action_response({"action": "transport.jog", "params": {"steps": 513}})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    gt.assert_not_called()
+    reply = bridge._action_response({"action": "transport.jog", "params": {"steps": -10 ** 6}})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    gt.assert_not_called()
+
+
+def test_jog_within_bound_dispatches_per_step(monkeypatch):
+    gt = Mock()
+    monkeypatch.setattr(bridge.transport, "globalTransport", gt)
+    monkeypatch.setattr(bridge, "_fpt", lambda name: object() if name == "FPT_Jog" else None)
+    result = bridge._execute("transport.jog", {"steps": 3})
+    assert result.get("steps") == 3 and gt.call_count == 3
+
+
+def test_patterns_delete_reports_success_without_blocking_receipt(monkeypatch):
+    """Audit finding: the soft delete applies its rename (a real mutation),
+    but returning ok=False made the client persist an 'unknown' receipt that
+    blocked every later mutation until operator reconciliation."""
+    rename = Mock()
+    monkeypatch.setattr(bridge.patterns, "setPatternName", rename)
+    monkeypatch.setattr(bridge, "_check_pattern_index", lambda index: index)
+    reply = bridge._action_response({"action": "patterns.delete", "params": {"index": 2}})
+    assert reply["ok"] is True and reply["result"]["ok"] is True
+    assert reply["result"]["soft_deleted"] == 2
+    rename.assert_called_once_with(2, "")
+
+
+def test_solo_unsolo_restores_only_pre_solo_mutes(monkeypatch):
+    """Audit finding: unsolo unmuted EVERY channel, destroying the user's mute
+    state. Solo must snapshot the pre-solo mute flags and unsolo must restore
+    exactly those channels."""
+    state = {"solo": [False] * 4, "muted": [False, True, True, False]}
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda filtered=True: 4)
+    monkeypatch.setattr(bridge.channels, "isChannelSolo",
+                        lambda index, use_global=False: state["solo"][index])
+    monkeypatch.setattr(bridge.channels, "isChannelMuted",
+                        lambda index, use_global=False: state["muted"][index])
+    monkeypatch.setattr(bridge.channels, "soloChannel",
+                        lambda index, use_global=False: state["solo"].__setitem__(index, True))
+
+    def mute(index, value, use_global=True):
+        state["muted"][index] = bool(value)
+
+    monkeypatch.setattr(bridge.channels, "muteChannel", mute)
+    bridge._execute("channels.solo", {"index": 0, "solo": True})
+    # FL's solo mutes the other channels right after the snapshot.
+    state["muted"] = [False, True, True, True]
+    bridge._execute("channels.solo", {"index": 0, "solo": False})
+    assert state["muted"] == [False, True, True, False], state
+
+
+def test_reroll_loop_starter_bad_target_rejected_before_dispatch(monkeypatch):
+    """Audit finding: a bad target raised a plain ValueError, which the client
+    classifies as 'unknown' and wedges the mutation path; an argument-shape
+    mistake must be a pre-dispatch rejection."""
+    reroll = Mock()
+    monkeypatch.setattr(bridge.channels, "rerollLoopStarterLoop", reroll, raising=False)
+    reply = bridge._action_response({"action": "channels.rerollLoopStarter",
+                                     "params": {"target": "everything"}})
+    assert reply["ok"] is False and reply["status"] == "rejected"
+    reroll.assert_not_called()

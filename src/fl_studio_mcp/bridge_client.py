@@ -425,6 +425,28 @@ def _mutation_input_error(action, p):
         if mix is not None and (type(mix) not in (int, float)
                                 or not -float("inf") < mix < float("inf")):
             return "Expected a finite numeric slot mix"
+    if action == "transport.jog":
+        # One native call per step runs inside FL's callback thread; raw/batch
+        # callers bypass the typed tool's bound, so mirror it here (audit).
+        if type(p.get("steps")) is not int or isinstance(p["steps"], bool) \
+                or not -512 <= p["steps"] <= 512:
+            return "Expected an integer step count within ±512"
+    numeric_required = {"channels.setSwing": ("amount", None),
+                        "channels.setPitch": ("semitones", "index"),
+                        "channels.setVolume": ("volume", "index"),
+                        "mixer.setVolume": ("volume", "track")}
+    if action in numeric_required:
+        # Raw/batch calls that omit these keys die on KeyError inside the
+        # controller and wedge the mutation path on an 'unknown' receipt.
+        value_key, index_key = numeric_required[action]
+        value = p.get(value_key)
+        if type(value) not in (int, float) or isinstance(value, bool) \
+                or value != value or value in (float("inf"), float("-inf")):
+            return f"Expected a finite numeric {value_key}"
+        if index_key is not None:
+            index = p.get(index_key)
+            if type(index) is not int or isinstance(index, bool) or index < 0:
+                return f"Expected a nonnegative integer {index_key}"
     return None
 
 
@@ -516,6 +538,12 @@ class BridgeClient:
 
     def _fresh_heartbeat(self) -> dict[str, Any]:
         heartbeat = _read_object(self.heartbeat_file)
+        if not heartbeat:
+            # The controller rewrites the heartbeat in place, so a read can
+            # collide with that write and see a torn file; one short retry
+            # avoids a spurious "bridge unavailable" (audit finding).
+            time.sleep(0.02)
+            heartbeat = _read_object(self.heartbeat_file)
         ts = heartbeat.get("ts")
         now = time.time()
         if (

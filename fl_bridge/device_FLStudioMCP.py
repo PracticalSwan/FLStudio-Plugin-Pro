@@ -112,8 +112,10 @@ def _log(msg):
     try:
         line = ("[fLMCP] %s\n" % msg).encode("utf-8", errors="replace")[:MAX_LOG_BYTES]
         try:
+            # Seek-to-end on the open handle gives the byte size in O(1); the
+            # controller sandbox allows open()-based I/O only, so no os.stat.
             with open(LOG_FILE, "rb") as log_file:
-                length = len(log_file.read(MAX_LOG_BYTES))
+                length = log_file.seek(0, 2)
         except Exception:
             length = 0
         mode = "wb" if length + len(line) > MAX_LOG_BYTES else "ab"
@@ -328,7 +330,10 @@ def _action_response(request, *, include_traceback=True):
         rejected = isinstance(e, _RejectedBeforeDispatch)
         response = {"ok": False, "error": "%s: %s" % ("ValueError" if rejected else type(e).__name__, e),
                     "status": "rejected" if rejected else "unknown"}
-        if include_traceback:
+        # A rejected request is a caller argument mistake: its traceback adds
+        # FL-install paths to the wire without debugging value. Only unexpected
+        # handler errors carry the (local-only) traceback.
+        if include_traceback and not rejected:
             response["traceback"] = traceback.format_exc(limit=3)
         return response
 
@@ -913,6 +918,10 @@ def h_transport_step_edit(p):
 
 def h_transport_jog(p):
     steps = int(p.get("steps", 0))
+    if not -512 <= steps <= 512:
+        # One native call per step runs inside FL's callback thread: an
+        # unbounded count (a plausible unit mistake) would freeze the DAW.
+        raise _RejectedBeforeDispatch("Expected an integer step count within ±512 per call")
     fpt = _fpt("FPT_Jog")
     if fpt is None:
         return {"ok": False, "error": "midi.FPT_Jog not available"}
@@ -1002,10 +1011,14 @@ def h_patterns_set_color(p):
 
 def h_patterns_delete(p):
     """FL's public Python API has no deletePattern(). Workaround: rename to empty
-    and mark as unused — the pattern stays in the pool but is effectively hidden."""
+    and mark as unused — the pattern stays in the pool but is effectively hidden.
+
+    The rename genuinely applies, so the result reports ok=True: an ok=False
+    here made the client persist an 'unknown' receipt that blocked every later
+    mutation until operator reconciliation (audit finding)."""
     idx = _check_pattern_index(int(p["index"]))
     patterns.setPatternName(idx, "")
-    return {"ok": False,
+    return {"ok": True,
             "soft_deleted": idx,
             "note": "FL Python API does not expose deletePattern; pattern was renamed to empty."}
 
@@ -1194,7 +1207,7 @@ def h_channels_reroll_loop_starter(p):
     methods = {"loop": "rerollLoopStarterLoop", "steps": "rerollLoopStarterSteps",
                "sample": "rerollLoopStarterSample"}
     if target not in methods:
-        raise ValueError("Loop Starter target must be loop, steps or sample")
+        raise _RejectedBeforeDispatch("Loop Starter target must be loop, steps or sample")
     method = methods[target]
     if not hasattr(channels, method):
         return _unsupported(f"Loop Starter {target} reroll", f"an FL Studio version with channels.{method}")
@@ -1264,20 +1277,36 @@ def h_channels_mute(p):
     return {"index": idx, "is_muted": channels.isChannelMuted(idx, True) == 1}
 
 
+_SOLO_MUTE_SNAPSHOT: dict[int, dict[int, bool]] = {}
+
+
 def h_channels_solo(p):
     idx = int(p["index"]); solo = p.get("solo")
     # soloChannel has no value arg (toggle only), so honour an explicit desired
     # state by toggling only when it differs from the current state.
     is_solo = channels.isChannelSolo(idx, True) == 1
     want = (not is_solo) if solo is None else bool(solo)
-    if want != is_solo:
+    if want and not is_solo:
+        # Snapshot every channel's pre-solo mute state keyed to the soloed
+        # channel, so unsolo can restore exactly what the user had muted
+        # instead of unmuting everything (audit finding).
+        _SOLO_MUTE_SNAPSHOT.clear()
+        _SOLO_MUTE_SNAPSHOT[idx] = {i: bool(channels.isChannelMuted(i, True))
+                                    for i in range(channels.channelCount(True))}
         channels.soloChannel(idx, True)
-    if is_solo and not want and channels.isChannelSolo(idx, True) == 1:
+    elif is_solo and not want and channels.isChannelSolo(idx, True) == 1:
         # FL 26.1.7: soloChannel() solos (mutes every other channel), but a
         # second call doesn't unsolo. A solo is just "the one unmuted channel",
-        # so unsolo the way FL's UI does: unmute every channel.
+        # so unsolo the way FL's UI does: unmute every channel, then restore
+        # only the channels that were muted before the solo. A solo chain
+        # (solo A, then solo B) collapses to the latest snapshot: FL has one
+        # solo slot, so that is the representable state.
+        snapshot = _SOLO_MUTE_SNAPSHOT.pop(idx, {})
         for i in range(channels.channelCount(True)):
             channels.muteChannel(i, 0, True)
+        for i, muted in snapshot.items():
+            if muted and i != idx:
+                channels.muteChannel(i, 1, True)
     return {"index": idx, "is_solo": channels.isChannelSolo(idx, True) == 1}
 
 

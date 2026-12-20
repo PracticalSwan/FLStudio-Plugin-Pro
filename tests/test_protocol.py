@@ -222,12 +222,32 @@ def test_controller_rejects_unbound_command(controller, monkeypatch):
     assert seen == []
 
 
-def test_single_error_has_traceback(idle):
+def test_single_rejected_error_has_no_traceback(idle):
+    """Audit finding: a rejected request is a caller argument mistake; its
+    traceback used to leak FL-install paths to the wire. Rejections carry the
+    plain error only, and still reconcile as 'rejected' (never a receipt)."""
     client = BridgeClient()
     with pytest.raises(RPCError, match="unknown action: unknown"):
         client.call("unknown")
-    assert "unknown action: unknown" in _read(idle.RESPONSE_FILE)["traceback"]
+    response = _read(idle.RESPONSE_FILE)
+    assert response["status"] == "rejected"
+    assert "unknown action: unknown" in response["error"]
+    assert "traceback" not in response, "rejected mistakes must not leak FL paths"
     assert client.recovery_status()["status"] == "rejected"
+
+
+def test_unexpected_handler_error_keeps_local_traceback(idle, monkeypatch):
+    client = BridgeClient()
+
+    def boom(_params):
+        raise RuntimeError("unexpected native failure")
+
+    monkeypatch.setitem(idle._HANDLERS, "test.boom", boom)
+    with pytest.raises(RPCError, match="unexpected native failure"):
+        client.call("test.boom")
+    response = _read(idle.RESPONSE_FILE)
+    assert response["status"] == "unknown"
+    assert "unexpected native failure" in response["traceback"]
 
 
 def test_ids_advance_after_clock_rollback_and_client_restart(idle, monkeypatch):

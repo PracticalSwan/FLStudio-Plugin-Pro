@@ -499,10 +499,18 @@ def _process_queue():
             envelope = json.load(f)
             if envelope == []:
                 return
-            # Consume before editing; never reopen a later request.
+            # Consume before editing; never reopen a later request. The sandbox
+            # has no os.replace, so the clear is in place: re-read afterwards
+            # and surface it if a concurrent publish slipped in between the
+            # read and the clear (the server then times out fail-closed instead
+            # of double-executing — audit finding).
             f.seek(0)
             f.write("[]")
             f.truncate()
+            f.seek(0)
+            if json.load(f) != []:
+                print("[fLMCP] piano-roll request was republished while being consumed; "
+                      "the server will fail that request closed")
         if not isinstance(envelope, dict):
             return
         request_id = envelope.get("request_id")

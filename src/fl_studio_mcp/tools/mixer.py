@@ -1931,6 +1931,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
 
         client = get_client()
         started = False
+        stop_error = None
         with _section(start_bar, end_bar) as (section, _was_playing):
             if not client.call("transport.status").get("is_playing"):
                 client.call("transport.start")
@@ -1940,10 +1941,15 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                 cap = capture_live(seconds, output_path=output_path, backend=backend, device=device)
             finally:
                 if started:
-                    client.call("transport.stop")
+                    try:
+                        client.call("transport.stop")
+                    except Exception as exc:  # never mask the captured result
+                        stop_error = f"{type(exc).__name__}: {exc}"
 
         wav = Path(cap["path"])
         out: dict[str, Any] = {"ok": True, "section": section, "started_playback": started, "capture": cap}
+        if stop_error:
+            out["transport_stop_error"] = stop_error
         try:
             from ..loudness import compare, report
             out["loudness"] = report(str(wav), target_lufs)
