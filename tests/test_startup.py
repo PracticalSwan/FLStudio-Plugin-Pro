@@ -142,6 +142,8 @@ class TestStop:
         with pytest.raises(StartError, match="not the official tunnel client"):
             startup.stop({"tunnel_id": "tunnel_" + "a" * 32})
 
+    @pytest.mark.skipif(os.name != "nt",
+                        reason="stale-pid reporting queries the Windows process table")
     def test_stale_pid_reports_cleanly(self, tmp_path, monkeypatch):
         run = tmp_path / ("tunnel_" + "a" * 32) / "run-x"
         run.mkdir(parents=True)
@@ -151,12 +153,17 @@ class TestStop:
 
 
 class TestMain:
+    # main() gates on os.name == "nt" before any logic, so these two tests
+    # exercise the Windows-only entry (LESSON: local Windows runs cannot see
+    # what ubuntu CI sees — skipif instead of guarding the assertions).
+    @pytest.mark.skipif(os.name != "nt", reason="flmcp start is Windows-only")
     def test_start_without_tunnel_refuses_with_exit_2(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(startup, "_RUNS", tmp_path / "absent")
         monkeypatch.setattr(startup, "_CONFIG", tmp_path / "absent.json")
         assert startup.main([]) == 2
         assert "tunnel-client" in capsys.readouterr().err
 
+    @pytest.mark.skipif(os.name != "nt", reason="flmcp start is Windows-only")
     def test_drifted_binding_names_the_consent_command(self, tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(startup, "_CONFIG", tmp_path / "absent.json")
         monkeypatch.setattr(startup, "discover_tunnel_id", lambda: "tunnel_" + "a" * 32)
