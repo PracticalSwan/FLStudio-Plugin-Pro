@@ -8,6 +8,8 @@ The local qualification build is `1.0.0+batch02.4`. Build or install it from thi
 
 For the experimental private ChatGPT connection, see [Batch 03 per-user setup and restrictions](docs/BATCH03.md). Each user must provision their own official tunnel and runtime credential. The Windows launcher supports protected one-time credential enrollment after authenticated readiness and one launcher per tunnel identity. It does not grant access to a new FL project automatically.
 
+`flmcp start` runs that whole chain as one command: it reads a per-user config under `%LOCALAPPDATA%\FLStudioPluginPro` (set up on first use with `flmcp start --client <official tunnel-client.exe> --tunnel-id <id> [--profile read|tempo --tempos <bpm>,<bpm>]`), derives the live identity from the bridge heartbeat, and reuses the recorded operator binding while identity and project fingerprint still match. After an FL restart the identity rotates: verify the loaded project at the FL window, then run `flmcp start --approve-target` once to vouch for the new generation. `flmcp stop` stops the runtime. Windows only.
+
 ## Planned features
 
 - Compose, arrange, design sounds, edit audio, mix, master and render in FL Studio.

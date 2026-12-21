@@ -878,6 +878,11 @@ def main(argv: list[str] | None = None) -> int | None:
 
         serve()
         return 0
+    if argv[0] in ("start", "stop"):
+        # One-command tunnel + remote MCP startup/stop; startup owns its flags.
+        from . import startup
+
+        return startup.main(["--stop"] if argv[0] == "stop" else argv[1:])
 
     parser = argparse.ArgumentParser(prog="flmcp", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
