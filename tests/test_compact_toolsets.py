@@ -25,7 +25,7 @@ def test_compact_preset_is_default_and_covers_all_tools(monkeypatch):
         monkeypatch.delenv("FLMCP_TOOLSETS", raising=False)
         async with Client(build_app()) as client:
             compact_tools = (await client.list_tools()).tools
-            assert len(compact_tools) == 14
+            assert len(compact_tools) == 15
             by_name = {t.name: t for t in compact_tools}
             compact_chars = len(json.dumps([t.model_dump(mode="json", exclude_none=True) for t in compact_tools]))
             # At least 88% smaller schema footprint than `all` (~6–7k vs ~70k+ tokens).
@@ -264,7 +264,7 @@ def test_compact_routers_dispatch_wave1_engines(monkeypatch, tmp_path):
     async def exercise():
         async with Client(build_app()) as client:
             tools = (await client.list_tools()).tools
-            assert len(tools) == 14
+            assert len(tools) == 15
             enums = {t.name: t.input_schema["properties"]["action"]["enum"]
                      for t in tools if t.name in COMPACT_ROUTER_NAMES}
             for router, action in [

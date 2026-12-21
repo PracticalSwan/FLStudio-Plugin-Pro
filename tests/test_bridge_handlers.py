@@ -2085,3 +2085,93 @@ def test_missed_solo_with_changed_mutes_is_uncertain(monkeypatch):
     assert muted == [False, True]
     assert response["status"] == "unknown"
     assert "rack state changed" in response["error"]
+
+
+def test_describe_params_skips_unnamed_and_pages(monkeypatch):
+    _fake_param(monkeypatch, lambda v: "50%")
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 6)
+    monkeypatch.setattr(bridge.plugins, "getParamName",
+                        lambda pid, *a: f"Param {pid}" if pid % 2 else "")
+    r = bridge._HANDLERS["plugins.describeParams"]({"index": 0})
+    assert r["count"] == 6 and r["unnamed_skipped"] == 3
+    assert [p["idx"] for p in r["params"]] == [1, 3, 5]
+    assert r["truncated"] is False
+    r = bridge._HANDLERS["plugins.describeParams"]({"index": 0, "limit": 1, "offset": 1})
+    assert [p["idx"] for p in r["params"]] == [1] and r["truncated"] is True
+
+
+def test_probe_param_endpoints_reads_and_restores(monkeypatch):
+    state = _fake_param(monkeypatch, lambda v: "%.0f Hz" % (20 + 1980 * v))
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 4)
+    monkeypatch.setattr(bridge.plugins, "getParamName", lambda *a: "Frequency (kHz)")
+    r = bridge._HANDLERS["plugins.probeParamEndpoints"]({"index": 0, "param": 2})
+    assert [e["value"] for e in r["endpoints"]] == [0.0, 0.5, 1.0]
+    assert r["endpoints"][0]["display"] == "20 Hz" and r["endpoints"][2]["display"] == "2000 Hz"
+    assert r["endpoints"][0]["amount"] == 20 and r["endpoints"][0]["unit"] == "hz"
+    assert r["restored"] is True and state["v"] == 0.5  # original normalized value
+
+
+def test_probe_param_endpoints_range_check(monkeypatch):
+    state = _fake_param(monkeypatch, lambda v: "Sine" if v < 0.5 else "Saw")
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 4)
+    with pytest.raises(ValueError, match="out of range"):
+        bridge._HANDLERS["plugins.probeParamEndpoints"]({"index": 0, "param": 9})
+    assert state["v"] == 0.5
+
+
+def test_preset_names_enumerates_and_reports_errors(monkeypatch):
+    _fake_param(monkeypatch, lambda v: "50%")
+    monkeypatch.setattr(bridge.plugins, "getPresetCount", lambda *a: 3)
+    seen_flags = []
+
+    def getName(idx, slot, flag, i, ug):
+        seen_flags.append(flag)
+        if i == 2:
+            raise RuntimeError("nope")
+        return ["Clean", "Crunch"][i]
+    monkeypatch.setattr(bridge.plugins, "getName", getName)
+    r = bridge._HANDLERS["plugins.presetNames"]({"index": 0})
+    assert r["count"] == 3 and [n["name"] for n in r["names"]] == ["Clean", "Crunch"]
+    assert r["errors"] == [{"index": 2, "error": "nope"}]
+    assert seen_flags == [getattr(bridge.midi, "FPN_Preset", 6)] * 3  # the erroring call too
+
+
+def test_step_preset_steps_without_in_callback_verification(monkeypatch):
+    # FL applies preset changes AFTER the callback, so the handler must NOT
+    # compare fingerprints here (a same-callback readback reads stale values
+    # and honestly reports "unchanged"); the tool verifies from a fresh call.
+    _fake_param(monkeypatch, lambda v: "50%")
+    steps = []
+    monkeypatch.setattr(bridge.plugins, "nextPreset", lambda *a: steps.append(("next", a)))
+    monkeypatch.setattr(bridge.plugins, "prevPreset", lambda *a: steps.append(("prev", a)))
+    r = bridge._HANDLERS["plugins.stepPreset"]({"index": 0, "direction": "next", "times": 2})
+    assert r == {"ok": True, "direction": "next", "times": 2}
+    assert len(steps) == 2
+    r = bridge._HANDLERS["plugins.stepPreset"]({"index": 0, "direction": "prev"})
+    assert r["direction"] == "prev" and len(steps) == 3
+    with pytest.raises(ValueError, match="direction"):
+        bridge._HANDLERS["plugins.stepPreset"]({"index": 0, "direction": "up"})
+    with pytest.raises(ValueError, match="times"):
+        bridge._HANDLERS["plugins.stepPreset"]({"index": 0, "direction": "next", "times": 0})
+
+
+def test_param_fingerprint_reads_first_cap_params(monkeypatch):
+    values = [0.1, 0.5, 0.9]
+    _fake_param(monkeypatch, lambda v: "50%")
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 3)
+    monkeypatch.setattr(bridge.plugins, "getParamValue", lambda i, *a: values[i])
+    r = bridge._HANDLERS["plugins.paramFingerprint"]({"index": 0})
+    assert r["count"] == 3 and r["values"] == [0.1, 0.5, 0.9]
+
+
+def test_resolve_param_target_restores_original(monkeypatch):
+    state = _fake_param(monkeypatch, lambda v: "%.0f Hz" % (20 + 1980 * v))
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 4)
+    monkeypatch.setattr(bridge.plugins, "getParamName", lambda *a: "Frequency (Hz)")
+    r = bridge._HANDLERS["plugins.resolveParamTarget"]({"index": 0, "param": 1, "target": "1000 Hz"})
+    assert r["verified"] is True
+    assert abs(r["value"] - ((1000 - 20) / 1980)) < 1e-3
+    assert r["restored_to"] == 0.5 and state["v"] == 0.5  # original value restored
+    with pytest.raises(ValueError, match="target must be a number"):
+        bridge._HANDLERS["plugins.resolveParamTarget"]({"index": 0, "param": 1, "target": "louder"})
+    assert state["v"] == 0.5

@@ -281,6 +281,119 @@ def register(tools: ToolRegistrar) -> None:
         """
         return get_client().call("plugins.prevPreset", index=index, slot=slot, location=location)
 
+    @tools.read("Describe Plugin Parameters")
+    def plugin_describe_params(
+        index: Annotated[int, Field(description=_IndexDesc)],
+        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
+        limit: Annotated[int, Field(description="Parameters per page (1-512).")] = 128,
+        offset: Annotated[int, Field(description="0-based parameter index to start from.")] = 0,
+    ) -> dict[str, Any]:
+        """Read one page of a plugin's parameter descriptors: index, name, normalized value and display text.
+
+        The display text is the only physical-unit information FL's scripting API exposes, so this
+        sweep (paged; unnamed VST filler parameters are skipped) is the read half of the Batch 08
+        descriptor cache. Endpoint probing mutates and lives in `plugin_probe_param`.
+        """
+        return get_client().call("plugins.describeParams", index=index, slot=slot,
+                                 location=location, limit=limit, offset=offset)
+
+    @tools.write("Probe Plugin Parameter Endpoints", destructive=False, idempotent=True)
+    def plugin_probe_param(
+        index: Annotated[int, Field(description=_IndexDesc)],
+        param: Annotated[int, Field(description="0-based parameter index (see `plugin_param_count`).")],
+        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
+    ) -> dict[str, Any]:
+        """Read one parameter's display text at normalized 0, 0.5 and 1, then restore its original value.
+
+        Three bounded writes inside one call; the original value is restored before returning and
+        `restored` reports the display-string check. This is how a parameter's range and unit are
+        measured without assuming any mapping (FL exposes no unit metadata).
+        """
+        return get_client().call("plugins.probeParamEndpoints", index=index, param=param,
+                                 slot=slot, location=location)
+
+    @tools.read("List Plugin Preset Names")
+    def plugin_list_presets(
+        index: Annotated[int, Field(description=_IndexDesc)],
+        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
+        limit: Annotated[int, Field(description="Preset names per page (1-1024).")] = 256,
+        offset: Annotated[int, Field(description="0-based preset index to start from.")] = 0,
+    ) -> dict[str, Any]:
+        """Enumerate a loaded plugin's built-in preset names (previously unmapped `getName(.., FPN_Preset, i)`).
+
+        Plugins that refuse the query report per-preset error entries instead of failing the sweep.
+        Pair with `plugin_load_preset` to load one by name.
+        """
+        return get_client().call("plugins.presetNames", index=index, slot=slot,
+                                 location=location, limit=limit, offset=offset)
+
+    @tools.write("Load Plugin Preset by Name", destructive=True)
+    def plugin_load_preset(
+        index: Annotated[int, Field(description=_IndexDesc)],
+        name: Annotated[str, Field(description="Exact preset name from `plugin_list_presets` (case-insensitive).")],
+        anchor_name: Annotated[str, Field(description="Name of the preset the plugin is on RIGHT NOW (the wrap makes relative steps meaningless without a known anchor; a freshly loaded plugin sits on its init preset, usually 'Default').")] = "Default",
+        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
+    ) -> dict[str, Any]:
+        """Load a built-in preset by name via undo-checked navigation from a known anchor, overwriting current tweaks.
+
+        FL exposes no preset-index getter or setter, and preset stepping WRAPS (live-proven:
+        prev x count from an unknown position is a no-op). This enumerates the preset names,
+        anchors at `anchor_name` (a freshly loaded plugin sits on its init preset), takes the
+        shortest way around the wrap, saves a named undo checkpoint first and steps; `changed`
+        proves parameters actually moved. Verify the sound and restore with `project_undo` if
+        the preset is wrong. First contact with an unknown plugin's preset list can open
+        dialogs - use operator-present sessions there.
+        """
+        client = get_client()
+        from ..preset_nav import find_preset_index, plan_navigation, preset_changed
+
+        names = client.call("plugins.presetNames", index=index, slot=slot, location=location)
+        name_list = [n["name"] for n in names["names"]]
+        target = find_preset_index(name_list, name)
+        anchor = find_preset_index(name_list, anchor_name)
+        plan = plan_navigation(names["count"], target, anchor)
+        if not plan:
+            return {"preset_index": target, "preset_name": name, "anchor_index": anchor,
+                    "plan": plan, "changed": False,
+                    "note": "anchor name equals the target name; nothing to step - verify "
+                            "the plugin actually sits on that preset before trusting this"}
+        before = client.call("plugins.paramFingerprint", index=index, slot=slot, location=location)
+        client.call("project.saveUndo", name=f"before preset {name}")
+        steps = [client.call("plugins.stepPreset", index=index, slot=slot, location=location,
+                             direction=direction, times=times)
+                 for direction, times in plan]
+        # Preset changes land AFTER the stepping callback: the verification
+        # fingerprint MUST come from a fresh call, never from inside the step.
+        after = client.call("plugins.paramFingerprint", index=index, slot=slot, location=location)
+        changed = preset_changed(list(zip(range(len(before["values"])), before["values"])),
+                                 list(zip(range(len(after["values"])), after["values"])))
+        return {"preset_index": target, "preset_name": name, "anchor_index": anchor,
+                "plan": plan, "changed": changed, "steps": steps,
+                "fingerprint_params": before["count"],
+                "undo_note": "project_save_undo checkpoint recorded before stepping; "
+                             "project_undo restores the previous sound"}
+
+    @tools.write("Resolve Plugin Unit Target", destructive=False, idempotent=True)
+    def plugin_resolve_param_target(
+        index: Annotated[int, Field(description=_IndexDesc)],
+        param: Annotated[int, Field(description="0-based parameter index.")],
+        target: Annotated[str, Field(description='Display-unit target, e.g. "-6 dB", "2.5 kHz", "120 ms", "30%".')],
+        slot: Annotated[int, Field(description=_SlotDesc)] = -1,
+        location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
+    ) -> dict[str, Any]:
+        """Resolve a display-unit target to the normalized 0..1 value that produces it, restoring the parameter.
+
+        Runs the verified bisection against the plugin's own display string inside one bounded call,
+        then restores the original value; `value` is the normalized result for planning (for example
+        automation points via `automation_record_plugin_param`) and `verified` says the display matched.
+        """
+        return get_client().call("plugins.resolveParamTarget", index=index, param=param,
+                                 target=target, slot=slot, location=location)
+
     @tools.write("Load Plugin Preset by Index", destructive=True, idempotent=True)
     def plugin_set_preset(
         index: Annotated[int, Field(description=_IndexDesc)],

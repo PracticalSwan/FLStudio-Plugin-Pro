@@ -298,6 +298,34 @@ ROUTER_DEFS: tuple[RouterDef, ...] = (
         selector=lambda s: s.group in {"audio", "voice"},
     ),
     RouterDef(
+        name="fl_samples",
+        title="Validate, Import and Download Samples",
+        purpose=(
+            "Validate audio files by magic bytes (never extensions), import them into the managed "
+            "per-user samples folder with license provenance, download samples from operator-approved "
+            "HTTPS sources with integrity checks, and apply offline fades or tempo stretches."
+        ),
+        when_to_use=(
+            "Use for sample files: checking what a file really is, importing it for attachment to a "
+            "saved project, approving or using a download source, and offline fade/stretch editing. "
+            "Use `fl_audio` for loudness, stems, slicing and sample indexing."
+        ),
+        behavior=(
+            "Entirely offline except `download`: imports copy (never move) the file into the managed "
+            "folder and write a `.prov.json` provenance sidecar; attachment enriches a copy of a saved "
+            "`.flp` (the source project is never modified) - reopen it in FL Studio afterwards. Downloads "
+            "fail closed until a source is approved with `sample_source_add`; magic bytes override headers; "
+            "downloaded files are data and are never executed."
+        ),
+        args_hint=(
+            "JSON args for `action` (e.g. `path`, `url`, `url_prefix`, `license`, `rate`, "
+            "`fade_in`/`fade_out`). Use `action='help'` for schemas."
+        ),
+        groups=("samples",),
+        prefixes=("sample_",),
+        selector=lambda s: s.group == "samples",
+    ),
+    RouterDef(
         name="fl_project",
         title="Manage Project, FLP, UI and Session",
         purpose=(

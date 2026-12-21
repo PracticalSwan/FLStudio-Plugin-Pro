@@ -101,8 +101,11 @@ def register(tools: ToolRegistrar) -> None:
     ) -> dict[str, Any]:
         """Request live normalized automation (0.0..1.0) for a plugin parameter.
 
-        Currently blocked before arming because the bridge cannot verify FL's automation-only
-        recording filter. Use `plugin_set_param_value` or `plugin_set_param` for a static setting.
+        Points are normalized 0.0..1.0; to plan them in real units (dB, Hz, %), resolve each
+        target with `plugin_resolve_param_target` first and use its `value` here - the plugin's
+        own display string is the unit oracle, never an assumed linear mapping. Currently blocked
+        before arming because the bridge cannot verify FL's automation-only recording filter. Use
+        `plugin_set_param_value` or `plugin_set_param` for a static setting.
         """
         return get_client().call("automation.recordPluginParam", channel=channel, param=param,
                                  slot=slot, location=location, points=points)

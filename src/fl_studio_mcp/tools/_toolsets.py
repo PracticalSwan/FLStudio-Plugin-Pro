@@ -12,7 +12,7 @@ from mcp.server.mcpserver import MCPServer
 from ..action_journal import ActionJournal
 from . import (
     arrangement, audio, automation, channels, generators, meta, mixer, patterns,
-    piano_roll, playlist, plugins, project, transport, ui, voice,
+    piano_roll, playlist, plugins, project, samples, transport, ui, voice,
 )
 from ._compact import (
     COMPACT_ROUTER_NAMES,
@@ -41,11 +41,12 @@ GROUPS = (
     ("generators", "Scales, chords, melodies, basslines and drum patterns", generators),
     ("voice", "Microphone recording and audio-to-MIDI transcription", voice),
     ("audio", "Live loopback capture, 4-stem separation, offline remix FLPs, sample indexing, analysis and DnB workflows", audio),
+    ("samples", "Offline sample validation, managed import with provenance and approved-source downloads", samples),
 )
 
 PRESETS = {
-    "compact": "10 domain router tools + 4 discovery tools = 14 tools (~7k tokens, 90% smaller; default)",
-    "all": "Every supported flat tool group (255 individual typed tools)",
+    "compact": "11 domain router tools + 4 discovery tools = 15 tools (~7k tokens, 90% smaller; default)",
+    "all": "Every supported flat tool group (266 individual typed tools)",
     "unsupported": "Opt in to legacy placeholders for actions the public API cannot perform",
     "mix": "Playback, mixer and plugin controls, live listening, checkpoints and reference mastering",
     "core": "Bridge tools, transport and essential project operations",

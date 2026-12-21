@@ -56,7 +56,8 @@ SPOOF_META = {"roles": ["admin"], "identity": {"controller": "0:fake", "project"
 COMPACT_TOOLS = frozenset({
     "fl_transport", "fl_patterns", "fl_channels", "fl_mixer", "fl_plugins", "fl_piano_roll",
     "fl_playlist", "fl_compose", "fl_audio", "fl_project", "fl_ping", "fl_list_toolsets",
-    "fl_search_tools", "fl_enable_toolsets"})
+    "fl_search_tools", "fl_enable_toolsets", "fl_samples",
+})
 _TOOL_ARGUMENTS = frozenset({"action", "args", "query", "group", "include_params",
                              "limit", "enable", "disable"})
 _IDENTITY_LIKE = frozenset({"identity", "controller", "project", "project_id", "controller_id",
@@ -350,7 +351,7 @@ def test_transport_and_protocol_era_do_not_change_the_surface(app_env, http_serv
         return {t.name for t in (await client.list_tools()).tools}
 
     http_names = _session(url, TOKEN, http_script)
-    assert len(http_names) == 14
+    assert len(http_names) == 15
 
     async def stdio_names(mode):
         async with Client(build_app(), mode=mode) as client:

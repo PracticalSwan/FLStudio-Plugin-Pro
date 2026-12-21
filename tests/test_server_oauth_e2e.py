@@ -261,7 +261,7 @@ def test_sdk_client_full_oauth_flow(oauth_server, authority):
 
     tools, ping = anyio_run(scenario)
     names = {tool.name for tool in tools.tools}
-    assert len(tools.tools) == 14, sorted(names)
+    assert len(tools.tools) == 15, sorted(names)
     assert {"fl_ping", "fl_transport"} <= names
 
     # Bridge offline is the expected, truthful offline result: no error raised.
@@ -333,4 +333,4 @@ def test_two_independent_concurrent_clients(oauth_server):
 
     results = anyio_run(scenario)
     assert sorted(tag for tag, _ in results) == ["a", "b"]
-    assert all(count == 14 for _, count in results)
+    assert all(count == 15 for _, count in results)

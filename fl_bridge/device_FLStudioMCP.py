@@ -2473,6 +2473,201 @@ def h_plugins_show_editor(p):
     return {"ok": True}
 
 
+def h_plugins_describe_params(p):
+    """Read-only descriptor sweep: name, normalized value and display text per
+    parameter (paged). Endpoint probing mutates, so it is a separate write
+    action (plugins.probeParamEndpoints)."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    count = plugins.getParamCount(idx, slot, ug)
+    limit = max(1, min(int(p.get("limit", 128)), 512))
+    offset = max(0, int(p.get("offset", 0)))
+    params = []
+    unnamed = 0
+    for pid in range(offset, min(offset + limit, count)):
+        name = _safe(plugins.getParamName, pid, idx, slot, ug)
+        if not isinstance(name, str) or not name:
+            # VSTs expose up to 4240 slots, most of them empty ("" names).
+            unnamed += 1
+            continue
+        entry = {"idx": pid, "name": name}
+        try:
+            entry["value"] = plugins.getParamValue(pid, idx, slot, ug)
+        except Exception:
+            pass
+        try:
+            text = _param_value_string(pid, idx, slot, ug)
+            if isinstance(text, str) and text:
+                entry["display"] = text
+        except Exception:
+            pass
+        params.append(entry)
+    return {"count": count, "offset": offset, "params": params,
+            "unnamed_skipped": unnamed, "truncated": offset + limit < count}
+
+
+def h_plugins_probe_param_endpoints(p):
+    """Write action for ONE parameter: read the display text at normalized 0, 0.5
+    and 1 (three bounded writes), then restore the original value. The display
+    string is the only physical-unit oracle FL exposes, so this feeds the
+    offline descriptor cache without assuming any mapping."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    pid = int(p["param"])
+    count = plugins.getParamCount(idx, slot, ug)
+    if not 0 <= pid < count:
+        raise ValueError(f"param {pid} out of range (count {count})")
+    name = _safe(plugins.getParamName, pid, idx, slot, ug)
+    original = plugins.getParamValue(pid, idx, slot, ug)
+    display_unit = _param_display_unit(pid, idx, slot, ug)
+    original_display = None
+    try:
+        original_display = _param_value_string(pid, idx, slot, ug)
+    except Exception:
+        pass
+
+    def probe(v):
+        plugins.setParamValue(v, pid, idx, slot, 0, ug)
+        try:
+            text = _param_value_string(pid, idx, slot, ug)
+        except Exception:
+            text = None
+        # _param_amount yields the display unit's numeric amount (a float);
+        # _parse_amount also names the unit it recognized.
+        amount = _param_amount(text, "", display_unit) if text else None
+        parsed = _parse_amount(text) if text else None
+        return {"value": v, "display": text, "amount": amount,
+                "unit": parsed[1] if parsed is not None else None}
+
+    try:
+        endpoints = [probe(v) for v in (0.0, 0.5, 1.0)]
+    finally:
+        plugins.setParamValue(original, pid, idx, slot, 0, ug)
+    restored = None
+    try:
+        restored = _param_value_string(pid, idx, slot, ug)
+    except Exception:
+        pass
+    same = (restored == original_display)
+    if not same and restored is not None and original_display is not None:
+        got, want = _parse_amount(restored), _parse_amount(original_display)
+        same = (got is not None and want is not None
+                and got[1] == want[1] and _close_enough(got[0], want[0], got[1]))
+    return {"param": pid, "name": name if isinstance(name, str) else "",
+            "original": original, "original_display": original_display,
+            "endpoints": endpoints, "restored": bool(same),
+            "restore_note": "normalized restore dispatched in the same callback; "
+                            "mixer-slot value reads may lag one callback"}
+
+
+def h_plugins_preset_names(p):
+    """Enumerate preset names via plugins.getName(.., FPN_Preset, i): documented
+    (API 13, flag 6) but previously unmapped. Plugins that refuse the query
+    report per-preset error entries instead of failing the sweep."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    count = plugins.getPresetCount(idx, slot, ug)
+    limit = max(1, min(int(p.get("limit", 256)), 1024))
+    offset = max(0, int(p.get("offset", 0)))
+    flag = getattr(midi, "FPN_Preset", 6)
+    names = []
+    errors = []
+    for i in range(offset, min(offset + limit, count)):
+        try:
+            name = plugins.getName(idx, slot, flag, i, ug)
+        except Exception as exc:
+            errors.append({"index": i, "error": str(exc)})
+            continue
+        names.append({"index": i, "name": name if isinstance(name, str) else ""})
+    return {"count": count, "offset": offset, "names": names, "errors": errors,
+            "truncated": offset + limit < count}
+
+
+_FINGERPRINT_CAP = 128
+
+
+def h_plugins_param_fingerprint(p):
+    """Read-only parameter fingerprint (first _FINGERPRINT_CAP params, rounded).
+    Preset stepping applies after the callback, so the BEFORE fingerprint comes
+    from this action in one callback and the AFTER fingerprint from a second
+    call -- never compare across a step inside one callback."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    cap = min(plugins.getParamCount(idx, slot, ug), _FINGERPRINT_CAP)
+    return {"count": cap, "values": [round(plugins.getParamValue(i, idx, slot, ug), 4)
+                                     for i in range(cap)]}
+
+
+def h_plugins_step_preset(p):
+    """Relative preset stepping (next/prev x times, one callback). Whether a
+    preset actually loaded is NOT decided here: FL applies preset changes after
+    the callback, so the caller takes plugins.paramFingerprint in a fresh call
+    and compares with preset_changed."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    direction = p.get("direction")
+    if direction not in ("next", "prev"):
+        raise ValueError("direction must be 'next' or 'prev'")
+    times = int(p.get("times", 1))
+    if not 1 <= times <= 256:
+        raise ValueError("times must be 1..256 (all steps run in one callback)")
+    step = plugins.nextPreset if direction == "next" else plugins.prevPreset
+    for _ in range(times):
+        step(idx, slot, ug)
+    return {"ok": True, "direction": direction, "times": times}
+
+
+def h_plugins_resolve_param_target(p):
+    """Resolve a real-unit target string ("-6 dB", "2.5 kHz") to the normalized
+    0..1 value that produces it, leaving the parameter at its ORIGINAL value.
+    The bisection writes inside this callback are bounded (~40) and always
+    restored; the verified result feeds offline automation planning."""
+    target, error = _plugin_target(p)
+    if error:
+        return error
+    idx, slot, ug = target
+    pid = int(p["param"])
+    want = _parse_amount(p.get("target"))
+    if want is None or want[0] in (float("inf"), float("-inf")):
+        raise ValueError("target must be a number with an optional unit, e.g. '-6 dB', "
+                         "'2.5 kHz', '120 ms' or '30%%' (got %r)" % (p.get("target"),))
+    original = plugins.getParamValue(pid, idx, slot, ug)
+    display_unit = _param_display_unit(pid, idx, slot, ug)
+    shown = {}
+
+    def read(v):
+        plugins.setParamValue(v, pid, idx, slot, 0, ug)
+        text = _param_value_string(pid, idx, slot, ug)
+        shown[v] = text
+        return _param_amount(text, want[1], display_unit)
+
+    found = _bisect_control(read, want[0])
+    plugins.setParamValue(original, pid, idx, slot, 0, ug)
+    if found is None or (shown.get(0.0) == shown.get(1.0) and not _close_enough(found[1], *want)):
+        return {"ok": False,
+                "error": "parameter shows %r and %r at its ends, not a number in %r"
+                         % (shown.get(0.0), shown.get(1.0), want[1] or "any unit"),
+                "hint": "Stepped parameters cannot resolve unit targets; "
+                        "set exact normalized positions instead."}
+    value, reading, clamped = found
+    return {"value": value, "reading": reading, "target": p.get("target"),
+            "clamped": clamped, "verified": _close_enough(reading, *want),
+            "restored_to": original,
+            "restore_note": "normalized restore dispatched in the same callback; "
+                            "verify with plugins.getParam on the next call",
+            "range": [shown.get(0.0), shown.get(1.0)]}
+
+
 def h_plugins_list_mixer_track(p):
     tr = _mixer_track(p["track"])
     out = []
@@ -3632,6 +3827,12 @@ _HANDLERS = {
     "plugins.setPreset": h_plugins_set_preset,
     "plugins.showEditor": h_plugins_show_editor,
     "plugins.listMixerTrack": h_plugins_list_mixer_track,
+    "plugins.describeParams": h_plugins_describe_params,
+    "plugins.probeParamEndpoints": h_plugins_probe_param_endpoints,
+    "plugins.presetNames": h_plugins_preset_names,
+    "plugins.stepPreset": h_plugins_step_preset,
+    "plugins.paramFingerprint": h_plugins_param_fingerprint,
+    "plugins.resolveParamTarget": h_plugins_resolve_param_target,
     # playlist
     "playlist.trackCount": h_playlist_count,
     "playlist.selectTool": h_playlist_select_tool,
