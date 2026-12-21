@@ -10,7 +10,13 @@ through the piano roll of --channel (default: the first plugin channel, else
 0), and soft-deletes it again. FL can't delete patterns, so the empty pattern
 slot stays.
 
-Exit status: 0 when every check passed, 1 on a failure, 2 when FL isn't reachable.
+Verdicts: PASS (postcondition proven), FAIL (check failed or receipt
+uncertain), REFUSED (a designed refusal matched its precondition, e.g.
+version tools on an unsaved project), N/A (unsupported capability or
+unavailable fixture), UNTESTED (dispatched, well-formed reply, but no
+operation-specific postcondition was declared — never counted as PASS).
+
+Exit status: 0 unless a check FAILED, 1 on a failure, 2 when FL isn't reachable.
 """
 from __future__ import annotations
 
@@ -82,19 +88,26 @@ class Check:
         self.results.append((status, name, detail))
         print(f"{status:4}  {name:34} {detail}"[:160], flush=True)
 
-    async def expect(self, tool: str, check=None, /, label: str | None = None, **args: Any) -> dict:
-        """A PASS requires an explicit postcondition, not merely a nonempty receipt."""
+    async def expect(self, tool: str, check=None, /, label: str | None = None,
+                     refusals: dict[str, str] | None = None, **args: Any) -> dict:
+        """A PASS requires an explicit postcondition, not merely a nonempty receipt.
+
+        `refusals` maps designed-refusal `error` codes to a short reason: when the
+        tool refuses with one of them, the check records REFUSED instead of FAIL.
+        """
         data = await self.call(tool, **args)
         label = label or tool
         if "_error" in data:
             self.record(label, False, (data["_error"].splitlines() or ["Tool error"])[0])
+        elif data.get("ok") is False and refusals and data.get("error") in refusals:
+            self.record(label, True, "expected refusal: " + str(data.get("error")), "REFUSED")
         elif data.get("ok") is False:
             reason = str(data.get("error") or data.get("note") or data)
             self.record(label, False, reason, "N/A" if data.get("status") == "unsupported" else None)
         elif detail := incomplete_receipt(data, tool):
-            self.record(label, False, detail, "UNVERIFIED")
+            self.record(label, False, detail)
         elif check is None:
-            self.record(label, False, "No operation-specific postcondition", "UNVERIFIED")
+            self.record(label, False, "No postcondition declared", "UNTESTED")
         else:
             try:
                 verified = bool(check(data))
@@ -122,7 +135,10 @@ async def reads(c: Check) -> dict[str, dict]:
         skipped = tool.name.startswith(SKIP_PREFIXES) or tool.name in SKIP_READS
         if not (hints and hints.read_only_hint) or required or skipped:
             continue
-        seen[tool.name] = await c.expect(tool.name)
+        spec = READ_POSTCONDITIONS.get(tool.name)
+        kwargs = {"refusals": spec["refusals"]} if isinstance(spec, dict) else {}
+        seen[tool.name] = await c.expect(
+            tool.name, spec["check"] if isinstance(spec, dict) else spec, **kwargs)
     for name, args in [
         ("fl_search_tools", {"query": "volume", "limit": 5}),
         ("audio_list_loopback_devices", {}),
@@ -133,7 +149,10 @@ async def reads(c: Check) -> dict[str, dict]:
         ("mixer_fx_slots", {"track": 0}), ("plugin_list_mixer_track", {"track": 0}),
         ("playlist_track_info", {"track": 1}), ("pattern_find_by_name", {"name": "Pattern 1"}),
     ]:
-        seen[name] = await c.expect(name, **args)
+        spec = READ_POSTCONDITIONS.get(name)
+        kwargs = {"refusals": spec["refusals"]} if isinstance(spec, dict) else {}
+        seen[name] = await c.expect(
+            name, spec["check"] if isinstance(spec, dict) else spec, **{**args, **kwargs})
     if sys.platform == "darwin":
         from fl_studio_mcp.fl_windows import macos_accessibility_trusted
         from fl_studio_mcp.mac_audio_tap import coreaudio_tap_available
@@ -144,6 +163,55 @@ async def reads(c: Check) -> dict[str, dict]:
                  "" if coreaudio_tap_available() else "requires macOS 14.2+ and clang",
                  None if coreaudio_tap_available() else "N/A")
     return seen
+
+
+# Operation-specific postconditions for read-only tools: the tool's own payload
+# is the readback, so a predicate turns "answered ok" into evidence. A tool
+# absent from this map stays UNTESTED — dispatched with a well-formed reply but
+# no proven effect; it is never counted as PASS without a declared predicate.
+# `project_versions` carries designed refusals instead: version tools answer a
+# structured ok=False (with a hint) for unsaved/ambiguous projects, which is
+# correct behavior, not a failure.
+def _channels_sequential(channels: list) -> bool:
+    return bool(channels) and all(
+        x.get("index") == i and isinstance(x.get("volume"), (int, float))
+        for i, x in enumerate(channels))
+
+
+VERSION_REFUSALS = {
+    "unsaved_project": "run on a saved project or pass project_path",
+    "project_path_unverified": "the window title did not match a saved .flp",
+    "ambiguous_project": "several same-named .flp candidates",
+}
+
+READ_POSTCONDITIONS: dict[str, Any] = {
+    "fl_ping": lambda d: d.get("midi_bridge", {}).get("online") is True and "piano_roll" in d,
+    "transport_status": lambda d: (isinstance(d.get("bpm"), (int, float))
+                                   and 10 <= d["bpm"] <= 999
+                                   and d.get("loop_mode") in ("song", "pattern")
+                                   and d.get("quarters_per_bar", 0) >= 1),
+    "pattern_count": lambda d: d.get("last_index", 0) >= d.get("count", 0) >= 1,
+    "pattern_current": lambda d: (isinstance(d.get("index"), int) and d["index"] >= 1
+                                  and isinstance(d.get("name"), str)),
+    "channel_all": lambda d: _channels_sequential(d.get("channels") or []),
+    "mixer_count": lambda d: d.get("count", 0) >= 2,  # Master 0 plus the hidden "Current" track
+    "mixer_all_tracks": lambda d: any(t.get("index") == 0 for t in d.get("tracks") or []),
+    "project_metadata": lambda d: (10 <= d.get("tempo", 0) <= 999 and d.get("ppq", 0) > 0
+                                   and d.get("pattern_count", 0) >= 1
+                                   and d.get("selected_pattern", 0) >= 1),
+    "project_snapshot": lambda d: (d.get("metadata", {}).get("ppq", 0) > 0
+                                   and all(k in d for k in
+                                           ("transport", "patterns", "channels", "mixer_tracks"))),
+    "project_version": lambda d: isinstance(d.get("version"), str) and bool(d["version"]),
+    "project_load_status": lambda d: "last_project_load" in d,
+    "project_changed_flag": lambda d: (d.get("flag") in (0, 1, 2)
+                                       and isinstance(d.get("changed"), bool)),
+    "project_memory_get": lambda d: d.get("ok") is True and isinstance(d.get("memory"), dict),
+    "fl_search_tools": lambda d: d.get("total_matches", 0) >= 1,
+    "channel_get_step_sequence": lambda d: isinstance(d.get("steps"), list),
+    "project_versions": {"refusals": VERSION_REFUSALS,
+                         "check": lambda d: isinstance(d.get("versions"), list)},
+}
 
 
 # Read-only calls to v1.0 bridge handlers. Older FL builds answer a structured
@@ -198,10 +266,12 @@ async def mixing_roundtrip(c: Check) -> None:
             await c.expect("mix_checkpoint_restore", lambda d: not d.get("remaining"), name="scratch")
 
 
-async def restored(c: Check, tool: str, change: dict, restore: dict, verify=None) -> None:
-    """Apply `change`, check it with `verify` (an async read returning bool), then restore."""
+async def restored(c: Check, tool: str, change: dict, restore: dict, verify=None,
+                   restore_verify=None) -> None:
+    """Apply `change`, check it with `verify` (an async read returning bool), restore,
+    then read the original value back with `restore_verify` when given."""
     if verify is None:
-        c.record(tool, False, "No change postcondition; edit skipped", "UNVERIFIED")
+        c.record(tool, False, "No change postcondition; edit skipped", "UNTESTED")
         return
     data = await c.call(tool, **change)
     if "_error" in data or data.get("ok") is False or incomplete_receipt(data, tool):
@@ -214,7 +284,15 @@ async def restored(c: Check, tool: str, change: dict, restore: dict, verify=None
     if "_error" in back or back.get("ok") is False or incomplete_receipt(back, tool):
         c.record(tool, False, "Restore failed or uncertain")
         return
-    c.record(tool, False, "Change verified; restore lacks independent readback", "UNVERIFIED")
+    if restore_verify is None:
+        c.record(tool, False, "Change verified; restore not independently read back", "UNTESTED")
+        return
+    try:
+        ok = bool(await restore_verify())
+    except Exception as exc:
+        c.record(tool, False, f"Restore verification failed: {type(exc).__name__}: {exc}")
+    else:
+        c.record(tool, ok, "" if ok else "restore readback differs from the original value")
 
 
 async def writes(c: Check, seen: dict[str, dict]) -> None:
@@ -231,29 +309,45 @@ async def writes(c: Check, seen: dict[str, dict]) -> None:
     async def mixer(field):
         return (await c.call("mixer_track_info", track=1)).get(field)
 
+    async def playlist(field):
+        return (await c.call("playlist_track_info", track=1)).get(field)
+
+    async def eq_gain():
+        bands = (await c.call("mixer_get_eq", track=1)).get("bands") or []
+        return bands[0].get("gain") if bands else None
+
     await restored(c, "transport_set_tempo", {"bpm": 128.5}, {"bpm": bpm},
-                   lambda: _eq(c.call("transport_status"), "bpm", 128.5))
+                   lambda: _eq(c.call("transport_status"), "bpm", 128.5),
+                   lambda: _eq(c.call("transport_status"), "bpm", bpm))
     await restored(c, "transport_set_position", {"position": 2, "unit": "bars"},
                    {"position": 0, "unit": "bars"})
     await restored(c, "channel_set_volume", {"index": 0, "volume": 0.5},
-                   {"index": 0, "volume": ch["volume"]}, lambda: _near(channel("volume"), 0.5))
+                   {"index": 0, "volume": ch["volume"]}, lambda: _near(channel("volume"), 0.5),
+                   lambda: _near(channel("volume"), ch["volume"]))
     await restored(c, "channel_set_pan", {"index": 0, "pan": 0.3}, {"index": 0, "pan": ch["pan"]},
-                   lambda: _near(channel("pan"), 0.3))
+                   lambda: _near(channel("pan"), 0.3), lambda: _near(channel("pan"), ch["pan"]))
     await restored(c, "channel_set_pitch", {"index": 0, "semitones": 2},
                    {"index": 0, "semitones": ch["pitch_semitones"]})
     await restored(c, "channel_set_name", {"index": 0, "name": "fLMCP check"},
-                   {"index": 0, "name": ch["name"]}, lambda: _same(channel("name"), "fLMCP check"))
+                   {"index": 0, "name": ch["name"]}, lambda: _same(channel("name"), "fLMCP check"),
+                   lambda: _same(channel("name"), ch["name"]))
     await restored(c, "channel_set_color", {"index": 0, "color": "#FF8800"},
-                   {"index": 0, "color": ch["color"]}, lambda: _color_near(channel("color"), "#FF8800"))
+                   {"index": 0, "color": ch["color"]}, lambda: _color_near(channel("color"), "#FF8800"),
+                   lambda: _color_near(channel("color"), ch["color"]))
     await restored(c, "channel_mute", {"index": 0, "muted": not ch["is_muted"]},
-                   {"index": 0, "muted": ch["is_muted"]}, lambda: _same(channel("is_muted"), not ch["is_muted"]))
+                   {"index": 0, "muted": ch["is_muted"]}, lambda: _same(channel("is_muted"), not ch["is_muted"]),
+                   lambda: _same(channel("is_muted"), ch["is_muted"]))
+    # Solo checks stay UNTESTED by design: FL reads solo as derived on some rack
+    # layouts (a sole unmuted channel always reports soloed), so a readback
+    # would false-FAIL on single-channel scratch projects.
     await restored(c, "channel_solo", {"index": 0, "solo": not ch["is_solo"]},
                    {"index": 0, "solo": ch["is_solo"]})
     mutes = [x["is_muted"] for x in seen["channel_all"]["channels"]]
     now = [x["is_muted"] for x in (await c.call("channel_all"))["channels"]]
     c.record("channel_solo (mutes restored)", now == mutes, f"before {mutes}, after {now}")
     await restored(c, "channel_route_to_mixer", {"index": 0, "mixer_track": top},
-                   {"index": 0, "mixer_track": ch["fx_track"]}, lambda: _same(channel("fx_track"), top))
+                   {"index": 0, "mixer_track": ch["fx_track"]}, lambda: _same(channel("fx_track"), top),
+                   lambda: _same(channel("fx_track"), ch["fx_track"]))
     out_of_range = await c.call("channel_route_to_mixer", index=0, mixer_track=top + 1)
     c.record("mixer track range check", "_error" in out_of_range, json.dumps(out_of_range)[:100])
     if swing is not None:
@@ -265,15 +359,20 @@ async def writes(c: Check, seen: dict[str, dict]) -> None:
 
     # mixer_set_volume runs next and puts the fader back exactly.
     await restored(c, "mixer_set_volume_db", {"track": 1, "db": -6.0}, {"track": 1, "db": 0.0},
-                   lambda: _near(mixer("volume_db"), -6.0, 0.05))
+                   lambda: _near(mixer("volume_db"), -6.0, 0.05),
+                   lambda: _near(mixer("volume_db"), mx["volume_db"], 0.05))
     await restored(c, "mixer_set_volume", {"track": 1, "volume": 0.6},
-                   {"track": 1, "volume": mx["volume"]}, lambda: _near(mixer("volume"), 0.6))
-    await restored(c, "mixer_set_pan", {"track": 1, "pan": -0.4}, {"track": 1, "pan": mx["pan"]})
-    await restored(c, "mixer_set_name", {"track": 1, "name": "fLMCP check"}, {"track": 1, "name": mx["name"]})
+                   {"track": 1, "volume": mx["volume"]}, lambda: _near(mixer("volume"), 0.6),
+                   lambda: _near(mixer("volume"), mx["volume"]))
+    await restored(c, "mixer_set_pan", {"track": 1, "pan": -0.4}, {"track": 1, "pan": mx["pan"]},
+                   lambda: _near(mixer("pan"), -0.4), lambda: _near(mixer("pan"), mx["pan"]))
+    await restored(c, "mixer_set_name", {"track": 1, "name": "fLMCP check"}, {"track": 1, "name": mx["name"]},
+                   lambda: _same(mixer("name"), "fLMCP check"), lambda: _same(mixer("name"), mx["name"]))
     await restored(c, "mixer_set_color", {"track": 1, "color": "#3366FF"}, {"track": 1, "color": mx["color"]},
-                   lambda: _same(mixer("color"), "#3366FF"))
+                   lambda: _same(mixer("color"), "#3366FF"), lambda: _same(mixer("color"), mx["color"]))
     await restored(c, "mixer_mute", {"track": 1, "muted": not mx["is_muted"]}, {"track": 1, "muted": mx["is_muted"]},
-                   lambda: _same(mixer("is_muted"), not mx["is_muted"]))
+                   lambda: _same(mixer("is_muted"), not mx["is_muted"]),
+                   lambda: _same(mixer("is_muted"), mx["is_muted"]))
     await restored(c, "mixer_solo", {"track": 1, "solo": not mx["is_solo"]}, {"track": 1, "solo": mx["is_solo"]})
     await restored(c, "mixer_arm", {"track": 1, "armed": not mx["is_armed"]}, {"track": 1, "armed": mx["is_armed"]})
     await restored(c, "mixer_set_stereo_separation", {"track": 1, "separation": 0.5},
@@ -287,14 +386,19 @@ async def writes(c: Check, seen: dict[str, dict]) -> None:
     band = (seen["mixer_get_eq"].get("bands") or [None])[0]
     if band:
         await restored(c, "mixer_set_eq_band", {"track": 1, "band": 0, "gain": 0.7, "frequency": 0.2},
-                       {"track": 1, "band": 0, "gain": band["gain"], "frequency": band["frequency"]})
+                       {"track": 1, "band": 0, "gain": band["gain"], "frequency": band["frequency"]},
+                       lambda: _near(eq_gain(), 0.7), lambda: _near(eq_gain(), band["gain"]))
 
     await restored(c, "playlist_set_track_name", {"track": 1, "name": "fLMCP check"},
-                   {"track": 1, "name": pl["name"]})
+                   {"track": 1, "name": pl["name"]},
+                   lambda: _same(playlist("name"), "fLMCP check"),
+                   lambda: _same(playlist("name"), pl["name"]))
     await restored(c, "playlist_set_track_color", {"track": 1, "color": "#22AA44"},
                    {"track": 1, "color": pl["color"]})
     await restored(c, "playlist_mute_track", {"track": 1, "muted": not pl["is_muted"]},
-                   {"track": 1, "muted": pl["is_muted"]})
+                   {"track": 1, "muted": pl["is_muted"]},
+                   lambda: _same(playlist("is_muted"), not pl["is_muted"]),
+                   lambda: _same(playlist("is_muted"), pl["is_muted"]))
     await restored(c, "playlist_solo_track", {"track": 1, "solo": not pl["is_solo"]},
                    {"track": 1, "solo": pl["is_solo"]})
 
@@ -500,13 +604,16 @@ async def main(args: argparse.Namespace) -> int:
                            tool="pencil", label="playlist_select_tool (pencil)")
 
     counts = {s: sum(1 for r in c.results if r[0] == s)
-              for s in ("PASS", "FAIL", "N/A", "UNVERIFIED")}
-    print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['N/A']} not supported, "
-          f"{counts['UNVERIFIED']} unverified in {time.monotonic() - started:.0f} s")
+              for s in ("PASS", "FAIL", "REFUSED", "N/A", "UNTESTED")}
+    print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['REFUSED']} expected refusals, "
+          f"{counts['N/A']} not supported, {counts['UNTESTED']} untested "
+          f"in {time.monotonic() - started:.0f} s")
     for status, name, detail in c.results:
         if status == "FAIL":
             print(f"  FAIL {name}: {detail}")
-    return 1 if counts["FAIL"] or counts["N/A"] or counts["UNVERIFIED"] else 0
+    # REFUSED / N/A / UNTESTED are reported, not failed: a designed refusal, a
+    # capability gap or an undeclared postcondition is not a run failure.
+    return 1 if counts["FAIL"] else 0
 
 
 if __name__ == "__main__":

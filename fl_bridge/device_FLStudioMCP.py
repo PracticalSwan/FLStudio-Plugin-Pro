@@ -1277,22 +1277,36 @@ def h_channels_mute(p):
     return {"index": idx, "is_muted": channels.isChannelMuted(idx, True) == 1}
 
 
-_SOLO_MUTE_SNAPSHOT: dict[int, dict[int, bool]] = {}
+_SOLO_MUTE_SNAPSHOT: dict[int, dict[str, object]] = {}
 
 
 def h_channels_solo(p):
     idx = int(p["index"]); solo = p.get("solo")
-    # soloChannel has no value arg (toggle only), so honour an explicit desired
-    # state by toggling only when it differs from the current state.
+    # Use the global channel index for both the read and the write.
     is_solo = channels.isChannelSolo(idx, True) == 1
     want = (not is_solo) if solo is None else bool(solo)
+
+    def mute_state():
+        return tuple(bool(channels.isChannelMuted(i, True))
+                     for i in range(channels.channelCount(True)))
+
+    before = mute_state() if want != is_solo else None
     if want and not is_solo:
         # Snapshot every channel's pre-solo mute state keyed to the soloed
         # channel, so unsolo can restore exactly what the user had muted
-        # instead of unmuting everything (audit finding).
+        # instead of unmuting everything (audit finding). The rack length is
+        # stored with it: a channel deleted mid-solo shifts indices and a
+        # stale-index restore would mute the wrong channels (audit round 2).
         _SOLO_MUTE_SNAPSHOT.clear()
-        _SOLO_MUTE_SNAPSHOT[idx] = {i: bool(channels.isChannelMuted(i, True))
-                                    for i in range(channels.channelCount(True))}
+        _SOLO_MUTE_SNAPSHOT[idx] = {
+            "count": len(before),
+            "mutes": dict(enumerate(before)),
+            # Channel order is not stable across remote calls: a same-count
+            # reorder would mute the wrong channels on restore, so the names
+            # ride with the snapshot (best available identity; duplicate
+            # names restore conservatively to unmute-all).
+            "names": tuple(str(channels.getChannelName(i, True))
+                           for i in range(len(before)))}
         channels.soloChannel(idx, True)
     elif is_solo and not want and channels.isChannelSolo(idx, True) == 1:
         # FL 26.1.7: soloChannel() solos (mutes every other channel), but a
@@ -1302,12 +1316,29 @@ def h_channels_solo(p):
         # (solo A, then solo B) collapses to the latest snapshot: FL has one
         # solo slot, so that is the representable state.
         snapshot = _SOLO_MUTE_SNAPSHOT.pop(idx, {})
-        for i in range(channels.channelCount(True)):
+        count = channels.channelCount(True)
+        stale = (snapshot.get("count") != count
+                 or snapshot.get("names") != tuple(
+                     str(channels.getChannelName(i, True)) for i in range(count)))
+        mutes = {} if stale else snapshot["mutes"]
+        for i in range(count):
             channels.muteChannel(i, 0, True)
-        for i, muted in snapshot.items():
+        for i, muted in mutes.items():
             if muted and i != idx:
                 channels.muteChannel(i, 1, True)
-    return {"index": idx, "is_solo": channels.isChannelSolo(idx, True) == 1}
+    result = {"index": idx, "is_solo": channels.isChannelSolo(idx, True) == 1}
+    if result["is_solo"] != want:
+        if before is None or mute_state() != before:
+            raise RuntimeError("Solo request missed its target and rack state changed; inspect before retrying")
+        # Live FL 26.2.1 evidence: isChannelSolo reads as derived for the rack
+        # layout, so a sole unmuted channel always reports soloed and the
+        # unmute-restore pass cannot clear solo on a single-channel rack. Mark
+        # the missed state instead of acknowledging a mutation that did not
+        # land; the receipt classifier records it as a non-blocking rejection.
+        result["unchanged"] = True
+        result["note"] = ("requested solo state not reached; FL still reports "
+                          "the channel as soloed for this rack layout" if not want else "FL did not solo the channel")
+    return result
 
 
 def h_channels_set_name(p):

@@ -1352,3 +1352,31 @@ def test_interrupted_empty_migration_fence_requires_reviewed_marker_repair(tmp_p
         with pytest.raises(OSError):
             os.close(os.open(legacy, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     assert legacy.stat().st_ino == before.st_ino
+
+
+# ---------------------------------------------------------------------------
+# flp_transaction: bar conversion under a non-4/4 time signature
+# ---------------------------------------------------------------------------
+
+
+def test_clip_ops_convert_bars_at_custom_beats_per_bar(tmp_path):
+    """bars -> ticks conversion must follow the transaction's beats_per_bar
+    parameter, not a hard-coded 4/4 (audit P1: unusual time signatures)."""
+    proj = tmp_path / "Waltz.flp"
+    flp_builder.build_flp(
+        proj, ppq=96, title="Waltz", dry_run=False,
+        channels=[{"name": "Kick", "kind": "sampler", "mixer_track": 1}],
+        patterns=[{"index": 1, "name": "Drums",
+                   "notes": [{"channel": 0, "midi": 60, "start_bar": 0.0, "length_bars": 0.25}]}],
+        placements=[{"pattern": 1, "track": 1, "start_bar": 1, "length_bars": 1}],
+    )
+    mgr = FlpTransactionManager()
+    tx = mgr.begin(proj, beats_per_bar=3)["tx_id"]
+    mgr.queue(tx, "move_clip", track=1, position_bars=1, new_position_bars=3)
+    mgr.queue(tx, "trim_clip", track=1, position_bars=3, length_bars=2.5)
+    res = mgr.commit(tx, check_changed_fn=lambda: False, reopen_fn=None)
+    assert res["ok"], res
+    clips = flp_parser.inspect_flp(proj)["arrangements"][0]["clips"]
+    # ticks_per_bar = 96 * 3 = 288: bar 3 -> 576, 2.5 bars -> 720
+    # (a 4/4 regression would produce 768 / 960).
+    assert [(c["position_ticks"], c["length_ticks"]) for c in clips] == [(576, 720)]

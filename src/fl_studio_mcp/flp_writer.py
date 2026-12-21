@@ -429,13 +429,24 @@ def arrange_flp(
     drop_event_indices: set[int] = set()
     removed_markers_count = 0
     if remove_marker_names or remove_marker_positions:
+        missing_names = remove_marker_names.copy()
+        missing_positions = remove_marker_positions.copy()
         cursor_arr = None if any(k == 99 for k, _, _ in events) else 0
+        # Mirror the parser's scoping: ev 65 selects a pattern context and its
+        # ev 148 markers are pattern-local (cleared by ev 99/233/236), so a
+        # name-targeted removal must never drop them (audit round 2 finding).
+        cursor_pat = None
         i = 0
         while i < len(events):
             key, payload, _raw = events[i]
             if key == 99:
                 cursor_arr = int.from_bytes(payload, "little")
-            elif cursor_arr == arrangement_index and key == 148:
+                cursor_pat = None
+            elif key == 65:
+                cursor_pat = int.from_bytes(payload, "little")
+            elif key in (233, 236):
+                cursor_pat = None
+            elif cursor_pat is None and cursor_arr == arrangement_index and key == 148:
                 # Marker run: ev 148 (position) + optional 33/34 + ev 205 (name).
                 run_end = i + 1
                 name = None
@@ -447,10 +458,17 @@ def arrange_flp(
                 if (name is not None and name in remove_marker_names) \
                         or position in remove_marker_positions:
                     drop_event_indices.update(range(i, run_end))
+                    if name is not None:
+                        missing_names.discard(name)
+                    missing_positions.discard(position)
                     removed_markers_count += 1
                 i = run_end
                 continue
             i += 1
+        if missing_names or missing_positions:
+            wanted = ", ".join(sorted(missing_names) + [str(p) for p in sorted(missing_positions)])
+            raise ValueError(f"Unmatched markers in arrangement {arrangement_index}: "
+                             f"{wanted}; nothing was removed")
     norm_track_names: dict[int, str] = {}
     for k, v in (track_names or {}).items():
         t_idx = int(k)
@@ -605,9 +623,12 @@ def arrange_flp(
         "cloned_existing_clip_template": used_template,
         "replace_clips": replace_clips,
         "clips_before": len(arr_before["clips"]) if arr_before else 0,
-        "clips_edited": len(resolved_edits) if resolved_edits is not None else 0,
+        # ops applied, not the surviving-clip set; the edited set is counted in
+        # clips_added_count-style structural diffs, not here (audit round 2)
+        "clips_edited": len(clip_edits or []),
         "markers_removed": removed_markers_count,
-        "clips_added": len(expanded_clips),
+        "clips_added": (len(expanded_clips)
+                        - (len(resolved_edits) if resolved_edits is not None else 0)),
         "clips_after": len(arr_after["clips"]) if arr_after else 0,
         "markers_added": len(expanded_markers),
         "markers_after": len(arr_after["markers"]) if arr_after else 0,

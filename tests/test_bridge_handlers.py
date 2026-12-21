@@ -776,6 +776,92 @@ def test_channel_unsolo_unmutes_every_channel(monkeypatch):
     assert muted == {0: 0, 1: 0, 2: 0}
 
 
+def test_channel_unsolo_single_channel_rack_marks_unchanged(monkeypatch):
+    # Live FL 26.2.1 evidence: with a single channel, isChannelSolo reads as
+    # derived — the sole unmuted channel always reports soloed — so the
+    # unmute-restore pass cannot clear solo. The handler must mark the missed
+    # requested state ("unchanged") instead of returning a bare state echo,
+    # which the receipt classifier would record as an acknowledged mutation.
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda *a: 1)
+    monkeypatch.setattr(bridge.channels, "isChannelMuted", lambda i, *a: 0)
+    monkeypatch.setattr(bridge.channels, "isChannelSolo", lambda i, *a: 1)
+    mutes = []
+    monkeypatch.setattr(bridge.channels, "muteChannel",
+                        lambda i, value, use_global=False: mutes.append((i, value)))
+    bridge._SOLO_MUTE_SNAPSHOT.clear()
+    r = bridge._HANDLERS["channels.solo"]({"index": 0, "solo": False})
+    assert r["is_solo"] is True
+    assert r["unchanged"] is True
+    assert "soloed" in r["note"]
+    assert mutes == [(0, 0)]  # the unsolo pass still ran before the honest miss
+
+
+def test_channel_unsolo_skips_stale_snapshot_after_rack_change(monkeypatch):
+    """A channel deleted mid-solo shifts rack indices; restoring by the stale
+    snapshot would mute whatever now sits at those indices. A count mismatch
+    must skip the index-based restore (audit round 2 advisory guard)."""
+    rack = {"count": 3, "muted": [False, True, False]}
+
+    def mute(i, value=-1, use_global=False):
+        if value == 0:
+            rack["muted"][i] = False
+        elif value == 1:
+            rack["muted"][i] = True
+
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda *a: rack["count"])
+    monkeypatch.setattr(bridge.channels, "isChannelMuted",
+                        lambda i, *a: rack["muted"][i])
+    monkeypatch.setattr(bridge.channels, "isChannelSolo",
+                        lambda i, *a: int(not rack["muted"][i]
+                                          and all(rack["muted"][j]
+                                                  for j in range(rack["count"]) if j != i)))
+    monkeypatch.setattr(bridge.channels, "soloChannel",
+                        lambda index, use_global=False: None)
+    monkeypatch.setattr(bridge.channels, "muteChannel", mute)
+
+    bridge._execute("channels.solo", {"index": 0, "solo": True})
+    assert rack["muted"] == [False, True, False]  # FL's solo mutes the others
+    rack["count"] = 2            # channel 2 was deleted while the solo was armed
+    rack["muted"] = [False, True]  # channel 1's pre-solo mute survives the deletion
+    bridge._execute("channels.solo", {"index": 0, "solo": False})
+    assert rack["muted"] == [False, False]  # unmute-all only; no stale-index mute
+
+
+def test_channel_unsolo_skips_reordered_rack_same_count(monkeypatch):
+    """A same-count reorder also invalidates the index-keyed restore: matching
+    counts alone would mute whatever now sits at the stale indices, so the
+    snapshot rides with channel names too. The user's Snare is muted before
+    the solo, so a stale restore would re-mute the wrong channel."""
+    rack = {"count": 3, "muted": [False, True, False], "names": ["Kick", "Snare", "Hat"]}
+
+    def mute(i, value=-1, use_global=False):
+        if value == 0:
+            rack["muted"][i] = False
+        elif value == 1:
+            rack["muted"][i] = True
+
+    def solo(index, use_global=False):
+        rack["muted"] = [i != index for i in range(rack["count"])]
+
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda *a: rack["count"])
+    monkeypatch.setattr(bridge.channels, "getChannelName",
+                        lambda i, use_global=True: rack["names"][i])
+    monkeypatch.setattr(bridge.channels, "isChannelMuted",
+                        lambda i, *a: rack["muted"][i])
+    monkeypatch.setattr(bridge.channels, "isChannelSolo",
+                        lambda i, *a: int(not rack["muted"][i]
+                                          and all(rack["muted"][j]
+                                                  for j in range(rack["count"]) if j != i)))
+    monkeypatch.setattr(bridge.channels, "soloChannel", solo)
+    monkeypatch.setattr(bridge.channels, "muteChannel", mute)
+
+    bridge._execute("channels.solo", {"index": 0, "solo": True})
+    assert rack["muted"] == [False, True, True]
+    rack["names"] = ["Snare", "Kick", "Hat"]  # reordered mid-solo, count unchanged
+    bridge._execute("channels.solo", {"index": 0, "solo": False})
+    assert rack["muted"] == [False, False, False]  # unmute-all only; no stale-index mute
+
+
 def test_mixer_set_slot_sets_mix_and_switch(monkeypatch):
     monkeypatch.setattr(bridge.plugins, "isValid", lambda *a: True)
     monkeypatch.setattr(bridge.mixer, "getTrackPluginId", lambda tr, slot: 1000 * tr + slot * 100)
@@ -1913,23 +1999,27 @@ def test_solo_unsolo_restores_only_pre_solo_mutes(monkeypatch):
     """Audit finding: unsolo unmuted EVERY channel, destroying the user's mute
     state. Solo must snapshot the pre-solo mute flags and unsolo must restore
     exactly those channels."""
-    state = {"solo": [False] * 4, "muted": [False, True, True, False]}
-    monkeypatch.setattr(bridge.channels, "channelCount", lambda filtered=True: 4)
-    monkeypatch.setattr(bridge.channels, "isChannelSolo",
-                        lambda index, use_global=False: state["solo"][index])
-    monkeypatch.setattr(bridge.channels, "isChannelMuted",
-                        lambda index, use_global=False: state["muted"][index])
-    monkeypatch.setattr(bridge.channels, "soloChannel",
-                        lambda index, use_global=False: state["solo"].__setitem__(index, True))
+    state = {"muted": [False, True, True, False]}
+
+    def solo(index, use_global=False):
+        assert use_global is True
+        state["muted"] = [i != index for i in range(4)]
+
+    def is_solo(index, use_global=False):
+        return not state["muted"][index] and state["muted"].count(False) == 1
 
     def mute(index, value, use_global=True):
         state["muted"][index] = bool(value)
 
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda filtered=True: 4)
+    monkeypatch.setattr(bridge.channels, "isChannelSolo", is_solo)
+    monkeypatch.setattr(bridge.channels, "isChannelMuted",
+                        lambda index, use_global=False: state["muted"][index])
+    monkeypatch.setattr(bridge.channels, "soloChannel", solo)
     monkeypatch.setattr(bridge.channels, "muteChannel", mute)
-    bridge._execute("channels.solo", {"index": 0, "solo": True})
-    # FL's solo mutes the other channels right after the snapshot.
-    state["muted"] = [False, True, True, True]
-    bridge._execute("channels.solo", {"index": 0, "solo": False})
+    assert bridge._execute("channels.solo", {"index": 0, "solo": True})["is_solo"]
+    assert state["muted"] == [False, True, True, True]
+    assert not bridge._execute("channels.solo", {"index": 0, "solo": False})["is_solo"]
     assert state["muted"] == [False, True, True, False], state
 
 
@@ -1982,3 +2072,16 @@ def test_add_marker_client_rejects_type_errors_before_dispatch(monkeypatch):
     assert _mutation_input_error("playlist.addMarker", {})
     assert _mutation_input_error("playlist.addMarker",
                                  {"position_bars": 2, "beats_per_bar": 3}) is None
+
+
+def test_missed_solo_with_changed_mutes_is_uncertain(monkeypatch):
+    muted = [False, False]
+    monkeypatch.setattr(bridge, "_SOLO_MUTE_SNAPSHOT", {})
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda *a: 2)
+    monkeypatch.setattr(bridge.channels, "isChannelMuted", lambda i, *a: muted[i])
+    monkeypatch.setattr(bridge.channels, "isChannelSolo", lambda *a: 0)
+    monkeypatch.setattr(bridge.channels, "soloChannel", lambda *a: muted.__setitem__(1, True))
+    response = bridge._action_response({"action": "channels.solo", "params": {"index": 0, "solo": True}})
+    assert muted == [False, True]
+    assert response["status"] == "unknown"
+    assert "rack state changed" in response["error"]

@@ -28,7 +28,6 @@ import datetime as _dt
 import hashlib
 import json
 import logging
-import math
 import os
 import re
 import stat
@@ -573,7 +572,7 @@ def _validate_automation_op(payload: dict[str, Any], *, beats_per_bar: float = 4
     start_bar = payload.get("start_bar")
     if start_bar is not None:
         if isinstance(start_bar, bool) or not isinstance(start_bar, (int, float)) \
-                or not math.isfinite(start_bar) or start_bar < 1.0:
+                or not 1 <= start_bar <= 0x100000000:
             raise ValueError(f"{op}: 'start_bar' must be a number >= 1 (1-based)")
         if track is None:
             raise ValueError(f"{op}: 'start_bar' needs a Playlist 'track'")
@@ -630,16 +629,19 @@ def _validate_op(op: str, payload: dict[str, Any], *, beats_per_bar: float = 4.0
         if isinstance(track, bool) or not isinstance(track, int) or track < 1:
             raise ValueError(f"{op}: 'track' must be an integer >= 1 (1-based)")
         bar = payload.get("position_bars")
-        if isinstance(bar, bool) or not isinstance(bar, (int, float)) or not bar >= 1.0:
-            raise ValueError(f"{op}: 'position_bars' must be a number >= 1.0 (1-based)")
+        if isinstance(bar, bool) or not isinstance(bar, (int, float)) \
+                or not 1 <= bar <= 0x100000000:
+            raise ValueError(f"{op}: 'position_bars' must be a finite number >= 1.0 (1-based)")
         if op in ("move_clip", "duplicate_clip"):
             new_bar = payload.get("new_position_bars")
-            if isinstance(new_bar, bool) or not isinstance(new_bar, (int, float)) or not new_bar >= 1.0:
-                raise ValueError(f"{op}: 'new_position_bars' must be a number >= 1.0 (1-based)")
+            if isinstance(new_bar, bool) or not isinstance(new_bar, (int, float)) \
+                    or not 1 <= new_bar <= 0x100000000:
+                raise ValueError(f"{op}: 'new_position_bars' must be a finite number >= 1.0 (1-based)")
         if op == "trim_clip":
             length = payload.get("length_bars")
-            if isinstance(length, bool) or not isinstance(length, (int, float)) or not length > 0.0:
-                raise ValueError(f"{op}: 'length_bars' must be a positive number")
+            if isinstance(length, bool) or not isinstance(length, (int, float)) \
+                    or not 0 < length <= 0x100000000:
+                raise ValueError(f"{op}: 'length_bars' must be a finite positive number")
         return payload
     if op == "delete_marker":
         name = payload.get("name")
@@ -726,7 +728,15 @@ def _compile_kwargs(ops: list[dict[str, Any]], *, base_channel_count: int = 0, p
                 edit["new_position_ticks"] = round(
                     (float(data["new_position_bars"]) - 1.0) * ticks_per_bar)
             if "length_bars" in data:
-                edit["length_ticks"] = round(float(data["length_bars"]) * ticks_per_bar)
+                ticks = round(float(data["length_bars"]) * ticks_per_bar)
+                if ticks < 1:
+                    raise ValueError(
+                        f"{op}: length_bars {data['length_bars']} is below one tick "
+                        f"({ticks_per_bar:g} ticks per bar); use a larger length")
+                edit["length_ticks"] = ticks
+            for tick_field in ("position_ticks", "new_position_ticks", "length_ticks"):
+                if edit.get(tick_field, 0) > 0xFFFFFFFF:
+                    raise ValueError(f"{op}: {tick_field} exceeds the 32-bit FLP tick range")
             kw["clip_edits"].append((op, edit))
         elif op == "delete_marker":
             kw["remove_markers"].append({"name": data["name"]})
@@ -1104,7 +1114,7 @@ class FlpTransactionManager:
         if not p.is_file():
             raise ValueError(f"Project file not found: {p}")
         if (isinstance(beats_per_bar, bool) or not isinstance(beats_per_bar, (int, float))
-                or not math.isfinite(beats_per_bar) or not 0.25 <= float(beats_per_bar) <= 32.0):
+                or not 0.25 <= beats_per_bar <= 32.0):
             raise ValueError("beats_per_bar must be between 0.25 and 32")
         st = p.stat()
         if st.st_size > flp_parser._MAX_BYTES:

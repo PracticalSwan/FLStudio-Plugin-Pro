@@ -14,9 +14,10 @@ are only ever copied to temp (the originals stay read-only). Pinned here:
 - the offline undo cap (pending transaction limit)
 - sample dependency auditing offline
 
-Two tests are `xfail(strict=True)`: they encode audit findings that the current
-source does not satisfy yet. They must be flipped to hard assertions when the
-coordinator fixes the engine.
+The two strict-xfail audit findings recorded when this file was created (declared
+channel-count shrink; silent duplicate-pattern drop) were promoted to hard
+assertions in Batch 07 (`test_noop_enrich_preserves_declared_channel_count`,
+`test_build_enrich_refuses_duplicate_pattern_index`).
 """
 from __future__ import annotations
 
@@ -673,3 +674,116 @@ def test_delete_marker_by_name(tmp_path):
         src, [("delete_marker", {"name": "Drop"})])
     assert clips == [(1, 0, 1, 768), (2, 1536, 2, 1536)]
     assert [m.get("name") for m in markers if m.get("name")] == []
+
+
+def test_remove_markers_skip_pattern_context_names(tmp_path):
+    """A name-targeted delete_marker must not drop a same-named PATTERN-local
+    marker (ev 65 pattern context inside the arrangement block) -- audit round 2
+    found the drop scan tracked only the arrangement cursor."""
+    src = _two_clip_project(tmp_path)
+    data = src.read_bytes()
+    events = list(flp_parser._iter_raw_events(memoryview(data[22:])))
+    inject = (flp_writer._encode_event(65, 9)
+              + flp_writer._encode_event(148, 768)
+              + flp_writer._encode_event(205, flp_writer._encode_string("Drop", True)))
+    first_clip = next(i for i, (k, _p, _r) in enumerate(events) if k == 233)
+    raws = (b"".join(bytes(r) for _k, _p, r in events[:first_clip]) + inject
+            + b"".join(bytes(r) for _k, _p, r in events[first_clip:]))
+    src.write_bytes(data[:18] + len(raws).to_bytes(4, "little") + raws)
+
+    parsed = flp_parser.inspect_flp(src)
+    assert parsed["ok"], parsed
+    pat9 = next(p for p in parsed["patterns"] if p["index"] == 9)
+    assert [m.get("name") for m in pat9.get("markers", [])] == ["Drop"]
+
+    _tx_commit_clips(flp_transaction.FlpTransactionManager(),
+                     src, [("delete_marker", {"name": "Drop"})])
+    after = flp_parser.inspect_flp(src)
+    arr = after["arrangements"][0]
+    assert [m.get("name") for m in arr.get("markers", []) if m.get("name")] == []
+    pat9 = next(p for p in after["patterns"] if p["index"] == 9)
+    assert [m.get("name") for m in pat9.get("markers", [])] == ["Drop"]
+
+
+def test_delete_marker_unmatched_name_names_the_marker(tmp_path):
+    """An unmatched delete_marker must refuse the commit naming the missing
+    marker, not the generic 'provide at least one ...' guard message."""
+    src = _two_clip_project(tmp_path)
+    mgr = flp_transaction.FlpTransactionManager()
+    tx = mgr.begin(src, label="unmatched marker")["tx_id"]
+    mgr.queue(tx, "delete_marker", name="NoSuchMarker")
+    with pytest.raises(ValueError, match="NoSuchMarker"):
+        mgr.commit(tx, check_changed_fn=lambda: False, reopen_fn=None)
+    # The refused commit left the project untouched.
+    assert flp_parser.inspect_flp(src)["arrangements"][0]["markers"]
+
+
+@pytest.mark.parametrize("field", ["position_bars", "new_position_bars", "length_bars"])
+@pytest.mark.parametrize("value", [10**400, 1e308, 100_000_000])
+def test_clip_tick_overflow(field, value):
+    op = "trim_clip" if field == "length_bars" else "move_clip"
+    payload = {"track": 1, "position_bars": 1}
+    if op == "move_clip":
+        payload["new_position_bars"] = 2
+    payload[field] = value
+    with pytest.raises(ValueError, match="finite|32-bit"):
+        clean = flp_transaction._validate_op(op, payload)
+        flp_transaction._compile_kwargs([{"op": op, "payload": clean}])
+
+
+@pytest.mark.parametrize("mode", ["compact", "all"])
+def test_mcp_clip_preview(tmp_path, monkeypatch, mode):
+    import json
+
+    from anyio import run
+    from mcp.client import Client
+
+    from fl_studio_mcp.server import build_app
+
+    monkeypatch.setenv("FLMCP_TOOLSETS", mode)
+    project = _two_clip_project(tmp_path)
+    original = project.read_bytes()
+    ops = [
+        ("move_clip", dict(track=1, position_bars=1, new_position_bars=3)),
+        ("duplicate_clip", dict(track=1, position_bars=3, new_position_bars=9)),
+        ("trim_clip", dict(track=1, position_bars=9, length_bars=1)),
+        ("delete_clip", dict(track=2, position_bars=5)),
+        ("delete_marker", dict(name="Drop")),
+    ]
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            async def call(name, **args):
+                if mode == "compact":
+                    response = await client.call_tool("fl_project", {"action": "tx_" + name, "args": args})
+                else:
+                    response = await client.call_tool("project_tx_" + name, args)
+                assert not response.is_error, response.content
+                data = json.loads(response.content[0].text)
+                assert data["ok"], data
+                return data
+
+            tx = (await call("begin", project_path=str(project)))["tx_id"]
+            try:
+                for op, payload in ops:
+                    await call("queue", tx_id=tx, op=op, payload=payload)
+                preview = await call("preview", tx_id=tx)
+                assert preview["verified"] and not preview["base_changed_on_disk"]
+                assert preview["ops"] == [op for op, _ in ops]
+            finally:
+                await call("abort", tx_id=tx)
+
+    run(exercise)
+    assert project.read_bytes() == original
+
+
+def test_mixed_marker_deletion_refuses_partial_commit(tmp_path):
+    project = _two_clip_project(tmp_path)
+    original = project.read_bytes()
+    manager = flp_transaction.FlpTransactionManager()
+    tx = manager.begin(project)["tx_id"]
+    for name in ("Drop", "Missing"):
+        manager.queue(tx, "delete_marker", name=name)
+    with pytest.raises(ValueError, match="Missing"):
+        manager.commit(tx, check_changed_fn=lambda: False, reopen_fn=None)
+    assert project.read_bytes() == original

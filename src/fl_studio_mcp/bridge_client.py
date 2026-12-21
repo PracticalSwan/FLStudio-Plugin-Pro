@@ -446,21 +446,6 @@ def _mutation_input_error(action, p):
         if type(beats) not in (int, float) or isinstance(beats, bool) \
                 or beats != beats or not 0.5 <= beats <= 32 or beats == float("inf"):
             return "Expected quarter-notes per bar between 0.5 and 32"
-    if action in ("channels.solo", "channels.mute"):
-        # A raw/batch solo/mute without its index dies on KeyError inside the
-        # controller and wedges the mutation path (audit advisory).
-        index = p.get("index")
-        if type(index) is not int or isinstance(index, bool) or index < 0:
-            return "Expected a nonnegative integer channel index"
-    if action == "playlist.addMarker":
-        position = p.get("position_bars")
-        if type(position) not in (int, float) or isinstance(position, bool) \
-                or position != position or position < 0 or position == float("inf"):
-            return "Expected a finite nonnegative position in bars"
-        beats = p.get("beats_per_bar", 4)
-        if type(beats) not in (int, float) or isinstance(beats, bool) \
-                or beats != beats or not 0.5 <= beats <= 32 or beats == float("inf"):
-            return "Expected quarter-notes per bar between 0.5 and 32"
     if action == "playlist.deleteSelectedClip":
         # Range validation before dispatch: the handler refuses empty ranges,
         # but raw/batch callers get the same guarantee client-side (audit).

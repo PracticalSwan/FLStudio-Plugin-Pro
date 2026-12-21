@@ -713,3 +713,18 @@ def test_write_fsc_syncs_the_score_before_replacing_the_target(tmp_path, monkeyp
     assert events == [("fsync", [res["bytes"]]), ("replace", out)]
     assert out.stat().st_size == res["bytes"] and list(tmp_path.iterdir()) == [out]
     assert [n["midi"] for n in fsc_scores.read_fsc(out)["notes"]] == [60, 64]
+
+
+def test_section_explicit_repeat_uses_native_pattern_span(tmp_path):
+    path = tmp_path / "repeat.flp"
+    flp_builder.build_flp(
+        path, ppq=96, dry_run=False,
+        patterns=[{"index": 1, "notes": [
+            {"channel": 0, "midi": 60, "position_ticks": 0, "length_ticks": 768},
+            {"channel": 0, "midi": 67, "start_bar": 2, "length_bars": 2}]}],
+        sections=[{"name": "Verse", "bars": 10, "patterns": [
+            {"pattern": 1, "track": 1, "length_bars": 8}]}],
+    )
+    clips = flp_parser.inspect_flp(path)["arrangements"][0]["clips"]
+    assert [(c["position_ticks"], c["length_ticks"]) for c in clips] == [
+        (0, 1536), (1536, 1536), (3072, 768)]

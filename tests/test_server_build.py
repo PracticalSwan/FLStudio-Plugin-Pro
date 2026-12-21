@@ -857,3 +857,33 @@ def test_unknown_tool_arguments_are_rejected_with_valid_list():
             assert not good.is_error
 
     run(exercise)
+
+
+def test_project_tx_queue_schema_advertises_batch07_clip_ops():
+    """The Batch 07 per-clip/marker ops must pass MCP schema validation at
+    project_tx_queue — a Literal that lags the engine makes the headline ops
+    unreachable for every client (audit round 2, HIGH finding)."""
+    from anyio import run
+    from mcp.client import Client
+
+    new_ops = ("delete_clip", "move_clip", "duplicate_clip", "trim_clip", "delete_marker")
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            listed = await client.list_tools()
+            schema = next(t for t in listed.tools if t.name == "project_tx_queue")
+            enum = schema.input_schema["properties"]["op"]["enum"]
+            for op in new_ops:
+                assert op in enum, op
+            # A queued new op must clear schema validation and reach the tx
+            # layer, which refuses the unknown tx id as a business error
+            # (a schema rejection would say "validation error").
+            bad = await client.call_tool(
+                "project_tx_queue",
+                {"tx_id": "audit-no-such-tx", "op": "delete_clip",
+                 "payload": {"track": 1, "position_bars": 1}})
+            text = bad.content[0].text
+            assert "validation error" not in text
+            assert "audit-no-such-tx" in text
+
+    run(exercise)

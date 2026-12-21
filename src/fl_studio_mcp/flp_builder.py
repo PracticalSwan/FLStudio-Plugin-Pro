@@ -302,6 +302,25 @@ def _encode_channel_events(
     return b"".join(chunks)
 
 
+def _note_ticks(n: dict[str, Any], ticks_per_bar: float) -> tuple[int, int]:
+    if "position_ticks" in n:
+        pos = int(n["position_ticks"])
+    else:
+        # 0-based start_bar inside a pattern (matching Piano Roll convention).
+        bar_val = float(n.get("start_bar", n.get("time_bars", 0.0)))
+        if not math.isfinite(bar_val) or bar_val < 0:
+            raise ValueError(f"Invalid note start_bar {bar_val!r}")
+        pos = int(round(bar_val * ticks_per_bar))
+    if "length_ticks" in n:
+        length = int(n["length_ticks"])
+    else:
+        dur_bars = float(n.get("length_bars", n.get("duration_bars", 0.25)))
+        if not math.isfinite(dur_bars) or dur_bars < 0:
+            raise ValueError(f"Invalid note length_bars {dur_bars!r}")
+        length = int(round(dur_bars * ticks_per_bar))
+    return pos, length
+
+
 def _encode_pattern_events(
     pat_spec: dict[str, Any],
     *,
@@ -330,21 +349,7 @@ def _encode_pattern_events(
             midi = n.get("midi")
             if not isinstance(midi, (int, float)) or isinstance(midi, bool) or not math.isfinite(midi):
                 raise ValueError(f"Pattern {index} note needs a numeric `midi` 0..127, got {midi!r}")
-            if "position_ticks" in n:
-                pos = int(n["position_ticks"])
-            else:
-                # 0-based start_bar inside a pattern (matching Piano Roll convention).
-                bar_val = float(n.get("start_bar", n.get("time_bars", 0.0)))
-                if not math.isfinite(bar_val) or bar_val < 0:
-                    raise ValueError(f"Invalid note start_bar {bar_val!r}")
-                pos = int(round(bar_val * ticks_per_bar))
-            if "length_ticks" in n:
-                length = int(n["length_ticks"])
-            else:
-                dur_bars = float(n.get("length_bars", n.get("duration_bars", 0.25)))
-                if not math.isfinite(dur_bars) or dur_bars < 0:
-                    raise ValueError(f"Invalid note length_bars {dur_bars!r}")
-                length = int(round(dur_bars * ticks_per_bar))
+            pos, length = _note_ticks(n, ticks_per_bar)
             encoded_pairs.append((
                 pos,
                 encode_pattern_note(
@@ -370,6 +375,7 @@ def _expand_sections(
     sections: list[dict[str, Any]],
     *,
     default_pattern_bars: float = 4.0,
+    pattern_spans: dict[int, int] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Expand high-level song `sections` into Playlist `placements` and timeline `markers`."""
     placements: list[dict[str, Any]] = []
@@ -400,6 +406,12 @@ def _expand_sections(
                 raise ValueError("Section pattern entry must be an int pattern index or dict")
             if not math.isfinite(pat_len) or pat_len < 0.0625:
                 raise ValueError("Section pattern length_bars must be finite and >= 0.0625")
+            # FL truncates oversized clips to their source pattern on save.
+            # Explicit section repeats should fill that interval without gaps.
+            if (isinstance(item, dict) and "length_bars" in item) or (
+                isinstance(item, int) and "pattern_bars" in sec
+            ):
+                pat_len = min(pat_len, (pattern_spans or {}).get(pat_idx, pat_len))
             # Tile the pattern cleanly across the section's bars.
             rem = bars
             cur = cursor_bar
@@ -1051,7 +1063,16 @@ def build_flp(
     all_placements = list(placements or [])
     all_markers = list(markers or [])
     if sections:
-        sec_clips, sec_markers = _expand_sections(sections)
+        spans = {}
+        if src_file is None and ppq > 0:
+            ticks_per_bar = ppq * beats_per_bar
+            for pat in patterns or []:
+                notes = pat.get("notes") or []
+                if notes and all(isinstance(n, dict) for n in notes):
+                    end = max(sum(_note_ticks(n, ticks_per_bar)) for n in notes)
+                    if end > 0:
+                        spans[int(pat["index"])] = math.ceil(end / ticks_per_bar)
+        sec_clips, sec_markers = _expand_sections(sections, pattern_spans=spans)
         all_placements.extend(sec_clips)
         all_markers.extend(sec_markers)
 
