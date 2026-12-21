@@ -797,7 +797,7 @@ def register(tools: ToolRegistrar) -> None:
             Field(description="If True, ask FL Studio to reload the committed file when that helper is available and wait up to 15 s for FL to confirm the load; otherwise the result tells you to reopen it manually."),
         ] = False,
     ) -> dict[str, Any]:
-        """Write an FLP transaction's queued ops to disk as a new archived version (copy-on-write; previous versions stay restorable).
+        """Write an FLP transaction's queued ops to disk as a new archived version (copy-on-write; previous versions stay restorable). Each commit archives a full project copy under `.flmcp/versions` (content-addressed, identical states dedupe); prune old versions manually when disk space matters.
 
         Refuses with `error='concurrent_edit'` when a running FL Studio reports unsaved changes
         (or its changed-flag is unknown or its bridge can't answer), so FL's in-memory edits are
