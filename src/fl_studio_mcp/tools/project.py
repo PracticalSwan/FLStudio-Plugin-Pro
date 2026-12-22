@@ -525,13 +525,20 @@ def register(tools: ToolRegistrar) -> None:
         title = fl_windows.fl_main_window_title(expected_pid=pid) if type(pid) is int and pid > 0 else None
         if not title:
             return {"ok": False, "status": "unverified", "error": "Cannot bind FL window to the controller"}
-        try:
-            from ..remote_profile import project_state
+        # The live fingerprint is required only by the extension-less-title
+        # fallback (FL 26.2.1 titles externally-authored projects by name); a
+        # title that names its `.flp` resolves without it, so a transient
+        # metadata read must not block an ordinary named save.
+        named_title = flp_transaction.parse_fl_window_title(title) is not None
+        live_fp: dict[str, Any] | None = None
+        if not named_title:
+            try:
+                from ..remote_profile import project_state
 
-            live_fp = project_state(client.call("project.metadata"))
-        except Exception as exc:  # noqa: BLE001 - refuse rather than guess the file
-            return {"ok": False, "status": "unverified", "error": "Cannot read the live project fingerprint",
-                    "detail": f"{type(exc).__name__}: {exc}"}
+                live_fp = project_state(client.call("project.metadata"))
+            except Exception as exc:  # noqa: BLE001 - refuse rather than guess the file
+                return {"ok": False, "status": "unverified", "error": "Cannot read the live project fingerprint",
+                        "detail": f"{type(exc).__name__}: {exc}"}
         target = flp_transaction.resolve_live_project_path(window_title=title, live_fingerprint=live_fp)
         if target.get("ok") is not True:
             return {"ok": False, "status": "unverified", "error": "Cannot establish saved project path",
@@ -542,11 +549,17 @@ def register(tools: ToolRegistrar) -> None:
         if type(flags.get("flag")) is not int or flags["flag"] not in (0, 1, 2):
             return {"ok": False, "status": "unverified", "error": "Project change flag unavailable"}
         if flags["flag"] == 0:
+            if live_fp is None:
+                return {"ok": False, "status": "unverified",
+                        "error": "Clean flag without a readable live fingerprint; "
+                                 "the saved state cannot be proven current",
+                        "hint": "Retry once the bridge answers, or use FL Studio Save As."}
             # FL's own dirty flag misses SCRIPT-side edits (live finding
             # 2026-12-23: patterns.create left flag=0 with the pattern only in
             # memory), so "already saved" additionally requires the on-disk
-            # fingerprint to agree with the live session - a pattern-count
-            # mismatch is exactly a pending script edit.
+            # fingerprint to agree with the live session. This narrows - but
+            # does not close - the hole: tempo or mixer-only script edits are
+            # still invisible to both signals.
             disk = flp_parser.inspect_flp(path)
             disk_fp = {"title": disk.get("title"),
                        "channel_count": len(disk.get("channels", [])),
@@ -564,7 +577,8 @@ def register(tools: ToolRegistrar) -> None:
                 title = fl_windows.fl_main_window_title(expected_pid=pid)
                 if not title:
                     break
-                current = flp_transaction.resolve_live_project_path(window_title=title)
+                current = flp_transaction.resolve_live_project_path(
+                    window_title=title, live_fingerprint=live_fp)
                 if current.get("ok") is not True or Path(current["path"]) != path:
                     break
                 flag = client.call("project.changedFlag")
@@ -574,7 +588,8 @@ def register(tools: ToolRegistrar) -> None:
                     request_id = result.get("request_id")
                     if not isinstance(request_id, str):
                         break
-                    return client.finish_verified_save(request_id, path, before)
+                    return client.finish_verified_save(request_id, path, before,
+                                                       live_fingerprint=live_fp)
                 time.sleep(0.1)
         except (OSError, RPCError):
             pass

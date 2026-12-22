@@ -802,7 +802,8 @@ class BridgeClient:
             self._persist_operation(record, state, deadline)
         return record
 
-    def finish_verified_save(self, request_id: str, path: Path, before_digest: str) -> dict[str, Any]:
+    def finish_verified_save(self, request_id: str, path: Path, before_digest: str,
+                             *, live_fingerprint: dict[str, Any] | None = None) -> dict[str, Any]:
         """Complete only the exact Save receipt after fresh, bound disk verification."""
         if _remote_policy.get() is not None:
             raise RPCError("project.save", "Save excluded from remote profile")
@@ -820,7 +821,12 @@ class BridgeClient:
                 raise RPCError("project.save", "Controller/project changed during Save")
             def verify_path():
                 title = fl_windows.fl_main_window_title(expected_pid=heartbeat["pid"])
-                current = flp_transaction.resolve_live_project_path(window_title=title) if title else {}
+                # Same resolution basis as the dispatch: an extension-less
+                # title stays resolvable after the save only with the live
+                # fingerprint (live P1, audit round 2, 2026-12-23).
+                current = (flp_transaction.resolve_live_project_path(
+                    window_title=title, live_fingerprint=live_fingerprint)
+                    if title else {})
                 if current.get("ok") is not True or Path(current["path"]) != path:
                     raise RPCError("project.save", "Saved destination is no longer verified")
             verify_path()

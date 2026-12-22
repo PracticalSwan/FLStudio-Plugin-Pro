@@ -1,12 +1,12 @@
 # Batch 04 — native API qualification checkpoint
 
-**Disposition: BLOCKED, native recovery and expanded qualification checkpoint; reliable project identity, callback/concurrency completeness and remaining native qualification pending.** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
+**Disposition: PASS with documented limitations (closed 2026-12-19; the original checkpoint header read BLOCKED and was superseded the same day by the closing session at the end of this document).** The owner authorized Batch 04 from the final Batch 03 revision a7a6b8ada6844bc54ea4b45f5a6134f7e7cc8501. No Batch 05 work, release or main merge.
 
 ## Installed API and scope
 
 - FL Studio Producer Edition 26.2.1 build 5875, API 45, embedded Python 3.12.1; controller/score script build 1.0.0+batch02.4, protocol 3.
 - [Installed API inventory](BATCH04_API_INVENTORY.md): 452 callable symbols, 166 symbols with current repository static handler references, 166 handler rows, 556 integer constants, documented controller callbacks and the separate factory Piano Roll reference. Static presence is not behavioral qualification. Function-name comparison covers the 11 official MIDI module tables; signature, constant and per-operation qualification remain incomplete.
-- Added two local Playlist selection tools, exposed through the existing compact Playlist router and mix preset. Flat catalog 255, compact 14, restricted remote 4. No native script or remote profile change.
+- Added two local Playlist selection tools, exposed through the existing compact Playlist router and mix preset. Flat catalog 255, compact 14, restricted remote 4 (at Batch 04; current surface 15 tools / 266 capabilities). No native script or remote profile change.
 - Explicit note arrays now have a nested typed schema; invalid numeric/Boolean values, extra fields, conflicting timing aliases, invalid target indices and out-of-range note fields fail before staging. Legacy time/duration aliases still mean bars. For FSC-derived input, explicitly select compatible fields and convert file-format units. The supported MIDI pitch range remains 0–127.
 - Replacement uses the existing native import action that constructs the new notes before clearing and attempts rollback on insertion failure. Rollback is not guaranteed for every native failure.
 - Optional include_ticks on Piano Roll read reconstructs integer ticks from native PPQ and quarter-note values, accepting only floating-point representation error; it does not independently authenticate the score identity.

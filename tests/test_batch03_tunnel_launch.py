@@ -423,7 +423,7 @@ def test_completed_retention_preserves_unknown_and_changed_profiles(tmp_path):
         directory.mkdir()
         (directory / "fl-studio-plugin-pro.yaml").write_text("nonsecret profile")
         launch.mark_completed(directory)
-        marker = directory / launch._COMPLETED
+        marker = directory / launch.COMPLETED_MARKER
         os.utime(marker, (1000+n, 1000+n))
         completed.append(directory)
     active = tmp_path / "run-active"

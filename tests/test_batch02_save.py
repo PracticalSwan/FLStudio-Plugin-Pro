@@ -20,7 +20,7 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
     class Client:
         def recovery_status(self):
             return {"status":"none"}
-        def finish_verified_save(self, request_id, path, before):
+        def finish_verified_save(self, request_id, path, before, *, live_fingerprint=None):
             assert request_id == "123" and path == target
             assert before != flp_transaction._sha256_file(path) and not changed
             return {"ok":True,"status":"saved","path":str(path),
@@ -101,3 +101,109 @@ def test_save_refuses_unidentified_target(monkeypatch):
     reg = Registrar()
     project.register(reg)
     assert reg.tools["project_save"]()["ok"] is False
+
+
+def test_save_extensionless_title_completes_verification(tmp_path, monkeypatch):
+    """Round-2 audit P1 (2026-12-23): the post-dispatch loop and the save
+    completion must resolve with the SAME live fingerprint as the dispatch.
+    With an unchanged extension-less title they previously re-resolved without
+    it, hit `unsaved_project`, reported a persisted save as `unknown` and left
+    the dispatched receipt jamming the recovery gate."""
+    target = tmp_path / "SaveFlow.flp"
+    updated = tmp_path / "updated.flp"
+    flp_builder.build_flp(
+        target, tempo=120.0, title="Base",
+        channels=[{"name": "Kick", "kind": "sampler", "mixer_track": 1}],
+        patterns=[{"index": 1, "name": "Drums",
+                   "notes": [{"channel": 0, "midi": 60, "start_bar": 0.0,
+                              "length_bars": 0.25}]}],
+        dry_run=False)  # same identity class as test_flp_transaction._make_project
+    flp_builder.build_flp(
+        updated, tempo=120.0, title="Base",
+        channels=[{"name": "Kick", "kind": "sampler", "mixer_track": 1}],
+        patterns=[{"index": 1, "name": "Drums",
+                   "notes": [{"channel": 0, "midi": 60, "start_bar": 0.0,
+                              "length_bars": 0.25}]},
+                  {"index": 2, "name": "Extra",
+                   "notes": [{"channel": 0, "midi": 67, "start_bar": 1.0,
+                              "length_bars": 0.25}]}],
+        dry_run=False)  # new bytes, but title/channels/ppq stable for the match
+    original = target.read_bytes()
+    changed = True
+    completion_fingerprints = []
+    title = "SaveFlow disposable - FL Studio 2026"  # FL 26.2.1: never gains `.flp`
+
+    class Client:
+        def recovery_status(self):
+            return {"status": "none"}
+        def finish_verified_save(self, request_id, path, before, *, live_fingerprint=None):
+            assert live_fingerprint is not None, "completion must carry the live fingerprint"
+            completion_fingerprints.append(live_fingerprint)
+            return {"ok": True, "status": "saved", "path": str(path),
+                    "sha256": flp_transaction._sha256_file(path), "verified": True}
+        def call(self, action, **params):
+            nonlocal changed
+            if action == "meta.ping":
+                return {"ok": True, "pid": 10}
+            if action == "project.metadata":
+                return {"title": "Base", "channel_count": 1, "pattern_count": 1,
+                        "mixer_tracks": 18, "ppq": 96}
+            if action == "project.changedFlag":
+                return {"ok": True, "flag": int(changed)}
+            assert action == "project.save"
+            target.write_bytes(updated.read_bytes())  # native persist; title/channels/ppq stable
+            changed = False
+            return {"ok": False, "dispatched": True, "status": "dispatched", "request_id": "123"}
+
+    monkeypatch.setattr(project, "get_client", Client)
+    monkeypatch.setattr(fl_windows, "fl_main_window_title", lambda **kw: title)
+    # The real tool reads FL's MRU; inject exactly one content-matching
+    # candidate (updated.flp also matches structurally and would be ambiguous).
+    monkeypatch.setattr(flp_transaction, "_recent_mru_entries",
+                        lambda **kw: [(target, frozenset({0}))])
+    reg = Registrar()
+    project.register(reg)
+    result = reg.tools["project_save"]()
+    assert result["ok"] is True and result["status"] == "saved", result
+    assert target.read_bytes() != original
+    assert completion_fingerprints[0]["title"] == "Base"
+
+
+def test_save_named_title_survives_transient_metadata_error(tmp_path, monkeypatch):
+    """A title that names its `.flp` never consults the live fingerprint, so a
+    transient project.metadata failure must not block an ordinary save."""
+    target = tmp_path / "work.flp"
+    updated = tmp_path / "updated.flp"
+    flp_builder.build_flp(target, tempo=120, dry_run=False)
+    flp_builder.build_flp(updated, tempo=126, dry_run=False)
+    changed = True
+
+    class Client:
+        def recovery_status(self):
+            return {"status": "none"}
+        def finish_verified_save(self, request_id, path, before, *, live_fingerprint=None):
+            assert live_fingerprint is None  # named path: no fingerprint read
+            return {"ok": True, "status": "saved", "path": str(path),
+                    "sha256": flp_transaction._sha256_file(path), "verified": True}
+        def call(self, action, **params):
+            nonlocal changed
+            if action == "meta.ping":
+                return {"ok": True, "pid": 10}
+            if action == "project.metadata":
+                raise RuntimeError("bridge busy")
+            if action == "project.changedFlag":
+                return {"ok": True, "flag": int(changed)}
+            assert action == "project.save"
+            target.write_bytes(updated.read_bytes())
+            changed = False
+            return {"ok": False, "dispatched": True, "status": "dispatched", "request_id": "77"}
+
+    monkeypatch.setattr(project, "get_client", Client)
+    monkeypatch.setattr(fl_windows, "fl_main_window_title",
+                        lambda **kw: "work.flp - FL Studio 2026")
+    monkeypatch.setattr(flp_transaction, "resolve_live_project_path",
+                        lambda **kw: {"ok": True, "path": str(target)})
+    reg = Registrar()
+    project.register(reg)
+    result = reg.tools["project_save"]()
+    assert result["ok"] is True and result["status"] == "saved"

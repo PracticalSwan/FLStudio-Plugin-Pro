@@ -728,3 +728,35 @@ def test_section_explicit_repeat_uses_native_pattern_span(tmp_path):
     clips = flp_parser.inspect_flp(path)["arrangements"][0]["clips"]
     assert [(c["position_ticks"], c["length_ticks"]) for c in clips] == [
         (0, 1536), (1536, 1536), (3072, 768)]
+
+
+def test_sections_clamp_to_source_pattern_span_in_enrichment(tmp_path):
+    # Round-2 audit P2: in enrichment mode the section clamp previously had no
+    # span map at all, so an EXPLICIT length_bars longer than the source
+    # pattern passed the round-trip check while FL would silently truncate the
+    # overflow on the first save. Spans now come from the parsed source too.
+    src = tmp_path / "src.flp"
+    flp_builder.build_flp(
+        src, tempo=120.0, title="Src",
+        channels=[{"name": "Kick", "kind": "sampler", "mixer_track": 1}],
+        patterns=[{"index": 1, "name": "Hook",
+                   "notes": [{"channel": 0, "midi": 60, "start_bar": 0.0,
+                              "length_bars": 2.0}]}],
+        dry_run=False)
+    out = tmp_path / "out.flp"
+    flp_builder.build_flp(
+        out, source_path=src,
+        sections=[{"name": "Drop", "bars": 8, "patterns": [1]},
+                  {"name": "Build", "bars": 4,
+                   "patterns": [{"pattern": 1, "length_bars": 6.0}]}],
+        overwrite=True, dry_run=False)
+    verified = flp_parser.inspect_flp(out)
+    clips = verified["arrangements"][0]["clips"]
+    assert clips and all(c.get("pattern") == 1 for c in clips)
+    bar_ticks = verified["ppq"] * 4
+    two_bars_ticks = 2 * bar_ticks
+    # Drop (implicit tiling): 8 bars tiled as deliberate 4-bar clips.
+    assert len(clips) == 4 and int(clips[0]["length_ticks"]) == 4 * bar_ticks
+    # Build (explicit length_bars=6 > the 2-bar span): clamped to 2-bar clips
+    # so FL's save-time truncation cannot silently drop any bars.
+    assert all(int(c["length_ticks"]) <= two_bars_ticks for c in clips[2:])

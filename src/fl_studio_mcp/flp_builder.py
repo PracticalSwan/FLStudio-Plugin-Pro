@@ -407,7 +407,11 @@ def _expand_sections(
             if not math.isfinite(pat_len) or pat_len < 0.0625:
                 raise ValueError("Section pattern length_bars must be finite and >= 0.0625")
             # FL truncates oversized clips to their source pattern on save.
-            # Explicit section repeats should fill that interval without gaps.
+            # Explicit section repeats are clamped to the pattern's real span
+            # so they fill the interval without silent truncation gaps;
+            # implicit (defaulted) lengths keep the deliberate 4-bar tiling
+            # semantics. The span map now also covers enrichment sources
+            # (round-2 audit P2).
             if (isinstance(item, dict) and "length_bars" in item) or (
                 isinstance(item, int) and "pattern_bars" in sec
             ):
@@ -1063,15 +1067,37 @@ def build_flp(
     all_placements = list(placements or [])
     all_markers = list(markers or [])
     if sections:
-        spans = {}
-        if src_file is None and ppq > 0:
-            ticks_per_bar = ppq * beats_per_bar
-            for pat in patterns or []:
-                notes = pat.get("notes") or []
-                if notes and all(isinstance(n, dict) for n in notes):
-                    end = max(sum(_note_ticks(n, ticks_per_bar)) for n in notes)
-                    if end > 0:
-                        spans[int(pat["index"])] = math.ceil(end / ticks_per_bar)
+        # Span map for the section clamp: a pattern's real content span in
+        # bars. Fresh definitions in this call are measured from their notes;
+        # in the enrichment path the SOURCE file's patterns are parsed too
+        # (round-2 audit P2: spans were previously empty here, so oversized
+        # clips passed the round-trip check and FL silently truncated them on
+        # the first save). A fresh definition wins over the source's.
+        spans: dict[int, int] = {}
+        ticks_per_bar = ppq * beats_per_bar
+        for pat in patterns or []:
+            notes = pat.get("notes") or []
+            if notes and all(isinstance(n, dict) for n in notes):
+                end = max(sum(_note_ticks(n, ticks_per_bar)) for n in notes)
+                if end > 0:
+                    spans[int(pat["index"])] = math.ceil(end / ticks_per_bar)
+        if src_file is not None and src_file.stat().st_size <= flp_parser._MAX_BYTES:
+            try:
+                inspected = flp_parser.inspect_flp(src_file)
+                src_ppq = inspected.get("ppq")
+                if isinstance(src_ppq, int) and src_ppq > 0:
+                    src_ticks_per_bar = src_ppq * beats_per_bar
+                    for pat in inspected.get("patterns", []):
+                        idx = int(pat.get("index", 0))
+                        if idx in spans or idx <= 0:
+                            continue
+                        end = max((int(n.get("position_ticks", 0)) + int(n.get("length_ticks", 0))
+                                   for n in pat.get("notes") or [] if isinstance(n, dict)),
+                                  default=0)
+                        if end > 0:
+                            spans[idx] = math.ceil(end / src_ticks_per_bar)
+            except (OSError, ValueError):
+                pass  # unparseable source: no spans for it; downstream guards still apply
         sec_clips, sec_markers = _expand_sections(sections, pattern_spans=spans)
         all_placements.extend(sec_clips)
         all_markers.extend(sec_markers)

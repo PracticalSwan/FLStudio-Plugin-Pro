@@ -2543,10 +2543,17 @@ def h_plugins_probe_param_endpoints(p):
         return {"value": v, "display": text, "amount": amount,
                 "unit": parsed[1] if parsed is not None else None}
 
+    # Exception-safe restore (round-2 audit): a failing restore must never
+    # mask the outcome nor leave the knob silently moved without saying so -
+    # same discipline as h_plugins_resolve_param_target.
+    restore_dispatched = True
     try:
         endpoints = [probe(v) for v in (0.0, 0.5, 1.0)]
     finally:
-        plugins.setParamValue(original, pid, idx, slot, 0, ug)
+        try:
+            plugins.setParamValue(original, pid, idx, slot, 0, ug)
+        except Exception:
+            restore_dispatched = False
     restored = None
     try:
         restored = _param_value_string(pid, idx, slot, ug)
@@ -2557,11 +2564,15 @@ def h_plugins_probe_param_endpoints(p):
         got, want = _parse_amount(restored), _parse_amount(original_display)
         same = (got is not None and want is not None
                 and got[1] == want[1] and _close_enough(got[0], want[0], got[1]))
+    note = ("normalized restore dispatched in the same callback; "
+            "mixer-slot value reads may lag one callback"
+            if restore_dispatched else
+            "RESTORE DISPATCH FAILED - the parameter may still sit at a probed "
+            "endpoint; set it back manually before relying on its value")
     return {"param": pid, "name": name if isinstance(name, str) else "",
             "original": original, "original_display": original_display,
-            "endpoints": endpoints, "restored": bool(same),
-            "restore_note": "normalized restore dispatched in the same callback; "
-                            "mixer-slot value reads may lag one callback"}
+            "endpoints": endpoints, "restored": bool(same) and restore_dispatched,
+            "restore_note": note}
 
 
 def h_plugins_preset_names(p):

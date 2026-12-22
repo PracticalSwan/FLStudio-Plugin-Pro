@@ -14,7 +14,9 @@ authenticated runtime). This module only removes the manual steps around it:
   API 45 cannot prove which project is loaded and a human must vouch;
 * launches the dedicated launcher as a child process and forwards its output;
 * `flmcp stop` terminates the runtime recorded in the newest run's
-  `runtime.pid` after checking it really is the official tunnel client.
+  `runtime.pid` after checking it really is the official tunnel client;
+  stop markers written into every live run directory first make the
+  automatic recovery supervisor stand down.
 
 The operator-mediated binding is a human gate by design: this wrapper never
 vouches for a project generation the recorded binding does not already cover.
@@ -28,7 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .tunnel_launch import regular_path
+from .tunnel_launch import COMPLETED_MARKER, STOP_MARKER, regular_path
 
 _CONFIG = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) \
     / "FLStudioPluginPro" / "start-config.json"
@@ -262,11 +264,15 @@ def launch(config: dict, live: dict, *, approve: bool) -> int:
     ]
     if config.get("profile") == "tempo":
         argv += ["--tempos", str(config["tempos"])]
+    if rotated:
+        # The child records an honest binding: inference from the matching
+        # fingerprint, not a fresh human vouch.
+        argv += ["--auto-rebind"]
     if config.get("midi_port"):
         argv += ["--midi-port", str(config["midi_port"])]
     print("Starting the dedicated tunnel runtime for", config["tunnel_id"],
-          "(reuse" if reuse else "fresh operator approval", "of the recorded binding)",
-          flush=True)
+          "(reuse" if reuse else "auto re-bind" if rotated else "fresh operator approval",
+          "of the recorded binding)", flush=True)
     try:
         return subprocess.run(argv, check=False).returncode
     except OSError as exc:
@@ -293,27 +299,44 @@ def _process_image_name(pid: int) -> str | None:
 
 
 def _open_process_error(pid: int) -> int:
-    """The GetLastError from opening ``pid`` (0 when it opens fine, Windows)."""
+    """The last error from opening ``pid`` (0 when it opens fine, Windows).
+
+    ``use_last_error=True`` + ``ctypes.get_last_error()`` keeps the errno
+    readout safe from ctypes' own internal calls clobbering GetLastError."""
     import ctypes
 
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    kernel32 = ctypes.windll.kernel32  # noqa: SLF001 - Windows-only launch path
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # noqa: SLF001 - Windows-only launch path
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if handle:
         kernel32.CloseHandle(handle)
         return 0
-    return kernel32.GetLastError()
+    return ctypes.get_last_error()
 
 
 def stop(config: dict) -> int:
     """Terminate the newest run's runtime after verifying the PID is the
-    official tunnel client (creation-time evidence, not a guessed process)."""
+    official tunnel client (creation-time evidence, not a guessed process).
+    Stop markers go into every live run directory first, so the automatic
+    recovery supervisor shuts down instead of relaunching."""
     import re
     import time
 
     root = _RUNS / str(config.get("tunnel_id") or "")
     if re.fullmatch(_TUNNEL_ID, str(config.get("tunnel_id") or "")) is None or not root.is_dir():
         raise StartError(f"No run directory for {config.get('tunnel_id')!r}")
+    # Recovery discipline: mark every live run directory BEFORE inspecting or
+    # touching any process. The supervisor may hold a newer pid than any
+    # locator shows or sit between generations; the marker makes it shut down
+    # instead of resurrecting the runtime. A marker we cannot write refuses
+    # the whole stop.
+    for run in root.glob("run-*"):
+        if not run.is_dir() or (run / COMPLETED_MARKER).exists():
+            continue
+        try:
+            (run / STOP_MARKER).write_text(f"{time.time():.3f}\n", encoding="ascii")
+        except OSError as exc:
+            raise StartError(f"Could not mark {run} for stop: {exc}") from None
     newest: tuple[float, Path] | None = None
     for pid_file in root.glob("run-*/runtime.pid"):
         try:
@@ -323,7 +346,8 @@ def stop(config: dict) -> int:
         if newest is None or stamp > newest[0]:
             newest = (stamp, pid_file)
     if newest is None:
-        print("No running runtime found (no runtime.pid under", root, ")")
+        print("No running runtime found (no runtime.pid under", root,
+              "); stop marker recorded for any recovering supervisor")
         return 0
     pid_file = newest[1]
     try:
@@ -340,7 +364,8 @@ def stop(config: dict) -> int:
                 f"Access denied querying runtime pid {pid} - it is likely still "
                 "running under higher privileges. Re-run `flmcp stop` from a "
                 "shell with matching elevation.")
-        print(f"Runtime pid {pid} is not running (stale locator {pid_file})")
+        print(f"Runtime pid {pid} is not running (stale locator {pid_file}); "
+              "stop marker recorded for any recovering supervisor")
         return 0
     if image != "tunnel-client.exe":
         raise StartError(

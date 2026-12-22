@@ -316,9 +316,20 @@ def claim_lifecycle(tunnel_id):
 
 # Only normal, successfully authenticated exits get this marker. Failed,
 # interrupted, legacy and unexpected profiles are retained for diagnosis.
-_RUN_FILES = frozenset({_PROFILE + ".yaml", "health.url", "runtime.pid"})
-_COMPLETED = ".completed.json"
+_RUN_FILES = frozenset({_PROFILE + ".yaml", "health.url", "runtime.pid",
+                        "recovery.jsonl"})
+COMPLETED_MARKER = ".completed.json"
 _KEEP_COMPLETED = 5
+
+# Automatic tunnel recovery (operator-directed): the supervisor relaunches the
+# official runtime when it exits on its own, unless `flmcp stop` recorded a
+# stop marker in every live run directory before touching any process.
+STOP_MARKER = "stop-requested"
+_BACKOFF_START_SECONDS = 2.0
+_BACKOFF_MAX_SECONDS = 60.0
+_RESTART_WINDOW_SECONDS = 600.0
+_RESTART_CAP = 4  # give up on the (cap + 1)-th exit inside the window
+_TENURE_RESET_SECONDS = 300.0  # one healthy tenure this long clears the count
 
 
 def mark_completed(directory):
@@ -333,7 +344,7 @@ def mark_completed(directory):
         if not stat.S_ISREG(info.st_mode):
             return
         manifest[item.name] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
-    with (directory / _COMPLETED).open("x", encoding="utf-8") as output:
+    with (directory / COMPLETED_MARKER).open("x", encoding="utf-8") as output:
         json.dump(manifest, output)
 
 
@@ -343,7 +354,7 @@ def completed_profile(directory):
         regular_path(directory)
         if not directory.is_dir() or re.fullmatch(r"run-[a-z0-9_]+", directory.name) is None:
             return None
-        marker = directory / _COMPLETED
+        marker = directory / COMPLETED_MARKER
         regular_path(marker)
         marker_info = marker.stat()
         if not stat.S_ISREG(marker_info.st_mode) or not 0 < marker_info.st_size <= 4096:
@@ -351,7 +362,7 @@ def completed_profile(directory):
         manifest = json.loads(marker.read_text(encoding="utf-8"))
         if (not isinstance(manifest, dict) or not manifest
                 or not set(manifest) <= _RUN_FILES
-                or {p.name for p in directory.iterdir()} != set(manifest) | {_COMPLETED}):
+                or {p.name for p in directory.iterdir()} != set(manifest) | {COMPLETED_MARKER}):
             return None
         identities = {marker: marker_info}
         for name, recorded in manifest.items():
@@ -375,7 +386,7 @@ def prune_completed_profiles(root, *, keep=_KEEP_COMPLETED, preserve=None):
         if directory != preserve and completed_profile(directory) is not None:
             candidates.append(directory)
     # Newest marker first. Do not touch unmarked, linked or changed directories.
-    candidates.sort(key=lambda p: (p / _COMPLETED).stat().st_mtime_ns, reverse=True)
+    candidates.sort(key=lambda p: (p / COMPLETED_MARKER).stat().st_mtime_ns, reverse=True)
     for directory in candidates[max(0, keep - (preserve is not None)):]:
         directory_info = directory.stat()
         identities = completed_profile(directory)
@@ -394,7 +405,7 @@ def prune_completed_profiles(root, *, keep=_KEEP_COMPLETED, preserve=None):
         else:
             if set(directory.iterdir()) != set(identities):
                 continue
-            ordered = [p for p in identities if p.name != _COMPLETED] + [directory / _COMPLETED]
+            ordered = [p for p in identities if p.name != COMPLETED_MARKER] + [directory / COMPLETED_MARKER]
             for item in ordered:
                 regular_path(item)
                 current = item.stat()
@@ -494,16 +505,35 @@ def approved_http_environment(profile, tempos, *, operator_approve):
     return env
 
 
-def approve_operator_target(ping, directory: Path, state) -> None:
+def approve_operator_target(ping, directory: Path, state, *, auto_rebind: bool = False) -> None:
     """Record an operator-mediated target binding (approved smallest alternative).
 
     API 45 provides no reliable native project identity, so `project_binding_verified`
     can never be produced. The operator running this approval at the machine vouches
     for the currently ready generation; the binding record documents that vouching
     and the project fingerprint every later remote call must still match. Identity
-    drift and fingerprint drift both fail closed.
+    drift and fingerprint drift both fail closed. With ``auto_rebind`` the record
+    instead describes the fingerprint-matching inference made by `flmcp start`
+    after an identity rotation - no human re-vouched, and the text says so.
     """
     identity = ping.get("identity")
+    if auto_rebind:
+        limitation = (
+            "Recorded by automatic re-bind: the controller identity rotated (FL "
+            "restart) but the loaded project's structural fingerprint (title, "
+            "channel/pattern/mixer-track counts, PPQ) still matches this binding, "
+            "so `flmcp start` re-bound without a new operator vouching. A different "
+            "file sharing those structural fields would be accepted. Identity drift "
+            "refuses further remote access; a same-process project transition is "
+            "detected only through the recorded project fingerprint.")
+    else:
+        limitation = (
+            "API 45 provides no native project identity; the operator "
+            "personally verified the loaded project and vouches for this "
+            "generation. Identity drift refuses further remote access; a "
+            "same-process project transition is detected only through the "
+            "recorded project fingerprint (title, channel/pattern/mixer-track "
+            "counts, PPQ).")
     record = {
         "binding": "operator-mediated",
         "identity": identity,
@@ -511,12 +541,7 @@ def approve_operator_target(ping, directory: Path, state) -> None:
         "project_state": ping.get("project_state"),
         "project_fingerprint": state,
         "timestamp": time.time(),
-        "limitation": "API 45 provides no native project identity; the operator "
-                      "personally verified the loaded project and vouches for this "
-                      "generation. Identity drift refuses further remote access; a "
-                      "same-process project transition is detected only through the "
-                      "recorded project fingerprint (title, channel/pattern/mixer-track "
-                      "counts, PPQ).",
+        "limitation": limitation,
     }
     path = directory / "operator-target-binding.json"
     path.write_text(json.dumps(record, indent=1), encoding="utf-8")
@@ -540,6 +565,11 @@ def main():
                         help="Operator-mediated target binding: vouch for the currently ready "
                              "generation at this machine (API 45 identity limitation). Requires "
                              "the project verified ready in FL Studio; drift still fails closed.")
+    parser.add_argument("--auto-rebind", action="store_true",
+                        help="With --operator-approve-target: the parent `flmcp start` re-bound "
+                             "an identity rotation automatically because the loaded project's "
+                             "structural fingerprint matches the recorded binding; the record "
+                             "must describe that inference, not a fresh human vouch.")
     parser.add_argument("--prepare-only", action="store_true", help="Create a nonsecret local profile; no network or key")
     parser.add_argument("--replace-key", action="store_true", help="Prompt for and validate a replacement runtime key")
     args = parser.parse_args()
@@ -605,7 +635,7 @@ def main():
                 state = capture_consistent_approval(bridge, ping, env)
             except ValueError as exc:
                 raise SystemExit(f"Refusing target approval: {exc}") from None
-            approve_operator_target(ping, directory, state)
+            approve_operator_target(ping, directory, state, auto_rebind=args.auto_rebind)
     run_authenticated(client, directory, env, stored_key_path(args.tunnel_id),
                       replace_key=args.replace_key)
     mark_completed(directory)
@@ -646,6 +676,124 @@ def await_runtime_ready(client, directory, process, env, *, timeout=90):
     raise TimeoutError("Dedicated runtime did not become authenticated and ready")
 
 
+def stop_requested(directory) -> bool:
+    """True when `flmcp stop` marked this run directory for shutdown."""
+    try:
+        return (Path(directory) / STOP_MARKER).is_file()
+    except OSError:
+        return False
+
+
+def record_recovery(directory, *, exit_code, restart, delay) -> None:
+    """Append one durable recovery line; logging must never break recovery."""
+    line = json.dumps({"ts": time.time(), "exit_code": exit_code,
+                       "restart": restart, "delay_seconds": delay})
+    try:
+        with (Path(directory) / "recovery.jsonl").open("a", encoding="utf-8") as out:
+            out.write(line + "\n")
+    except OSError:
+        pass
+
+
+def _clear_stale_locators(directory) -> None:
+    """Drop the previous generation's readiness locators so the relaunched
+    client republishes them (await_runtime_ready refuses mismatches)."""
+    for name in ("health.url", "runtime.pid"):
+        target = Path(directory) / name
+        try:
+            if target.exists():
+                regular_path(target)
+                target.unlink()
+        except OSError:
+            pass
+
+
+def supervise_runtime(client, directory, env, key, credential, *, enroll,
+                      replace_key=False, ready=None, popen=None, sleep=None,
+                      mono=None, loader=None):
+    """Own the official runtime for the whole session, recovering exits.
+
+    Automatic tunnel recovery (operator-directed, matching the CodexPro full
+    runtime's behavior): when the client exits on its own - crash, control-
+    plane restart, network death - relaunch it in the SAME prepared profile
+    with the SAME approved binding, so remote clients reconnect without
+    operator action. A deliberate `flmcp stop` writes a stop marker into the
+    run directory before touching any process; a clean exit never recovers.
+    Restarts back off exponentially. More than _RESTART_CAP exits inside
+    _RESTART_WINDOW_SECONDS gives up loudly: a flapping runtime or a fatal
+    credential problem needs an operator, not a loop. One healthy tenure of
+    _TENURE_RESET_SECONDS clears the count, so isolated blips never trip the
+    cap. The first (operator-attended) attempt still surfaces readiness
+    failures instead of looping.
+    """
+    ready = ready or await_runtime_ready
+    popen = popen or (lambda: subprocess.Popen(
+        runtime_arguments(client, directory, "run"), env=env))
+    sleep = sleep or time.sleep
+    mono = mono or time.monotonic
+    loader = loader or load_runtime_key
+    restarts: list[float] = []
+    delay = _BACKOFF_START_SECONDS
+    while True:
+        env[_KEY_ENV] = key if enroll else loader(credential)
+        started = mono()
+        exit_code = 0
+        failed_ready = None
+        try:
+            with popen() as process:
+                try:
+                    ready(client, directory, process, env)
+                    if process.poll() is not None:
+                        raise RuntimeError(
+                            "Dedicated runtime exited before credential publication")
+                    if enroll:
+                        store_runtime_key(credential, key, replace=replace_key)
+                        print("Dedicated runtime credential stored using Windows "
+                              "current-user protection.", flush=True)
+                        enroll = False
+                    if stop_requested(directory):
+                        process.terminate()
+                        process.wait(timeout=10)
+                        return
+                    exit_code = process.wait()
+                finally:
+                    if process.poll() is None:
+                        # The Popen handle is owned by this invocation, never an
+                        # arbitrary PID.
+                        process.terminate()
+                        process.wait(timeout=10)
+        except (RuntimeError, TimeoutError) as exc:
+            if not restarts:
+                raise  # operator-attended first attempt reports honestly
+            failed_ready = exc
+        finally:
+            env.pop(_KEY_ENV, None)
+        if failed_ready is None and (exit_code == 0 or stop_requested(directory)):
+            return
+        now = mono()
+        restarts = [stamp for stamp in restarts
+                    if now - stamp < _RESTART_WINDOW_SECONDS]
+        if now - started >= _TENURE_RESET_SECONDS:
+            restarts.clear()
+        restarts.append(now)
+        if len(restarts) > _RESTART_CAP:
+            raise SystemExit(
+                f"Dedicated tunnel runtime failed {len(restarts)} times within "
+                f"{_RESTART_WINDOW_SECONDS // 60} minutes; giving up so a broken "
+                "runtime cannot loop forever. Inspect " + str(directory) +
+                " and run `flmcp start` again.")
+        reason = (f"readiness failed ({failed_ready})" if failed_ready is not None
+                  else f"exited with code {exit_code}")
+        print(f"Dedicated tunnel runtime {reason}; recovering in {delay:.0f}s "
+              f"(restart {len(restarts)} within "
+              f"{_RESTART_WINDOW_SECONDS // 60} min)", flush=True)
+        record_recovery(directory, exit_code=-1 if failed_ready is not None else exit_code,
+                        restart=len(restarts), delay=delay)
+        _clear_stale_locators(directory)
+        sleep(delay)
+        delay = min(delay * 2, _BACKOFF_MAX_SECONDS)
+
+
 def run_authenticated(client, directory, env, credential, *, replace_key=False):
     key = None if replace_key else load_runtime_key(credential)
     enroll = key is None
@@ -656,26 +804,10 @@ def run_authenticated(client, directory, env, credential, *, replace_key=False):
     env[_KEY_ENV] = key
     try:
         subprocess.run(runtime_arguments(client, directory, "doctor"), env=env, check=True)
-        with subprocess.Popen(runtime_arguments(client, directory, "run"), env=env) as process:
-            try:
-                await_runtime_ready(client, directory, process, env)
-                if process.poll() is not None:
-                    raise RuntimeError("Dedicated runtime exited before credential publication")
-                if enroll:
-                    store_runtime_key(credential, key, replace=replace_key)
-                    print("Dedicated runtime credential stored using Windows current-user protection.", flush=True)
-                del key
-                env.pop(_KEY_ENV, None)
-                exit_code = process.wait()
-                if exit_code:
-                    raise subprocess.CalledProcessError(exit_code, "dedicated tunnel runtime")
-            finally:
-                if process.poll() is None:
-                    # The Popen handle is owned by this invocation, never an arbitrary PID.
-                    process.terminate()
-                    process.wait(timeout=10)
     finally:
         env.pop(_KEY_ENV, None)
+    supervise_runtime(client, directory, env, key, credential,
+                      enroll=enroll, replace_key=replace_key)
 
 
 if __name__ == "__main__":

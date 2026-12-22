@@ -2252,3 +2252,26 @@ def test_preset_names_reports_structured_error_for_invalid_plugin_index(monkeypa
     assert r["ok"] is False
     assert r["error"] == "no plugin at channel 9"
     assert "channel_info" in r["hint"] and "plugin_list_mixer_track" in r["hint"]
+
+
+def test_probe_param_endpoints_survives_raising_restore(monkeypatch):
+    # Round-2 audit P3: a restore write that RAISES inside the finally must
+    # not propagate out of the handler (masking the result and wedging a
+    # blocking unknown receipt) nor silently claim success - the handler
+    # returns the probe with an honest restored=False and a fix-it note.
+    state = _fake_param(monkeypatch, lambda v: "%.2f" % v)
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 4)
+    monkeypatch.setattr(bridge.plugins, "getParamName", lambda *a: "Level")
+    writes = []
+
+    def set_param(v, *a):
+        writes.append(v)
+        if len(writes) > 3:  # endpoints first; the restore write is the 4th
+            raise RuntimeError("unsafe at current time")
+        state["v"] = v
+    monkeypatch.setattr(bridge.plugins, "setParamValue", set_param)
+    r = bridge._HANDLERS["plugins.probeParamEndpoints"](
+        {"index": 0, "param": 2, "location": "channel"})
+    assert [e["value"] for e in r["endpoints"]] == [0.0, 0.5, 1.0]
+    assert r["restored"] is False
+    assert "RESTORE DISPATCH FAILED" in r["restore_note"]

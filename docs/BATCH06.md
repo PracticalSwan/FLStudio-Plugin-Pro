@@ -26,7 +26,7 @@
 
 ## Per-client capability scoping
 
-- Full local stdio surface: default `FLMCP_TOOLSETS=compact` (14 tools over the 255-capability catalog), opt-in flat toolsets, resources, prompts, journal and session console (`server.py`).
+- Full local stdio surface: default `FLMCP_TOOLSETS=compact` (14 tools over the then-255-capability catalog at Batch 06; current surface 15 tools / 266 capabilities), opt-in flat toolsets, resources, prompts, journal and session console (`server.py`).
 - Restricted remote profiles (`remote_profile.py`): `FLMCP_REMOTE_PROFILE=read` (three read tools) or `=tempo` (adds `remote_set_tempo`). Configuration is captured at startup; static allowlists are enforced at discovery, invocation and native dispatch. No discovery, dynamic toolsets, resources, prompts, raw/batch RPC or recovery tools are reachable remotely, and remote errors omit local diagnostics.
 - Exact-args policy: the remote read tools accept zero arguments and `remote_set_tempo` exactly `{bpm, expected_bpm, expected_revision}`; anything else is refused ("Unexpected or missing remote arguments").
 - A03 gate: a non-loopback HTTP bind refuses the full local surface — only the restricted remote profiles may be served off-loopback (`server.py` `main()`).

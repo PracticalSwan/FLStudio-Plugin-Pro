@@ -326,13 +326,15 @@ def resolve_live_project_path(
         # .flp extension - "SaveFlow disposable - FL Studio 2026" - so the
         # title no longer names the file and the name-based resolution below
         # cannot run (found live 2026-12-23: typed project.save refused every
-        # such project). Fall back to FL's most-recent MRU entry - the file FL
-        # opened last, which for the single-instance local bridge IS the
-        # window's project - and keep every downstream guard intact: the typed
-        # save still requires a dirty change flag, dispatches the native save
-        # and verifies the sha of exactly this path changed on disk. Untitled
-        # or FL-only titles are NOT eligible (an untitled save pops FL's
-        # Save-As dialog instead of writing a file).
+        # such project). Resolve by CONTENT instead: parse the bounded MRU
+        # candidate set and keep the file whose parsed identity matches the
+        # live fingerprint (MRU rank-0 alone proved wrong live - a
+        # command-line-opened file never enters the MRU). Every downstream
+        # guard stays intact: the typed save still requires a dirty change
+        # flag, dispatches the native save and verifies the sha of exactly
+        # this path changed on disk. Untitled or FL-only titles are NOT
+        # eligible (an untitled save pops FL's Save-As dialog instead of
+        # writing a file).
         entries = ([(Path(p), frozenset()) for p in recent_paths]
                    if recent_paths is not None else _recent_mru_entries())
         if not entries:

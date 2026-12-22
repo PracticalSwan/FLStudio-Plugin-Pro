@@ -322,17 +322,27 @@ def destination_lock(dest: Path, *, stale_seconds: float = 30.0, wait_seconds: f
     describing the loser's bytes. A lock file older than ``stale_seconds`` is
     stolen (the owner process died mid-write); a fresh lock held longer than
     ``wait_seconds`` refuses with an actionable error instead of blocking.
+    The lock carries an owner token, so a holder that overstayed long enough
+    to be stolen cannot unlink the new owner's active lock on exit. Age uses
+    the wall clock (no cross-process monotonic source); a system clock jump
+    forward can mark a fresh lock stale - the steal is harmless for content
+    because the data window itself is hash-guarded.
     """
     lock_path = dest.with_name(dest.name + ".lock")
+    token = f"{os.getpid()}:{time.time_ns()}\n".encode("ascii")
     deadline = time.monotonic() + wait_seconds
     fd = None
+    # O_BINARY (Windows) keeps the token bytes verbatim; a text-mode fd would
+    # translate the newline and the owner check below would never match.
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     while True:
         try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            fd = os.open(lock_path, flags)
+            os.write(fd, token)
             break
         except FileExistsError:
             try:
-                if time.time() - lock_path.stat().st_mtime > stale_seconds:
+                if max(0.0, time.time() - lock_path.stat().st_mtime) > stale_seconds:
                     # Steal: os.remove then immediately retry the exclusive
                     # create - only one racer can win the re-create.
                     os.unlink(lock_path)
@@ -348,7 +358,10 @@ def destination_lock(dest: Path, *, stale_seconds: float = 30.0, wait_seconds: f
     finally:
         os.close(fd)
         try:
-            os.unlink(lock_path)
+            # Remove the lock only while we still own it; a stolen-overstay
+            # holder must never unlink the new owner's active lock.
+            if lock_path.read_bytes() == token:
+                os.unlink(lock_path)
         except OSError:
             pass
 

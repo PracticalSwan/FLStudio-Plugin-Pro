@@ -54,6 +54,5 @@ Verified setup guides with exact configuration files and Windows-specific notes 
 - MCP specification and SDK: modelcontextprotocol.io (current revision 2026-07-28), github.com/modelcontextprotocol/python-sdk (mcp 2.x, MCPServer), MCP Registry preview
 - OpenAI: learn.chatgpt.com/docs/extend/mcp, developers.openai.com/api/docs/guides/secure-mcp-tunnels, github.com/openai/codex
 - Anthropic: code.claude.com/docs/en/mcp, support.claude.com custom connectors article
-- Google: github.com/google-gemini/gemini-cli MCP docs, antigravity.google/docs/mcp
 - xAI: docs.grok.com (remote MCP tools, connectors, custom MCP tunneling, Grok Bot MCP, Grok Build/Cursor docs)
 - Cognition/Devin: docs.devin.ai (Cascade MCP, Devin Desktop FAQ); JetBrains: jetbrains.com/help/ai-assistant/mcp.html; zed.dev/docs/ai/mcp; docs.cline.bot; docs.roocode.com; librechat.ai; docs.openwebui.com

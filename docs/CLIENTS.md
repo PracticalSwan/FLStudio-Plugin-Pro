@@ -83,7 +83,7 @@ python -c "import json; from fl_studio_mcp.bridge_client import BridgeClient; p=
 python -m fl_studio_mcp.tunnel_launch --client "<path-to-your-tunnel-client.exe>" --tunnel-id "<your-tunnel-id>" --target "<identity-json>" --operator-approve-target
 ```
 
-4. Optional tempo profile: add `--profile tempo --tempos "<approved-bpm-1>,<approved-bpm-2>"` (two distinct BPM values you approve locally). The pair is a policy decision, not a product default.
+4. Optional tempo profile: add `--profile tempo --tempos "<approved-bpm-1>,<approved-bpm-2>"` (two distinct BPM values you approve locally). The pair is a policy decision, not a product default. In practice prefer `flmcp start`, which automates this whole sequence — identity derivation from the bridge, approval capture on first use and after a same-project FL restart, protected credential storage, readiness gating, and automatic recovery of the supervised runtime; the raw launcher command above is the manual equivalent.
 5. HTTP alternative: `flmcp approve-remote-target --profile tempo --tempos "<approved-bpm-1>,<approved-bpm-2>" --operator-approve-target` applies the same checks and prints the `FLMCP_REMOTE_*` variables for `flmcp serve-http`, which additionally requires `FLMCP_OAUTH_ISSUER` or a loopback `FLMCP_HTTP_TOKEN` (minimum 32 characters).
 
 The restricted profiles expose `remote_health`, `remote_project_metadata` and `remote_transport_status` (read), plus `remote_set_tempo` in the tempo profile. No capture, playback or recording control, filesystem, raw RPC or dynamic tool selection is reachable remotely.
