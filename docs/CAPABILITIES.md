@@ -1,6 +1,6 @@
 # Baseline capability inventory
 
-Source: upstream 1.0.0 `088ba4bc4806913b0ffe06336ffc6e112af697f8`; registry refreshed against the live Python registry (`scripts/gen_tools_doc.py`, Batch 08 state, 2026-12-22). The generated [TOOLS.md](TOOLS.md) is the CI-gated live reference and enumerates **266 flat actions**, **15 default compact tools** (4 discovery + 11 domain routers), **8 resources** and **8 prompts**. These counts describe implementation, not independently verified live coverage.
+Source: upstream 1.0.0 `088ba4bc4806913b0ffe06336ffc6e112af697f8`; registry refreshed against the live Python registry (`scripts/gen_tools_doc.py`, Batch 10 state, 2026-12-23). The generated [TOOLS.md](TOOLS.md) is the CI-gated live reference and enumerates **266 flat actions**, **15 default compact tools** (4 discovery + 11 domain routers), **9 resources** (8 `fl://` views including the `fl://skills` index, plus the `ui://flmcp/session-console` MCP App) with a `fl://skills/{name}` resource template, and **8 prompts**. These counts describe implementation, not independently verified live coverage.
 
 | Registry group | Flat actions | Requirement mapping | Execution/support class |
 | --- | ---: | --- | --- |

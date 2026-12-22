@@ -317,6 +317,9 @@ def build_app(*, http: bool = False) -> MCPServer:
 
     counts = _toolsets.register(mcp, journal=journal)
     r_project.register(mcp)
+    from .resources import skills as r_skills
+
+    r_skills.register(mcp)
     _register_session_console(mcp)
     prompts.register(mcp)
     schema_lookup["mcp"] = mcp

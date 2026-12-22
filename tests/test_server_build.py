@@ -118,12 +118,15 @@ def test_mcp_discovery_and_pure_tool():
             resources = (await client.list_resources()).resources
             assert {resource.uri for resource in resources} == {
                 "fl://status", "fl://project", "fl://transport", "fl://channels",
-                "fl://mixer", "fl://patterns", "fl://playlist", "ui://flmcp/session-console",
+                "fl://mixer", "fl://patterns", "fl://playlist", "fl://skills",
+                "ui://flmcp/session-console",
             }
             assert all(
                 resource.title and resource.mime_type == "application/json"
                 for resource in resources if str(resource.uri).startswith("fl://")
             )
+            templates = await client.list_resource_templates()
+            assert {str(t.uri_template) for t in templates.resource_templates} >= {"fl://skills/{name}"}
             console = next(r for r in resources if str(r.uri) == "ui://flmcp/session-console")
             assert console.title == "fLMCP Session Console"
             assert console.mime_type == "text/html;profile=mcp-app"
