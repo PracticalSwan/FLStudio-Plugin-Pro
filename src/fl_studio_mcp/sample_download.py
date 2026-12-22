@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from . import paths
+from .sample_io import destination_lock
 
 _MAX_REDIRECTS = 5  # refused with a clear error beyond this
 _READ_CHUNK = 65536
@@ -116,6 +117,11 @@ def _validate_entry(entry: object, where: str) -> SampleSource:
         raise ValueError(f"{where}: url_prefix must start with https://, got {prefix!r}")
     if not parts.netloc:
         raise ValueError(f"{where}: url_prefix must include a host, got {prefix!r}")
+    if "@" in parts.netloc:
+        raise ValueError(
+            f"{where}: url_prefix must not contain userinfo (user:token@host would leak "
+            f"credentials into recorded provenance), got {prefix!r}"
+        )
     if "?" in prefix or "#" in prefix:
         raise ValueError(f"{where}: url_prefix must not contain query or fragment, got {prefix!r}")
     prefix = prefix.rstrip("/")
@@ -353,12 +359,14 @@ def _sniff_format(head: bytes, content_type: str | None) -> str:
     )
 
 
-def _dest_name(url: str, body_sha: str) -> str:
+def _dest_name(url: str, body_sha: str, fmt: str | None = None) -> str:
     """Derive a safe destination filename from the final URL of the download.
 
     The URL path basename is percent-decoded exactly once; traversal shapes
     are refused outright (never silently rewritten); everything else is
     sanitized to [A-Za-z0-9._()-] with other characters replaced by '_'.
+    The sniffed body format (not the URL) decides the fallback extension so a
+    nameless URL never mislabels an Ogg/FLAC/MP3 body as .wav.
     """
     path = urllib.parse.urlsplit(url).path
     segments = [segment for segment in path.split("/") if segment]
@@ -382,7 +390,9 @@ def _dest_name(url: str, body_sha: str) -> str:
         raise ValueError(f"refusing download: decoded filename looks like a UNC path: {name!r}")
     cleaned = _NAME_FORBIDDEN_RE.sub("_", name)
     if not cleaned or cleaned in {".", ".."}:
-        return f"sample-{body_sha[:12]}.wav"
+        extension = {"wav": ".wav", "ogg": ".ogg", "flac": ".flac", "mp3": ".mp3"}.get(fmt or "",
+                                                                                      ".bin")
+        return f"sample-{body_sha[:12]}{extension}"
     return cleaned
 
 
@@ -526,44 +536,48 @@ def download_sample(
 
     body = bytes(buf)
     sha256 = hashlib.sha256(body).hexdigest()
-    name = _dest_name(current_url, sha256)
+    name = _dest_name(current_url, sha256, fmt)
     target = dest / name
     prov_path = Path(str(target) + ".prov.json")
     assert matched is not None  # set by the allowlist check on the final hop
-    if target.exists():
-        existing_sha = _sha256_file(target)
-        if existing_sha == sha256:
-            if not prov_path.exists():
-                _write_provenance(
-                    prov_path,
-                    source_url=original_url,
-                    sha256=sha256,
+    with destination_lock(target):
+        # The lock serializes the collision-check -> replace -> provenance
+        # window: two clients racing on the same sanitized name must not both
+        # succeed and leave the sidecar describing the loser's bytes.
+        if target.exists():
+            existing_sha = _sha256_file(target)
+            if existing_sha == sha256:
+                if not prov_path.exists():
+                    _write_provenance(
+                        prov_path,
+                        source_url=original_url,
+                        sha256=sha256,
+                        size_bytes=len(body),
+                        fmt=fmt,
+                        entry=matched,
+                    )
+                return DownloadResult(
+                    path=str(target),
+                    format=fmt,
                     size_bytes=len(body),
-                    fmt=fmt,
-                    entry=matched,
+                    sha256=sha256,
+                    source_url=original_url,
+                    license=matched["license"],
                 )
-            return DownloadResult(
-                path=str(target),
-                format=fmt,
-                size_bytes=len(body),
-                sha256=sha256,
-                source_url=original_url,
-                license=matched["license"],
+            raise ValueError(
+                f"refusing to overwrite existing sample {target}: its sha256 {existing_sha} "
+                f"differs from the downloaded sha256 {sha256}"
             )
-        raise ValueError(
-            f"refusing to overwrite existing sample {target}: its sha256 {existing_sha} "
-            f"differs from the downloaded sha256 {sha256}"
-        )
 
-    _atomic_write_bytes(target, body)
-    _write_provenance(
-        prov_path,
-        source_url=original_url,
-        sha256=sha256,
-        size_bytes=len(body),
-        fmt=fmt,
-        entry=matched,
-    )
+        _atomic_write_bytes(target, body)
+        _write_provenance(
+            prov_path,
+            source_url=original_url,
+            sha256=sha256,
+            size_bytes=len(body),
+            fmt=fmt,
+            entry=matched,
+        )
     return DownloadResult(
         path=str(target),
         format=fmt,

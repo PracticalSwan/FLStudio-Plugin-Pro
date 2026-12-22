@@ -118,24 +118,39 @@ def newest_binding(tunnel_id: str) -> dict | None:
     for record in root.glob("run-*/operator-target-binding.json"):
         try:
             data = json.loads(record.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                continue  # a valid-JSON non-object record is corrupt, skip it
             stamp = float(data.get("timestamp") or record.stat().st_mtime)
         except (OSError, ValueError):
             continue
-        if isinstance(data, dict) and (best is None or stamp > best[0]):
+        if best is None or stamp > best[0]:
             best = (stamp, data)
     return best[1] if best else None
 
 
 def save_config(explicit: Path | None, config: dict) -> None:
     """Persist the merged config (flags given once, reused afterwards)."""
+    import tempfile
+
     path = explicit or _CONFIG
     stored = {k: v for k, v in config.items() if k in ("client", "tunnel_id",
                                                        "profile", "tempos", "midi_port")}
     path.parent.mkdir(parents=True, exist_ok=True)
     regular_path(path.parent)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(stored, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    # Unique temp name: two concurrent `flmcp start` runs must not race on a
+    # fixed .json.tmp path.
+    fd, tmp_name = tempfile.mkstemp(prefix=".flmcp-config-", suffix=".tmp",
+                                    dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(stored, indent=1) + "\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     print("Stored per-user config:", path, flush=True)
 
 
@@ -190,6 +205,12 @@ def launch(config: dict, live: dict, *, approve: bool) -> int:
     """Spawn the dedicated launcher as a child; it owns gating, credential and
     readiness. Reuse requires a current recorded binding; anything else needs
     explicit `--approve-target` (printed fingerprint, human vouches at FL)."""
+    import re
+
+    if re.fullmatch(_TUNNEL_ID, str(config.get("tunnel_id") or "")) is None:
+        raise StartError(
+            f"tunnel id {config.get('tunnel_id')!r} is not a valid tunnel identity; "
+            "pass --tunnel-id explicitly or fix the stored config")
     if not config.get("client"):
         raise _client_setup_error()
     client = Path(str(config["client"]))
@@ -234,7 +255,10 @@ def launch(config: dict, live: dict, *, approve: bool) -> int:
 
 
 def _process_image_name(pid: int) -> str | None:
-    """Image name of a live process, or None when it is not running (Windows)."""
+    """Image name of a live process, or None when it is not running (Windows).
+
+    Distinguish a dead pid from one we may not open with
+    :func:`_open_process_error`; a None here alone means "could not query"."""
     import ctypes
 
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -247,6 +271,19 @@ def _process_image_name(pid: int) -> str | None:
     ok = kernel32.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))
     kernel32.CloseHandle(handle)
     return name.value.rsplit("\\", 1)[-1].casefold() if ok else ""
+
+
+def _open_process_error(pid: int) -> int:
+    """The GetLastError from opening ``pid`` (0 when it opens fine, Windows)."""
+    import ctypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    kernel32 = ctypes.windll.kernel32  # noqa: SLF001 - Windows-only launch path
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if handle:
+        kernel32.CloseHandle(handle)
+        return 0
+    return kernel32.GetLastError()
 
 
 def stop(config: dict) -> int:
@@ -277,6 +314,13 @@ def stop(config: dict) -> int:
         raise StartError(f"Invalid runtime pid file {pid_file}") from None
     image = _process_image_name(pid)
     if image is None:
+        # OpenProcess fails BOTH for a dead pid and for a live process we may
+        # not open (elevation/ACL); never report success for the latter.
+        if _open_process_error(pid) == 5:  # ERROR_ACCESS_DENIED
+            raise StartError(
+                f"Access denied querying runtime pid {pid} - it is likely still "
+                "running under higher privileges. Re-run `flmcp stop` from a "
+                "shell with matching elevation.")
         print(f"Runtime pid {pid} is not running (stale locator {pid_file})")
         return 0
     if image != "tunnel-client.exe":
@@ -284,7 +328,10 @@ def stop(config: dict) -> int:
             f"Refusing to stop pid {pid}: it is {image or 'an unknown process'}, "
             "not the official tunnel client")
     def terminate(flag: str) -> None:
-        subprocess.run(["taskkill", flag, "/PID", str(pid)], check=False,
+        argv = ["taskkill", "/PID", str(pid)]
+        if flag:
+            argv.append(flag)
+        subprocess.run(argv, check=False,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     terminate("")  # graceful first; verify before escalating

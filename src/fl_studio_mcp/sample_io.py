@@ -11,6 +11,7 @@ No network access, no live bridge calls, no in-place edits of user media.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -21,6 +22,7 @@ import shutil
 import stat
 import struct
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -139,7 +141,11 @@ def _validate_pcm_wav(data: bytes, walk: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("WAVE_FORMAT_EXTENSIBLE fmt chunk is too short for a subformat GUID")
         fmt_offset = walk["fmt_offset"]
         guid_tag = struct.unpack_from("<H", data, fmt_offset + 24)[0]
-        guid_tail = data[fmt_offset + 26 : fmt_offset + 40]
+        # KSDK GUID layout at +24: Data1 (4 bytes; its low H is the effective
+        # tag), Data2, Data3, Data4. The 12-byte constant is GUID[4:16] - the
+        # slice was off by two (it included Data1's high H), so EVERY
+        # extensible WAV was refused (found by the 2026-12-23 audit loop).
+        guid_tail = data[fmt_offset + 28 : fmt_offset + 40]
         if guid_tail != _WAVE_SUBFORMAT_GUID_TAIL:
             raise ValueError("WAVE_FORMAT_EXTENSIBLE subformat GUID is not PCM/IEEE float")
         effective = guid_tag
@@ -300,6 +306,47 @@ def _read_bounded(path: Path) -> bytes:
     if len(data) != size:
         raise ValueError("Sample file changed size while being read; retry on a stable copy")
     return data
+
+
+@contextlib.contextmanager
+def destination_lock(dest: Path, *, stale_seconds: float = 30.0, wait_seconds: float = 5.0):
+    """Cross-process lock for one destination name (O_CREAT|O_EXCL creation).
+
+    Serializes the collision-check -> atomic-replace -> provenance window so
+    two concurrent clients downloading/importing different content under the
+    same sanitized name cannot both report success and leave the sidecar
+    describing the loser's bytes. A lock file older than ``stale_seconds`` is
+    stolen (the owner process died mid-write); a fresh lock held longer than
+    ``wait_seconds`` refuses with an actionable error instead of blocking.
+    """
+    lock_path = dest.with_name(dest.name + ".lock")
+    deadline = time.monotonic() + wait_seconds
+    fd = None
+    while True:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > stale_seconds:
+                    # Steal: os.remove then immediately retry the exclusive
+                    # create - only one racer can win the re-create.
+                    os.unlink(lock_path)
+                    continue
+            except OSError:
+                pass  # vanished; the create retry below decides the winner
+            if time.monotonic() > deadline:
+                raise ValueError(
+                    f"destination is busy: another download/import holds {lock_path}")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        try:
+            os.unlink(lock_path)
+        except OSError:
+            pass
 
 
 def _validate_and_read(path: str | os.PathLike) -> tuple[dict[str, Any], bytes]:
@@ -539,61 +586,62 @@ def import_sample(
     dest = dest_dir / _destination_name(src.name)
     prov_path = dest.with_name(dest.name + ".prov.json")
 
-    reused = False
-    if dest.exists():
-        if dest.is_dir():
-            raise ValueError(f"Destination exists as a directory: {dest}")
-        if dest.stat().st_size != info["size_bytes"]:
-            raise ValueError(_collision_message(dest, None, info["sha256"]))
-        existing_hash = _hash_file(dest)
-        if existing_hash == info["sha256"]:
-            reused = True
-        else:
-            raise ValueError(_collision_message(dest, existing_hash, info["sha256"]))
-
-    if not reused:
-        fd, tmp_name = tempfile.mkstemp(prefix=".flmcp-import-", suffix=".tmp", dir=str(dest_dir))
-        os.close(fd)
-        try:
-            shutil.copyfile(src, tmp_name)  # copy, never move
-            copied_hash = _hash_file(Path(tmp_name))
-            if copied_hash != info["sha256"]:
-                raise ValueError("Source file changed during import; retry on a stable copy")
-            if dest.exists():
-                if _hash_file(dest) != info["sha256"]:
-                    raise ValueError(_collision_message(dest, None, info["sha256"]))
+    with destination_lock(dest):
+        reused = False
+        if dest.exists():
+            if dest.is_dir():
+                raise ValueError(f"Destination exists as a directory: {dest}")
+            if dest.stat().st_size != info["size_bytes"]:
+                raise ValueError(_collision_message(dest, None, info["sha256"]))
+            existing_hash = _hash_file(dest)
+            if existing_hash == info["sha256"]:
                 reused = True
-            if not reused:
-                os.replace(tmp_name, dest)
             else:
+                raise ValueError(_collision_message(dest, existing_hash, info["sha256"]))
+
+        if not reused:
+            fd, tmp_name = tempfile.mkstemp(prefix=".flmcp-import-", suffix=".tmp", dir=str(dest_dir))
+            os.close(fd)
+            try:
+                shutil.copyfile(src, tmp_name)  # copy, never move
+                copied_hash = _hash_file(Path(tmp_name))
+                if copied_hash != info["sha256"]:
+                    raise ValueError("Source file changed during import; retry on a stable copy")
+                if dest.exists():
+                    if _hash_file(dest) != info["sha256"]:
+                        raise ValueError(_collision_message(dest, None, info["sha256"]))
+                    reused = True
+                if not reused:
+                    os.replace(tmp_name, dest)
+                else:
+                    _unlink_quiet(Path(tmp_name))
+            except Exception:
                 _unlink_quiet(Path(tmp_name))
-        except Exception:
-            _unlink_quiet(Path(tmp_name))
-            raise
+                raise
 
-    if reused and prov_path.exists():
-        try:
-            payload = json.loads(prov_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        if reused and prov_path.exists():
+            try:
+                payload = json.loads(prov_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = _sidecar_payload(info, src)
+            if not isinstance(payload, dict):
+                payload = _sidecar_payload(info, src)
+        else:
             payload = _sidecar_payload(info, src)
-        if not isinstance(payload, dict):
-            payload = _sidecar_payload(info, src)
-    else:
-        payload = _sidecar_payload(info, src)
-        _write_sidecar(prov_path, payload)
+            _write_sidecar(prov_path, payload)
 
-    attach_summary = None
-    if attach is not None:
-        try:
-            attach_summary = _run_attach(attach, dest, dest_dir)
-        except Exception as exc:
-            note = ""
-            if not reused:
-                removed = _unlink_quiet(dest) and _unlink_quiet(prov_path)
-                if not removed:
-                    note = f" (rollback incomplete; imported file may remain at {dest})"
-            raise ValueError(f"attach failed: {exc}{note}") from exc
-        _record_attachment(prov_path, payload, attach_summary["flp_output_path"])
+        attach_summary = None
+        if attach is not None:
+            try:
+                attach_summary = _run_attach(attach, dest, dest_dir)
+            except Exception as exc:
+                note = ""
+                if not reused:
+                    removed = _unlink_quiet(dest) and _unlink_quiet(prov_path)
+                    if not removed:
+                        note = f" (rollback incomplete; imported file may remain at {dest})"
+                raise ValueError(f"attach failed: {exc}{note}") from exc
+            _record_attachment(prov_path, payload, attach_summary["flp_output_path"])
 
     summary: dict[str, Any] = {
         "ok": True,
@@ -687,12 +735,16 @@ def fade_sample(
 
     walk = _walk_riff(data)
     fmt = walk["fmt"]
-    is_int16 = fmt["tag"] == 1 and fmt["bits"] == 16
-    is_float32 = fmt["tag"] == 3 and fmt["bits"] == 32
+    # info["fmt_tag"] is the EFFECTIVE format code (WAVE_FORMAT_EXTENSIBLE
+    # 0xFFFE resolved through its subformat GUID); the raw walked tag would
+    # reject every extensible WAV that validate_sample accepts.
+    effective_tag = info.get("fmt_tag", fmt["tag"])
+    is_int16 = effective_tag == 1 and fmt["bits"] == 16
+    is_float32 = effective_tag == 3 and fmt["bits"] == 32
     if not is_int16 and not is_float32:
         raise ValueError(
             f"fade_sample supports 16-bit PCM and 32-bit float WAV only; this file is "
-            f"{fmt['bits']}-bit with encoding tag 0x{fmt['tag']:04X}"
+            f"{fmt['bits']}-bit with encoding tag 0x{effective_tag:04X}"
         )
     rate = fmt["rate"]
     frames = walk["data_size"] // fmt["align"]
@@ -762,7 +814,11 @@ def stretch_sample(
 
     walk = _walk_riff(data)
     fmt = walk["fmt"]
-    if fmt["tag"] == 3:
+    # Same effective-tag rule as fade_sample: extensible (0xFFFE) WAVs carry
+    # their real encoding in the subformat GUID, already resolved by the
+    # validator into info["fmt_tag"].
+    effective_tag = info.get("fmt_tag", fmt["tag"])
+    if effective_tag == 3:
         subtype = "FLOAT" if fmt["bits"] == 32 else "DOUBLE"
     elif fmt["bits"] == 8:
         subtype = "PCM_U8"

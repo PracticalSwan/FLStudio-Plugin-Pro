@@ -44,15 +44,21 @@ GROUPS = (
     ("samples", "Offline sample validation, managed import with provenance and approved-source downloads", samples),
 )
 
+DISCOVERY_TOOLS = {"fl_ping", "fl_list_toolsets", "fl_search_tools", "fl_enable_toolsets"}
+# Derived, not hard-coded: this string went stale twice before the count was
+# computed from the router registry (audit 2026-12-23). COMPACT_ROUTER_NAMES
+# holds only the routers - the compact surface adds the four discovery tools.
+_COMPACT_TOOLS = len(ROUTER_DEFS) + len(DISCOVERY_TOOLS)
 PRESETS = {
-    "compact": "11 domain router tools + 4 discovery tools = 15 tools (~7k tokens, 90% smaller; default)",
+    "compact": (f"{_COMPACT_TOOLS - len(DISCOVERY_TOOLS)} domain router tools + "
+                f"{len(DISCOVERY_TOOLS)} discovery tools = {_COMPACT_TOOLS} tools "
+                "(~7k tokens, 90% smaller; default)"),
     "all": "Every supported flat tool group (266 individual typed tools)",
     "unsupported": "Opt in to legacy placeholders for actions the public API cannot perform",
     "mix": "Playback, mixer and plugin controls, live listening, checkpoints and reference mastering",
     "core": "Bridge tools, transport and essential project operations",
     "lean": "Bridge diagnostics and common tools for composing in patterns",
 }
-DISCOVERY_TOOLS = {"fl_ping", "fl_list_toolsets", "fl_search_tools", "fl_enable_toolsets"}
 CORE_PROJECT_TOOLS = {
     "project_metadata", "project_inspect_flp", "project_audit_flp", "project_diff_flp",
     "project_save", "project_undo", "project_redo", "project_undo_history",
@@ -101,7 +107,7 @@ def _env_names(key: str) -> set[str]:
     return {name.strip().lower() for name in os.environ.get(key, "").split(",") if name.strip()}
 
 
-def register(mcp: MCPServer, *, journal: ActionJournal | None = None) -> None:
+def register(mcp: MCPServer, *, journal: ActionJournal | None = None) -> dict[str, int]:
     requested = _env_names("FLMCP_TOOLSETS") or {"compact"}
     disabled = _env_names("FLMCP_DISABLE_TOOLS")
     groups: dict[str, dict[str, Any]] = {
@@ -162,15 +168,23 @@ def register(mcp: MCPServer, *, journal: ActionJournal | None = None) -> None:
                 "enabled_tools": list(compact_routers),
                 "enabled_count": len(compact_routers),
             }
+        # Derived counts: the flat total and the compact arithmetic must track
+        # the live registry, not prose that drifted twice (audit 2026-12-23).
+        total_supported = sum(d["tool_count"] for d in groups.values()) - len(UNSUPPORTED)
+        n_compact = len(ROUTER_DEFS) + len(DISCOVERY_TOOLS)
+        n_discovery = len(DISCOVERY_TOOLS)
+        presets = dict(PRESETS)
+        presets["all"] = f"Every supported flat tool group ({total_supported} individual typed tools)"
         return {
             "selection": sorted(requested),
             "unsupported_tools": sorted(UNSUPPORTED),
-            "presets": PRESETS,
+            "presets": presets,
             "groups": group_map,
             "disabled_tools": sorted(disabled & (known_tools | set(COMPACT_ROUTER_NAMES))),
             "enabled_tool_count": sum(d["enabled_count"] for d in group_map.values()),
             "configuration": (
-                "Defaults to 'compact' (10 domain routers + 4 discovery tools = 14 tools, ~7k tokens). "
+                f"Defaults to 'compact' ({n_compact - n_discovery} domain routers + {n_discovery} "
+                f"discovery tools = {n_compact} tools, ~7k tokens). "
                 "Set FLMCP_TOOLSETS to a comma-separated list of groups or presets (e.g. 'all', 'mix', "
                 "'lean', 'core', 'mixer,piano_roll'), or call fl_enable_toolsets at runtime. Selections "
                 "combine. Use all,unsupported to include legacy placeholders. fl_ping, fl_list_toolsets, "
@@ -393,3 +407,10 @@ def register(mcp: MCPServer, *, journal: ActionJournal | None = None) -> None:
     unknown_tools = disabled - known_tools - set(COMPACT_ROUTER_NAMES)
     if unknown_tools:
         log.warning("Unknown FLMCP_DISABLE_TOOLS entries: %s", ", ".join(sorted(unknown_tools)))
+    return {
+        "compact_tools": len(ROUTER_DEFS) + len(DISCOVERY_TOOLS),
+        "discovery_tools": len(DISCOVERY_TOOLS),
+        "domain_routers": len(ROUTER_DEFS),
+        "flat_total": sum(d["tool_count"] for d in groups.values()),
+        "unsupported": len(UNSUPPORTED),
+    }

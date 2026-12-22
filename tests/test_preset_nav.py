@@ -1,4 +1,4 @@
-"""Pure preset navigation planning: step plans, name lookup, fingerprints."""
+"""Pure preset navigation planning: step plans, name lookup, change detection."""
 from __future__ import annotations
 
 import pytest
@@ -57,13 +57,15 @@ def test_find_preset_index_error_names_wanted_and_lists_at_most_five():
         preset_nav.find_preset_index([], "Saw Lead")
 
 
-def test_fingerprint_rounds_sorts_and_stays_stable():
-    noisy = [(2, 0.30000000000000004), (0, 1.23456789), (1, -0.00001)]
-    fp = preset_nav.fingerprint(noisy)
-    assert fp == [(0, 1.2346), (1, 0.0), (2, 0.3)]
-    assert repr(fp[1][1]) == "0.0"  # negative zero normalized, not -0.0
-    assert preset_nav.fingerprint(list(reversed(noisy))) == fp
-    assert noisy == [(2, 0.30000000000000004), (0, 1.23456789), (1, -0.00001)]
+def test_find_preset_index_skips_unenumerated_none_slots():
+    # Index-aligned enumeration: slots whose getName raised stay None and can
+    # never match (audit fix 2026-12-23 - a compacted list silently loaded the
+    # preset at the WRONG index).
+    names = ["Clean", None, "Crunch"]
+    assert preset_nav.find_preset_index(names, "Crunch") == 2
+    assert preset_nav.find_preset_index(names, "clean") == 0
+    with pytest.raises(ValueError):
+        preset_nav.find_preset_index(names, "None")
 
 
 def test_preset_changed_delta_edges():
@@ -74,15 +76,3 @@ def test_preset_changed_delta_edges():
     assert preset_nav.preset_changed(before, [(0, 0.51), (1, 0.25)])  # exactly min_delta
     assert preset_nav.preset_changed(before, [(0, 0.9), (1, 0.25)])
     assert preset_nav.preset_changed(before, [(0, 0.5), (1, 0.25), (2, 0.0)])  # new param
-
-
-def test_describe_plan_renders_steps_and_optional_name():
-    names = ["Init Saw", "Basic Pulse", "Warm Pad", "Saw Lead", "Extra"]
-    assert preset_nav.describe_plan(5, 3, 0, names) == (
-        "load preset 3/5 'Saw Lead' from anchor 0/5 'Init Saw': prev x2")  # shorter backwards
-    assert preset_nav.describe_plan(5, 0, 2, ["A", "B", "C", "D", "E"]) == (
-        "load preset 0/5 'A' from anchor 2/5 'C': prev x2")
-    assert preset_nav.describe_plan(5, 2, 2) == (
-        "load preset 2/5 from anchor 2/5: already on target (empty plan)")
-    with pytest.raises(ValueError):
-        preset_nav.describe_plan(0, 0, 0)

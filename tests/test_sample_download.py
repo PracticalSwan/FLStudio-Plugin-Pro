@@ -450,3 +450,24 @@ def test_missing_allowlist_fails_closed(tmp_path, sample_server):
             dest_dir=tmp_path / "downloads",
         )
     assert sample_server.requests == []  # refusal happened before any connection
+
+
+def test_redirect_chain_refused_at_the_cap(tmp_path, sample_server):
+    # Seven same-prefix hops: the downloader follows at most _MAX_REDIRECTS,
+    # refuses with the cap error, never reaches the 7th hop or the final file,
+    # and leaves nothing behind in the destination directory.
+    hops = [f"/pack/hop{n}" for n in range(1, 8)]
+    chain = hops + ["/pack/final.wav"]
+    for current, nxt in zip(hops, chain[1:]):
+        sample_server.route(current, status=302, headers={"Location": nxt}, body=b"")
+    sources = _approve(tmp_path, sample_server)
+    downloads = tmp_path / "downloads"
+
+    with pytest.raises(ValueError, match="more than 5 redirects"):
+        sample_download.download_sample(
+            f"{sample_server.base_url}/pack/hop1",
+            sources_path=sources,
+            dest_dir=downloads,
+        )
+    assert list(downloads.iterdir()) == []  # no file, no sidecar
+    assert sample_server.requests == hops[:6]  # the 7th hop was never contacted

@@ -31,7 +31,7 @@ Prerequisites for every client: FL Studio running with the fLMCP Bridge controll
 }
 ```
 
-The server auto-connects at session start; tools appear as `mcp__flstudio__*`. By default the server runs `FLMCP_TOOLSETS=compact`: 14 tools (4 discovery tools and 10 domain routers covering the 255-capability catalog). Add `FLMCP_TOOLSETS=all` to `env` only if the client's context window allows the 255 flat tools.
+The server auto-connects at session start; tools appear as `mcp__flstudio__*`. By default the server runs `FLMCP_TOOLSETS=compact`: 15 tools (4 discovery tools and 11 domain routers covering the 266-capability catalog). Add `FLMCP_TOOLSETS=all` to `env` only if the client's context window allows the 266 flat tools.
 
 **Windows notes:** double the backslashes in `command` (or use forward slashes); `-I` runs the interpreter in isolated mode. Restart the ZCode session after editing the config.
 

@@ -286,8 +286,8 @@ def register(tools: ToolRegistrar) -> None:
         index: Annotated[int, Field(description=_IndexDesc)],
         slot: Annotated[int, Field(description=_SlotDesc)] = -1,
         location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
-        limit: Annotated[int, Field(description="Parameters per page (1-512).")] = 128,
-        offset: Annotated[int, Field(description="0-based parameter index to start from.")] = 0,
+        limit: Annotated[int, Field(description="Parameters per page (1-512).", ge=1, le=512)] = 128,
+        offset: Annotated[int, Field(description="0-based parameter index to start from.", ge=0)] = 0,
     ) -> dict[str, Any]:
         """Read one page of a plugin's parameter descriptors: index, name, normalized value and display text.
 
@@ -319,8 +319,8 @@ def register(tools: ToolRegistrar) -> None:
         index: Annotated[int, Field(description=_IndexDesc)],
         slot: Annotated[int, Field(description=_SlotDesc)] = -1,
         location: Annotated[Literal["channel", "mixer"], Field(description=_LocationDesc)] = "channel",
-        limit: Annotated[int, Field(description="Preset names per page (1-1024).")] = 256,
-        offset: Annotated[int, Field(description="0-based preset index to start from.")] = 0,
+        limit: Annotated[int, Field(description="Preset names per page (1-1024).", ge=1, le=1024)] = 256,
+        offset: Annotated[int, Field(description="0-based preset index to start from.", ge=0)] = 0,
     ) -> dict[str, Any]:
         """Enumerate a loaded plugin's built-in preset names (previously unmapped `getName(.., FPN_Preset, i)`).
 
@@ -344,7 +344,9 @@ def register(tools: ToolRegistrar) -> None:
         prev x count from an unknown position is a no-op). This enumerates the preset names,
         anchors at `anchor_name` (a freshly loaded plugin sits on its init preset), takes the
         shortest way around the wrap, saves a named undo checkpoint first and steps; `changed`
-        proves parameters actually moved. Verify the sound and restore with `project_undo` if
+        compares the first 128 parameters before/after and proves they moved (a preset that
+        only changes parameters beyond #128 reports changed=false - verify by ear or a
+        targeted `plugin_get_param`). Verify the sound and restore with `project_undo` if
         the preset is wrong. First contact with an unknown plugin's preset list can open
         dialogs - use operator-present sessions there.
         """
@@ -352,10 +354,23 @@ def register(tools: ToolRegistrar) -> None:
         from ..preset_nav import find_preset_index, plan_navigation, preset_changed
 
         names = client.call("plugins.presetNames", index=index, slot=slot, location=location)
-        name_list = [n["name"] for n in names["names"]]
+        # The handler keeps enumeration slots index-aligned (a preset whose
+        # getName raises is reported in `errors`, not compacted out), so the
+        # target index MUST be resolved against the plugin's true numbering.
+        name_list: list[str | None] = [None] * int(names.get("count") or 0)
+        for entry in names["names"]:
+            pos = int(entry["index"])
+            if 0 <= pos < len(name_list):
+                name_list[pos] = entry["name"]
+        errors = names.get("errors") or []
         target = find_preset_index(name_list, name)
         anchor = find_preset_index(name_list, anchor_name)
         plan = plan_navigation(names["count"], target, anchor)
+        if plan and max(times for _, times in plan) > 256:
+            raise ValueError(
+                f"reaching preset {name!r} needs {max(times for _, times in plan)} consecutive "
+                "steps; the bridge caps one step dispatch at 256 - step closer to the anchor "
+                "with plugin_next_preset/plugin_prev_preset first")
         if not plan:
             return {"preset_index": target, "preset_name": name, "anchor_index": anchor,
                     "plan": plan, "changed": False,
@@ -371,11 +386,16 @@ def register(tools: ToolRegistrar) -> None:
         after = client.call("plugins.paramFingerprint", index=index, slot=slot, location=location)
         changed = preset_changed(list(zip(range(len(before["values"])), before["values"])),
                                  list(zip(range(len(after["values"])), after["values"])))
-        return {"preset_index": target, "preset_name": name, "anchor_index": anchor,
-                "plan": plan, "changed": changed, "steps": steps,
-                "fingerprint_params": before["count"],
-                "undo_note": "project_save_undo checkpoint recorded before stepping; "
-                             "project_undo restores the previous sound"}
+        result = {"preset_index": target, "preset_name": name, "anchor_index": anchor,
+                  "plan": plan, "changed": changed, "steps": steps,
+                  "fingerprint_params": before["count"],
+                  "undo_note": "project_save_undo checkpoint recorded before stepping; "
+                               "project_undo restores the previous sound"}
+        if errors:
+            result["enumeration_errors"] = errors
+            result["note"] = ("some preset names could not be enumerated (see "
+                              "enumeration_errors); the load still used the true index")
+        return result
 
     @tools.write("Resolve Plugin Unit Target", destructive=False, idempotent=True)
     def plugin_resolve_param_target(

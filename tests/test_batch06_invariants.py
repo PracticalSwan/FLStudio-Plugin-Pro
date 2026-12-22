@@ -344,7 +344,7 @@ def test_full_surface_refuses_loopback_lookalike_binds(monkeypatch, host):
 def test_transport_and_protocol_era_do_not_change_the_surface(app_env, http_server):
     """Invariant 7 — provider/transport/era equality: listing over the real HTTP
     path (same env, same token) equals listing over stdio in-memory, and a
-    client speaking the legacy protocol era sees the same 14 compact tools."""
+    client speaking the legacy protocol era sees the same 15 compact tools."""
     url = http_server()
 
     async def http_script(client):

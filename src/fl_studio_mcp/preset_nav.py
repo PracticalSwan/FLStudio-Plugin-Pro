@@ -21,7 +21,7 @@ The CALLER owns the destructive-action protocol:
 (a) save an undo checkpoint BEFORE stepping, because preset loads overwrite
     the current tweaks;
 (b) dispatch ONE action per callback and verify afterwards by comparing
-    parameter fingerprints (``fingerprint`` + ``preset_changed``) -- the
+    parameter fingerprints (``preset_changed``) -- the
     current preset index is unreadable, so fingerprint movement is the only
     evidence a preset actually loaded;
 (c) treat first contact with a plugin's preset list as potentially
@@ -61,14 +61,15 @@ def plan_navigation(count: int, target_index: int, current_index: int) -> list[t
     return [("prev", count - delta)]
 
 
-def find_preset_index(names: list[str], wanted: str, *, casefold: bool = True) -> int:
+def find_preset_index(names: list[str | None], wanted: str, *, casefold: bool = True) -> int:
     """Return the index of ``wanted`` within the enumerated preset ``names``.
 
-    Matching is exact first; with ``casefold=True`` (the default) a
-    casefold-exact match is accepted when no exact-case match exists, first
-    match winning. Raises ``ValueError`` naming ``wanted`` and showing at most
-    5 available names -- never the whole list -- when nothing matches or when
-    ``names`` is empty.
+    ``names`` is INDEX-ALIGNED with the plugin's true preset numbering: slots
+    whose enumeration raised are ``None`` and can never match. Matching is
+    exact first; with ``casefold=True`` (the default) a casefold-exact match
+    is accepted when no exact-case match exists, first match winning. Raises
+    ``ValueError`` naming ``wanted`` and showing at most 5 available names --
+    never the whole list -- when nothing matches or when ``names`` is empty.
     """
     if not names:
         raise ValueError(f"cannot locate preset {wanted!r}: no preset names available")
@@ -79,22 +80,11 @@ def find_preset_index(names: list[str], wanted: str, *, casefold: bool = True) -
     if casefold:
         folded = wanted.casefold()
         for index, name in enumerate(names):
-            if name.casefold() == folded:
+            if isinstance(name, str) and name.casefold() == folded:
                 return index
-    preview = ", ".join(repr(name) for name in names[:5])
+    preview = ", ".join(repr(name) for name in names[:5] if isinstance(name, str))
     suffix = "" if len(names) <= 5 else f" (first 5 of {len(names)})"
     raise ValueError(f"preset {wanted!r} not found; available presets: {preview}{suffix}")
-
-
-def fingerprint(params: list[tuple[int, float]]) -> list[tuple[int, float]]:
-    """Return the normalized, sorted fingerprint of ``(param, value)`` pairs.
-
-    Values are rounded to 4 decimals for stable comparison and negative zero
-    is normalized to ``0.0``; entries are sorted by ``(param, value)`` so
-    snapshot ordering never affects equality. The input list is not mutated
-    and duplicate ``param`` ids are preserved.
-    """
-    return sorted((param, round(float(value), 4) + 0.0) for param, value in params)
 
 
 def preset_changed(
@@ -119,26 +109,3 @@ def preset_changed(
         if abs(after_map[param] - before_map[param]) >= min_delta:
             return True
     return False
-
-
-def describe_plan(count: int, target_index: int, current_index: int,
-                  names: list[str] | None = None) -> str:
-    """Render the plan as a one-line log summary, e.g.::
-
-        load preset 0/10 'Bandpass' from anchor 2/10 'Default': prev x2
-
-    Renders exactly the plan :func:`plan_navigation` builds (same validation,
-    same shortest-wrap rule), so invalid arguments raise ``ValueError`` the
-    same way. Names are quoted when ``names`` is given and the indices resolve
-    within it; otherwise the line omits them.
-    """
-    steps = plan_navigation(count, target_index, current_index)
-    label = f"load preset {target_index}/{count}"
-    if names is not None and 0 <= target_index < len(names):
-        label += f" {names[target_index]!r}"
-    label += f" from anchor {current_index}/{count}"
-    if names is not None and 0 <= current_index < len(names):
-        label += f" {names[current_index]!r}"
-    rendered = ", ".join(f"{direction} x{times}" for direction, times in steps) or \
-        "already on target (empty plan)"
-    return f"{label}: {rendered}"

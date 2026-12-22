@@ -2601,9 +2601,13 @@ def h_plugins_param_fingerprint(p):
     if error:
         return error
     idx, slot, ug = target
-    cap = min(plugins.getParamCount(idx, slot, ug), _FINGERPRINT_CAP)
-    return {"count": cap, "values": [round(plugins.getParamValue(i, idx, slot, ug), 4)
-                                     for i in range(cap)]}
+    total = plugins.getParamCount(idx, slot, ug)
+    cap = min(total, _FINGERPRINT_CAP)
+    # `count` reports the plugin's TRUE parameter count (consumers must not
+    # confuse it with the number of fingerprinted values, which is capped).
+    return {"count": total, "capped": cap < total,
+            "values": [round(plugins.getParamValue(i, idx, slot, ug), 4)
+                       for i in range(cap)]}
 
 
 def h_plugins_step_preset(p):
@@ -2651,8 +2655,18 @@ def h_plugins_resolve_param_target(p):
         shown[v] = text
         return _param_amount(text, want[1], display_unit)
 
-    found = _bisect_control(read, want[0])
-    plugins.setParamValue(original, pid, idx, slot, 0, ug)
+    restored = False
+    try:
+        found = _bisect_control(read, want[0])
+    finally:
+        # Restore in a finally so ANY bisection failure leaves the knob at its
+        # original position; the restore itself is guarded so it can never mask
+        # the original error.
+        try:
+            plugins.setParamValue(original, pid, idx, slot, 0, ug)
+            restored = True
+        except Exception:
+            pass
     if found is None or (shown.get(0.0) == shown.get(1.0) and not _close_enough(found[1], *want)):
         return {"ok": False,
                 "error": "parameter shows %r and %r at its ends, not a number in %r"
@@ -2662,7 +2676,7 @@ def h_plugins_resolve_param_target(p):
     value, reading, clamped = found
     return {"value": value, "reading": reading, "target": p.get("target"),
             "clamped": clamped, "verified": _close_enough(reading, *want),
-            "restored_to": original,
+            "restored": restored, "restored_to": original,
             "restore_note": "normalized restore dispatched in the same callback; "
                             "verify with plugins.getParam on the next call",
             "range": [shown.get(0.0), shown.get(1.0)]}

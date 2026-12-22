@@ -1,7 +1,7 @@
 """Compact domain router tools (default `FLMCP_TOOLSETS=compact`).
 
-Collapses the full 255-tool catalog into 10 domain router tools plus the 4 core
-discovery tools (14 tools total, ~7.3k tokens instead of ~76k — 90% smaller), while preserving
+Collapses the full flat-tool catalog into 11 domain router tools plus the 4 core
+discovery tools (15 tools total, ~7.3k tokens instead of ~76k — 90% smaller), while preserving
 strict Pydantic argument validation, JSON Schema `enum` discovery, accurate MCP
 annotations, `ToolError` reporting, and session action journaling.
 """

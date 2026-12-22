@@ -21,7 +21,7 @@ def test_compact_preset_is_default_and_covers_all_tools(monkeypatch):
         all_names = {t.name for t in all_tools}
         all_chars = len(json.dumps([t.model_dump(mode="json", exclude_none=True) for t in all_tools]))
 
-        # Unset FLMCP_TOOLSETS must default to the 14-tool compact surface.
+        # Unset FLMCP_TOOLSETS must default to the 15-tool compact surface.
         monkeypatch.delenv("FLMCP_TOOLSETS", raising=False)
         async with Client(build_app()) as client:
             compact_tools = (await client.list_tools()).tools
@@ -232,7 +232,7 @@ def test_compact_diagnose_keeps_findings_available_via_fl_mixer(monkeypatch):
 
 
 def test_compact_routers_dispatch_wave1_engines(monkeypatch, tmp_path):
-    """Wave 1 engines stay behind the 14 compact tools and dispatch by short alias."""
+    """Wave 1 engines stay behind the 15 compact tools and dispatch by short alias."""
     import importlib.util
 
     from fl_studio_mcp import flp_builder

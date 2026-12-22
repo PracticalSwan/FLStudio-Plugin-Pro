@@ -2155,7 +2155,7 @@ def test_step_preset_steps_without_in_callback_verification(monkeypatch):
         bridge._HANDLERS["plugins.stepPreset"]({"index": 0, "direction": "next", "times": 0})
 
 
-def test_param_fingerprint_reads_first_cap_params(monkeypatch):
+def test_param_fingerprint_reads_the_stubbed_param_count(monkeypatch):
     values = [0.1, 0.5, 0.9]
     _fake_param(monkeypatch, lambda v: "50%")
     monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 3)
@@ -2175,3 +2175,80 @@ def test_resolve_param_target_restores_original(monkeypatch):
     with pytest.raises(ValueError, match="target must be a number"):
         bridge._HANDLERS["plugins.resolveParamTarget"]({"index": 0, "param": 1, "target": "louder"})
     assert state["v"] == 0.5
+
+
+def test_param_fingerprint_caps_long_plugins_at_128_values(monkeypatch):
+    # A 200-param VST stays bounded: values stop at _FINGERPRINT_CAP entries,
+    # `count` reports the plugin's TRUE parameter count, and `capped` says so.
+    _fake_param(monkeypatch, lambda v: "50%")
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 200)
+    monkeypatch.setattr(bridge.plugins, "getParamValue", lambda i, *a: i / 200)
+    r = bridge._HANDLERS["plugins.paramFingerprint"]({"index": 0})
+    assert len(r["values"]) == bridge._FINGERPRINT_CAP == 128
+    assert r["values"] == [round(i / 200, 4) for i in range(128)]
+    assert r["count"] == 200
+    assert r["capped"] is True
+
+
+def test_resolve_param_target_reports_honest_failure_for_stepped_params(monkeypatch):
+    # A display-only parameter shows the same text at both ends, so no
+    # normalized position can hit the unit target: refuse with the stepped
+    # hint instead of inventing a value, and restore the original last.
+    state = _fake_param(monkeypatch, lambda v: "Off")
+    monkeypatch.setattr(bridge.plugins, "getParamName", lambda *a: "Mode")
+    writes = []
+
+    def set_param(v, *rest):
+        writes.append(v)
+        state["v"] = v
+    monkeypatch.setattr(bridge.plugins, "setParamValue", set_param)
+    r = bridge._HANDLERS["plugins.resolveParamTarget"]({"index": 0, "param": 0, "target": "5"})
+    assert r["ok"] is False
+    assert "Stepped parameters cannot resolve" in r["hint"]
+    assert "Off" in r["error"]  # the flat display is the refusal evidence
+    assert writes[-1] == 0.5 and state["v"] == 0.5  # original getParamValue value
+
+
+def test_probe_param_endpoints_reports_restored_false_when_restore_never_lands(monkeypatch):
+    # `restored` compares the display read AFTER the finally-restore: when the
+    # restore write never lands (mixer-slot lag, refused write), the flag must
+    # say False instead of assuming the normalized restore worked. The stub
+    # drops every write of the original value, so the knob stays at 1.0.
+    state = _fake_param(monkeypatch, lambda v: "%.2f" % v)
+    monkeypatch.setattr(bridge.plugins, "getParamCount", lambda *a: 4)
+    monkeypatch.setattr(bridge.plugins, "getParamName", lambda *a: "Level")
+    original = state["v"]
+    monkeypatch.setattr(bridge.plugins, "setParamValue",
+                        lambda v, *a: None if v == original else state.update(v=v))
+    r = bridge._HANDLERS["plugins.probeParamEndpoints"](
+        {"index": 0, "param": 2, "location": "channel"})
+    assert r["restored"] is False
+    assert r["original"] == 0.5 and r["original_display"] == "0.50"
+    assert r["endpoints"][2]["display"] == "1.00"  # what the knob was left showing
+
+
+def test_preset_names_resolves_mixer_location_target(monkeypatch):
+    # location='mixer' targets (track, slot) with useGlobalIndex=False: the
+    # handler must resolve the mixer path and enumerate that slot's presets.
+    _fake_param(monkeypatch, lambda v: "50%")
+    seen = []
+
+    def isValid(idx, slot, ug):
+        seen.append((idx, slot, ug))
+        return (idx, slot, ug) == (1, 0, False)
+    monkeypatch.setattr(bridge.plugins, "isValid", isValid)
+    monkeypatch.setattr(bridge.plugins, "getPresetCount", lambda *a: 2)
+    monkeypatch.setattr(bridge.plugins, "getName",
+                        lambda idx, slot, flag, i, ug: ["Default", "Loud"][i])
+    r = bridge._HANDLERS["plugins.presetNames"]({"index": 1, "slot": 0, "location": "mixer"})
+    assert seen == [(1, 0, False)]  # the mixer path, not the channel rack
+    assert r["count"] == 2 and [n["name"] for n in r["names"]] == ["Default", "Loud"]
+    assert r["errors"] == [] and r["truncated"] is False
+
+
+def test_preset_names_reports_structured_error_for_invalid_plugin_index(monkeypatch):
+    monkeypatch.setattr(bridge.plugins, "isValid", lambda *a: False)
+    r = bridge._HANDLERS["plugins.presetNames"]({"index": 9})
+    assert r["ok"] is False
+    assert r["error"] == "no plugin at channel 9"
+    assert "channel_info" in r["hint"] and "plugin_list_mixer_track" in r["hint"]

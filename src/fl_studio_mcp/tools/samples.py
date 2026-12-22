@@ -1,6 +1,6 @@
 """Sample validation, import and download tools (Batch 08).
 
-All three paths are offline-first by design: FL's scripting API cannot set a
+All six tools are offline-first by design: FL's scripting API cannot set a
 sample path or create channels live, so attachment happens on a saved `.flp`
 copy via the transaction builder and the project is reopened afterwards.
 Downloads run here, in the MCP host process (FL's sandbox has no sockets),

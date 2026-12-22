@@ -116,6 +116,10 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   in the stubs but at most 4 on FL 26.1.7, and the bridge handles both. On a
   sampler or an empty slot the tools return `no plugin at …` with a hint.
 - ✅ Preset navigation: `plugin_preset_count / next_preset / prev_preset`.
+  Stepping wraps around, and FL applies preset changes after the stepping
+  callback returns — `plugin_load_preset` therefore anchors at the init preset
+  and verifies with a fresh parameter fingerprint after the step
+  (live-proven 2026-12-21 on Fruity Delay 3).
 - ❌ `plugin_set_preset` (jump to a numeric preset) — `plugins.setPreset` is not
   exposed by FL's public Python API. The tool returns a structured error
   pointing at `plugin_next_preset` / `plugin_prev_preset`.
@@ -123,7 +127,9 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   plugin in FL's Plugin database (`plugin_search` lists it) and loads its .fst
   preset with `ui.launchAudioEditor`, which puts it in the track's next free
   slot. The Plugin Manager must have scanned third-party plugins first. Verified
-  on FL 26.1.7. `mixer_set_slot` turns a slot on or off and sets its mix.
+  on FL 26.1.7. Loading an unvetted `.fst` is an operator-present action: a
+  missing-plugin preset opens the modal error dialog described above.
+  `mixer_set_slot` turns a slot on or off and sets its mix.
 - ❌ **Loading instruments (generators) into the channel rack** — no API. On
   FL Studio 2026, `ui_show_picker("plugin")` opens the plugin picker so the
   user can choose one in a click; after that fLMCP fully automates the
@@ -215,8 +221,12 @@ script's `OnIdle`, so without the wake port the bridge never sees commands.
 Older FL versions that call `OnIdle` answer without it, at FL's idle rate.
 
 ### Modal dialogs
-Some FL functions open a modal dialog (arming Record asks what to record, and
-`pattern_clear` has been seen to ask for confirmation). While it is open FL's UI thread, and with it the bridge, waits.
+Some FL functions open a modal dialog (arming Record asks what to record,
+`pattern_clear` has been seen to ask for confirmation, and loading an `.fst`
+whose plugin is not installed opens FL's "plugin couldn't be found or opened"
+error — live-proven 2026-12-22: the load does not land, the slot stays empty,
+and the bridge waits ~10 minutes until a human answers). While a modal is open
+FL's UI thread, and with it the bridge, waits.
 Calls time out until the user answers it in FL.
 
 ### Final-audit transport and persistence boundaries

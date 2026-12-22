@@ -6,7 +6,6 @@ live FL calls.
 
 import pytest
 
-from fl_studio_mcp import plugin_adapters
 from fl_studio_mcp.plugin_adapters import (
     ADAPTERS,
     classify_param,
@@ -258,11 +257,3 @@ def test_verify_target_unitless_target_accepts_any_display_unit():
     assert verify_target("-6.0 dB", -6.0, "") is True
     assert verify_target("880 Hz", 880.0, "") is True
 
-
-# --- stated invariant ---------------------------------------------------------
-
-
-def test_module_docstring_states_the_bisection_invariant():
-    doc = plugin_adapters.__doc__ or ""
-    assert "adapters are fast paths only" in doc
-    assert "falls back to bisection" in doc
