@@ -1298,7 +1298,10 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         Returns the 0-based slot index it landed in so you can tune it via
         `plugin_set_param_value(..., location='mixer')`; fails if all allocated FX slots on
         the track are full or the preset cannot be resolved. (FL's API cannot load Channel
-        Rack instruments.)
+        Rack instruments.) WARNING (live-proven 2026-12-22): an `.fst` naming a plugin that is
+        not installed opens a MODAL error dialog in FL ("The plugin X couldn't be found or
+        opened") that blocks the bridge until a human answers it, and the receipt stays
+        unknown - only load presets you trust, with the operator present for unvetted files.
         """
         from .. import paths
         from ..plugin_database import resolve, resolve_preset

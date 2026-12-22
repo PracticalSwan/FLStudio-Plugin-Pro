@@ -210,7 +210,10 @@ def register(tools: ToolRegistrar) -> None:
 
         Use after positioning focus with `ui_browser_navigate`. Returns the resulting focused node
         caption and file type (or a structured unsupported response if the running FL version lacks
-        the corresponding `ui.*Browser*` function).
+        the corresponding `ui.*Browser*` function). Live finding (2026-12-22, operator-present test):
+        `select` on a sample node fires and reads the caption but does NOT load the sample into the
+        selected sampler channel - browser-based sample attachment is not a viable path; import via
+        `sample_import` and reopen the project instead.
         """
         return get_client().call("ui.browserSelect", action=action)
 
