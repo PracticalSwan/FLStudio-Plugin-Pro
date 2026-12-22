@@ -278,6 +278,63 @@ def test_resolve_refuses_mru_mismatch(tmp_path):
     assert res == {**res, "ok": False, "error": "project_path_unverified", "reason": "not_in_recent_projects"}
 
 
+def test_resolve_extensionless_title_by_content_match(tmp_path):
+    # FL 26.2.1 titles externally-authored projects by their project NAME
+    # without the .flp extension; resolution then content-matches the live
+    # project fingerprint against the bounded MRU candidates (found live
+    # 2026-12-23: typed project.save refused every such project, and a blind
+    # MRU rank-0 guess resolved a DIFFERENT file).
+    proj = _make_project(tmp_path / "SaveFlow.flp")  # title "Base", ppq 96, 1 channel
+    flp_builder.build_flp(tmp_path / "Other.flp", tempo=140.0, title="Other",
+                          channels=[{"name": "Kick", "kind": "sampler", "mixer_track": 1}],
+                          patterns=[{"index": 1, "name": "Drums",
+                                     "notes": [{"channel": 0, "midi": 60, "start_bar": 0.0,
+                                                "length_bars": 0.25}]}],
+                          dry_run=False)
+    other = tmp_path / "Other.flp"
+    fp = {"title": "Base", "channel_count": 1, "ppq": 96}
+    res = flp_transaction.resolve_live_project_path(
+        window_title="SaveFlow disposable - FL Studio 2026",
+        recent_paths=[other, proj], live_fingerprint=fp)
+    assert res["ok"] is True
+    assert Path(res["path"]) == proj.resolve()  # title match, not MRU order
+    assert res["resolved_via"] == "mru_content_match"
+
+
+def test_resolve_extensionless_refuses_without_live_fingerprint(tmp_path):
+    proj = _make_project(tmp_path / "SaveFlow.flp")
+    res = flp_transaction.resolve_live_project_path(
+        window_title="SaveFlow disposable - FL Studio 2026", recent_paths=[proj])
+    assert res["ok"] is False and res["reason"] == "no_saved_project_in_window_title"
+
+
+def test_resolve_extensionless_title_refuses_when_no_candidate_matches(tmp_path):
+    proj = _make_project(tmp_path / "SaveFlow.flp")
+    res = flp_transaction.resolve_live_project_path(
+        window_title="SaveFlow disposable - FL Studio 2026",
+        recent_paths=[proj], live_fingerprint={"title": "Something else",
+                                               "channel_count": 1, "ppq": 96})
+    assert res["ok"] is False and res["reason"] == "recent_project_missing_on_disk"
+
+
+def test_resolve_extensionless_title_refuses_ambiguous_matches(tmp_path):
+    a = _make_project(tmp_path / "A.flp")
+    b = _make_project(tmp_path / "B.flp")  # same title/channels/ppq, different file
+    res = flp_transaction.resolve_live_project_path(
+        window_title="Base - FL Studio 2026", recent_paths=[a, b],
+        live_fingerprint={"title": "Base", "channel_count": 1, "ppq": 96})
+    assert res["ok"] is False and res["error"] == "ambiguous_project"
+    assert len(res["candidates"]) == 2
+
+
+def test_resolve_untitled_title_never_falls_back_even_with_mru(tmp_path):
+    proj = _make_project(tmp_path / "Beat.flp")
+    res = flp_transaction.resolve_live_project_path(
+        window_title="Untitled - FL Studio 2026", recent_paths=[proj],
+        live_fingerprint={"title": "Base", "channel_count": 1, "ppq": 96})
+    assert res["ok"] is False and res["reason"] == "no_saved_project_in_window_title"
+
+
 def test_resolve_refuses_missing_file(tmp_path):
     res = flp_transaction.resolve_live_project_path(
         window_title="MyBeat.flp - FL Studio 2026", recent_paths=[tmp_path / "MyBeat.flp"]

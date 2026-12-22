@@ -525,7 +525,14 @@ def register(tools: ToolRegistrar) -> None:
         title = fl_windows.fl_main_window_title(expected_pid=pid) if type(pid) is int and pid > 0 else None
         if not title:
             return {"ok": False, "status": "unverified", "error": "Cannot bind FL window to the controller"}
-        target = flp_transaction.resolve_live_project_path(window_title=title)
+        try:
+            from ..remote_profile import project_state
+
+            live_fp = project_state(client.call("project.metadata"))
+        except Exception as exc:  # noqa: BLE001 - refuse rather than guess the file
+            return {"ok": False, "status": "unverified", "error": "Cannot read the live project fingerprint",
+                    "detail": f"{type(exc).__name__}: {exc}"}
+        target = flp_transaction.resolve_live_project_path(window_title=title, live_fingerprint=live_fp)
         if target.get("ok") is not True:
             return {"ok": False, "status": "unverified", "error": "Cannot establish saved project path",
                     "hint": "Use FL Studio Save As for untitled or ambiguous projects.", "target": target}
@@ -534,8 +541,20 @@ def register(tools: ToolRegistrar) -> None:
         flags = client.call("project.changedFlag")
         if type(flags.get("flag")) is not int or flags["flag"] not in (0, 1, 2):
             return {"ok": False, "status": "unverified", "error": "Project change flag unavailable"}
-        if flags["flag"] == 0 and flp_parser.inspect_flp(path).get("ok") is True:
-            return {"ok": True, "status": "already_saved", "path": str(path), "sha256": before}
+        if flags["flag"] == 0:
+            # FL's own dirty flag misses SCRIPT-side edits (live finding
+            # 2026-12-23: patterns.create left flag=0 with the pattern only in
+            # memory), so "already saved" additionally requires the on-disk
+            # fingerprint to agree with the live session - a pattern-count
+            # mismatch is exactly a pending script edit.
+            disk = flp_parser.inspect_flp(path)
+            disk_fp = {"title": disk.get("title"),
+                       "channel_count": len(disk.get("channels", [])),
+                       "pattern_count": len(disk.get("patterns", [])),
+                       "ppq": disk.get("ppq")}
+            live = {k: live_fp.get(k) for k in disk_fp}
+            if disk.get("ok") is True and all(disk_fp[k] == live[k] for k in disk_fp):
+                return {"ok": True, "status": "already_saved", "path": str(path), "sha256": before}
         try:
             result = client.call("project.save")
             if result.get("dispatched") is not True:

@@ -103,6 +103,25 @@ def _same_name(a: str, b: str) -> bool:
     return a.casefold() == b.casefold() if _case_insensitive_fs() else a == b
 
 
+def _extensionless_title_name(title: str) -> str | None:
+    """A non-empty project name from the title that merely lacks `.flp`.
+
+    FL 26.2.1 titles externally-authored projects by their project name
+    ("SaveFlow disposable - FL Studio 2026"). Returns None for empty titles,
+    FL-only titles, `Untitled` projects and titles that already name a `.flp`
+    (those are `parse_fl_window_title`'s domain)."""
+    if not isinstance(title, str) or not title.strip():
+        return None
+    parts = [p.strip() for p in title.strip().split(" - ")]
+    kept = [p.strip("*").strip() for p in parts if p and not _FL_TITLE_SEGMENT_RE.match(p.strip("*").strip())]
+    if len(kept) != 1:
+        return None
+    name = kept[0]
+    if not name or name.casefold() == "untitled" or name.casefold().endswith(".flp"):
+        return None
+    return name
+
+
 def parse_fl_window_title(title: str) -> str | None:
     """The `.flp` file name shown in FL's main window title, or None.
 
@@ -286,6 +305,7 @@ def resolve_live_project_path(
     recent_paths: list[Path] | None = None,
     expected_save_ts: float | None = None,
     max_mtime_skew_sec: float = 15.0,
+    live_fingerprint: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The saved `.flp` behind FL's window, only when every signal agrees.
 
@@ -300,6 +320,84 @@ def resolve_live_project_path(
     never guesses between same-named projects.
     """
     name = parse_fl_window_title(window_title)
+    if name is None and _extensionless_title_name(window_title):
+        # FL 26.2.1 titles externally-authored projects (e.g. built offline by
+        # flp_builder and opened from disk) by their PROJECT NAME with no
+        # .flp extension - "SaveFlow disposable - FL Studio 2026" - so the
+        # title no longer names the file and the name-based resolution below
+        # cannot run (found live 2026-12-23: typed project.save refused every
+        # such project). Fall back to FL's most-recent MRU entry - the file FL
+        # opened last, which for the single-instance local bridge IS the
+        # window's project - and keep every downstream guard intact: the typed
+        # save still requires a dirty change flag, dispatches the native save
+        # and verifies the sha of exactly this path changed on disk. Untitled
+        # or FL-only titles are NOT eligible (an untitled save pops FL's
+        # Save-As dialog instead of writing a file).
+        entries = ([(Path(p), frozenset()) for p in recent_paths]
+                   if recent_paths is not None else _recent_mru_entries())
+        if not entries:
+            return _unsaved("no_saved_project_in_window_title", window_title=window_title)
+        if not live_fingerprint:
+            # Without the live fingerprint there is no safe way to know WHICH
+            # file the extension-less title refers to - MRU rank-0 proved wrong
+            # live (a command-line-opened file never enters the MRU). Refuse.
+            return _unsaved("no_saved_project_in_window_title", window_title=window_title,
+                            candidate=str(entries[0][0]),
+                            hint="this FL build does not name the file in the title and the "
+                                 "live project fingerprint was unavailable; use File > Save as")
+        # Content-exact resolution: parse the bounded MRU candidate set and
+        # keep files whose parsed identity matches the LIVE project. When FL
+        # opened the file from the command line it never entered the MRU
+        # (observed live: rank-0 was a different, older project), so the match
+        # count must be exactly one or we refuse rather than guess.
+        from . import flp_parser  # lazy: keeps this module import-light
+
+        matches: list[Path] = []
+        for candidate_path, _ranks in entries[:12]:
+            try:
+                resolved_c = candidate_path.expanduser().resolve()
+                if not resolved_c.is_file():
+                    continue
+                info = flp_parser.inspect_flp(resolved_c)
+            except (OSError, ValueError):
+                continue
+            if not info.get("ok"):
+                continue
+            candidate_fp = {
+                "title": info.get("title"),
+                "channel_count": len(info.get("channels", [])),
+                "ppq": info.get("ppq"),
+            }
+            # pattern_count is deliberately NOT compared: the session is dirty
+            # by definition when a save is pending (the created pattern that
+            # made it dirty is not on disk yet).
+            wanted = {k: live_fingerprint.get(k) for k in candidate_fp}
+            if wanted == candidate_fp:
+                matches.append(resolved_c)
+        if len(matches) == 1:
+            return {
+                "ok": True,
+                "path": str(matches[0]),
+                "resolved_via": "mru_content_match",
+                "window_title": window_title,
+                "note": "title does not name the file on this FL build; resolved by "
+                        "matching the live project fingerprint against the recent-file "
+                        "candidates - the change-flag, receipt and sha-change guards "
+                        "of the typed save still apply",
+            }
+        if not matches:
+            return _unsaved("recent_project_missing_on_disk", window_title=window_title,
+                            candidate=str(entries[0][0]),
+                            hint="no recent-file candidate matches the live project "
+                                 "fingerprint; save once in FL Studio (Ctrl+S) so the "
+                                 "file lands in FL's recent list, or use File > Save as")
+        return {
+            "ok": False,
+            "error": "ambiguous_project",
+            "window_title": window_title,
+            "candidates": [str(m) for m in matches],
+            "hint": AMBIGUOUS_HINT,
+        }
     if name is None:
         return _unsaved("no_saved_project_in_window_title", window_title=window_title)
     if expected_save_ts is not None and (

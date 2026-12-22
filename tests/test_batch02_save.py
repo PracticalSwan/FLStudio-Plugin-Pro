@@ -29,6 +29,11 @@ def test_save_verifies_actual_file_and_changed_flag(tmp_path, monkeypatch, persi
             nonlocal changed
             if action == "meta.ping":
                 return {"ok": True, "pid": 10}
+            if action == "project.metadata":
+                # The typed save fingerprints the live project so the
+                # extension-less-title resolver can content-match its file.
+                return {"title": "Base", "channel_count": 1, "pattern_count": 1,
+                        "mixer_tracks": 18, "ppq": 96}
             if action == "project.changedFlag":
                 return {"ok": True, "flag": int(changed)}
             assert action == "project.save"
