@@ -98,3 +98,13 @@ def test_short_trailing_block_handles_true_peak_slice(tmp_path):
     sf.write(path, 0.25 * np.sin(2 * math.pi * 1000 * np.arange(n) / rate), rate, subtype="FLOAT")
     d = loudness.measure(path)
     assert d["true_peak_dbtp"] is not None and d["seconds"] == pytest.approx(n / rate)
+
+
+def test_lra_steady_tone_is_zero_like_ebur128(tmp_path):
+    # Batch 09 cross-check regression: the short-term LRA distribution was
+    # padded with 1.5 s of synthetic zeros, so a steady tone reported
+    # LRA = 1.1539 LU (10th percentile landed in the fabricated decay ramp)
+    # while ffmpeg ebur128 and loudnorm both report 0.0 LU. The distribution
+    # must cover short-term windows of the real programme only.
+    d = loudness.measure(tone(tmp_path, seconds=10, name="steady.wav"))
+    assert d["lra_lu"] == pytest.approx(0.0, abs=0.5)

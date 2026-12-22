@@ -184,8 +184,9 @@ def live_bridge_state() -> dict:
 
 def binding_is_current(binding: dict | None, live: dict) -> bool:
     """True only when the recorded vouching covers exactly this generation AND
-    this project structure. Identity drift or fingerprint drift forces the
-    explicit `--approve-target` consent step (a human must look at FL)."""
+    this project structure. Fingerprint drift (a different loaded project)
+    forces the explicit `--approve-target` consent step (a human must look at
+    FL); launch() alone auto re-binds after a pure identity rotation."""
     if not binding or binding.get("binding") != "operator-mediated":
         return False
     if binding.get("identity") != live["ping"].get("identity"):
@@ -203,8 +204,13 @@ def _client_setup_error() -> StartError:
 
 def launch(config: dict, live: dict, *, approve: bool) -> int:
     """Spawn the dedicated launcher as a child; it owns gating, credential and
-    readiness. Reuse requires a current recorded binding; anything else needs
-    explicit `--approve-target` (printed fingerprint, human vouches at FL)."""
+    readiness. Reuse requires a recorded binding that still covers the live
+    identity AND project. When only the identity rotated after an FL restart
+    and the loaded project still matches the recorded fingerprint, plain
+    `flmcp start` re-binds automatically (one printed notice); the child's
+    `--operator-approve-target` capture re-records the binding for the new
+    identity. A different loaded project still needs explicit
+    `--approve-target` (printed fingerprint, human vouches at FL)."""
     import re
 
     if re.fullmatch(_TUNNEL_ID, str(config.get("tunnel_id") or "")) is None:
@@ -223,7 +229,20 @@ def launch(config: dict, live: dict, *, approve: bool) -> int:
     config["client_path"] = client
     binding = newest_binding(config["tunnel_id"])
     reuse = binding_is_current(binding, live)
-    if not reuse and not approve:
+    rotated = (not reuse and not approve
+               and binding is not None
+               and binding.get("binding") == "operator-mediated"
+               and binding.get("identity") != live["ping"].get("identity")
+               and binding.get("project_fingerprint") == live["fingerprint"])
+    if rotated:
+        # Operator-directed: a pure identity rotation with an unchanged project
+        # re-binds without the manual approval ceremony. The child below still
+        # runs the full consistent-approval capture, so it re-records the
+        # binding from this same live state and refuses if the project moves.
+        print("Identity rotated after an FL restart; the loaded project matches "
+              "the recorded fingerprint (title/counts/ppq) - re-binding automatically",
+              flush=True)
+    elif not reuse and not approve:
         shown = binding.get("project_fingerprint") if binding else None
         raise StartError(
             "The recorded operator binding does not cover the currently loaded "
@@ -360,8 +379,10 @@ def main(argv: list[str] | None = None) -> int:
         description="One-command start/stop for the dedicated tunnel + remote MCP chain. "
                     "Reads the per-user config in %LOCALAPPDATA%\\FLStudioPluginPro, derives "
                     "the live identity from the bridge heartbeat and reuses the recorded "
-                    "operator binding while it still matches; a new generation needs "
-                    "--approve-target after you verify the project at the FL window.")
+                    "operator binding while the loaded project still matches it; a pure "
+                    "identity rotation after an FL restart re-binds automatically, while a "
+                    "changed project needs --approve-target after you verify the project "
+                    "at the FL window.")
     parser.add_argument("--client", help="path to the official tunnel-client.exe (stored)")
     parser.add_argument("--tunnel-id", help="your provisioned tunnel ID (stored/discovered)")
     parser.add_argument("--profile", choices=("read", "tempo"), help="remote profile (stored)")
@@ -369,9 +390,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--midi-port", help="MIDI wake port name (default fLMCP)")
     parser.add_argument("--config", type=Path, help="alternate config file")
     parser.add_argument("--approve-target", action="store_true",
-                        help="vouch for the CURRENTLY loaded generation/project after an FL "
-                             "restart or project change; verify the printed fingerprint at "
-                             "the FL window first")
+                        help="vouch for the CURRENTLY loaded project when it differs from "
+                             "the recorded binding (an identity-only rotation re-binds "
+                             "automatically without this flag); verify the printed "
+                             "fingerprint at the FL window first")
     parser.add_argument("--stop", action="store_true", help="stop the running runtime")
     args = parser.parse_args(argv)
     overrides = {"client": args.client, "tunnel_id": args.tunnel_id,

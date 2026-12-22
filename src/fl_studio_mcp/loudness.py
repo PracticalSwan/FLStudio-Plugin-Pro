@@ -1,4 +1,17 @@
-"""File-based BS.1770 loudness and stereo measurements. Audio extras load on demand."""
+"""File-based BS.1770 loudness and stereo measurements. Audio extras load on demand.
+
+Cross-validated 2026-12-23 (batch 09) against ffmpeg 9.0.1 ebur128=peak=true and
+loudnorm=print_format=json on synthesized known-answer fixtures: integrated
+within 0.07 LU, true peak within 0.01 dB, LRA within 0.5 LU. Known-answer
+derivations: the K-weighting amplitude gain at 1 kHz is +0.691 dB (RLB high-pass
+is ~0 dB there), so the -0.691 offset cancels it for dual-mono and a sine with
+per-channel peak level L dBFS measures L LUFS (a 0 dBFS sine in a single channel
+reads -3.01 LKFS). Gated meters return JSON null for digital silence where
+ebur128 clamps I to -70.0 LUFS and loudnorm prints -inf. The loudness-range
+distribution covers short-term windows of the real programme only; zero-padding
+past the end would fabricate decay windows that inflate LRA by ~1.15 LU on
+steady material. Fixture and run evidence: evidence/batch09/.
+"""
 
 from __future__ import annotations
 
@@ -118,7 +131,10 @@ def measure(path: str) -> dict:
     gated = _gated(momentary, -10)
     lra = None
     if len(short):
-        distribution = _gated(_windows([*energy, *([0]*15)], 30), -20)
+        # Real programme only: zero-padding the tail fabricated decay windows
+        # that put the 10th percentile ~1.15 LU below a steady programme's true
+        # floor (ffmpeg ebur128/loudnorm report 0.0 LRA there).
+        distribution = _gated(short, -20)
         if len(distribution):
             levels = np.percentile(10*np.log10(distribution), [10, 95], method="nearest")
             lra = float(levels[1] - levels[0])

@@ -304,10 +304,17 @@ def register(tools: ToolRegistrar) -> None:
     ) -> dict[str, Any]:
         """Analyze an audio file offline to detect BPM, musical key, beat/onset timings, loudness, and optional MIDI melody notes.
 
-        Use before `song_to_dnb_flip`, `audio_slice`, or matching FL's project tempo and key
-        to a sample; use `audio_loudness_report` for broadcast-grade BS.1770 mastering metrics,
-        or `voice_transcribe_file` for standalone note transcription with pitch-range controls.
-        Requires the `[audio]` extra (`ok=False` if missing or file not found).
+        BPM comes from librosa's beat tracker and reads a few percent low on
+        strict metronome content (a synthesized 120 BPM click measures 117.5 -
+        cross-checked against ffmpeg in evidence/batch09); treat it as a guide
+        and verify against the project tempo for tight syncing. Key detection
+        was cross-checked on synthesized scales. Use before `song_to_dnb_flip`,
+        `audio_slice`, or matching FL's project tempo and key to a sample; use
+        `audio_loudness_report` for broadcast-grade BS.1770 mastering metrics
+        (that meter IS cross-validated to <=0.1 LU against ffmpeg), or
+        `voice_transcribe_file` for standalone note transcription with
+        pitch-range controls. Requires the `[audio]` extra (`ok=False` if
+        missing or file not found).
         """
         err = _check_audio_deps(polyphonic and extract_melody)
         if err:

@@ -3,8 +3,8 @@
 The live launch path (the real tunnel-client, DPAPI credential, readiness
 probe) is qualified on Windows only and is proven end to end against the real
 bridge before operator use; these tests pin the pure decision logic: config
-validation, binding discovery, the reuse-vs-explicit-consent decision, and the
-stop path's ownership refusals.
+validation, binding discovery, the reuse / identity-rotation auto re-bind /
+explicit-consent decision, and the stop path's ownership refusals.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from fl_studio_mcp import startup
 from fl_studio_mcp.startup import StartError
 
 IDENTITY = {"controller": "33324:1797825741656951000:637645031000000", "project": 0}
+NEW_IDENTITY = {"controller": "999:1:2", "project": 0}
 FINGERPRINT = {"title": "fixture", "channel_count": 1, "pattern_count": 2,
                "mixer_tracks": 18, "ppq": 96}
 
@@ -46,6 +47,80 @@ class TestBindingIsCurrent:
     def test_no_binding_or_wrong_kind_forces_consent(self):
         assert startup.binding_is_current(None, live_state()) is False
         assert startup.binding_is_current(make_binding(kind="native"), live_state()) is False
+
+
+class TestLaunchAutoRebind:
+    """`flmcp start` re-binds by itself after a pure identity rotation; a
+    changed loaded project still needs the explicit consent ceremony."""
+
+    def _prepare(self, monkeypatch, tmp_path):
+        exe = tmp_path / "tunnel-client.exe"
+        exe.write_bytes(b"MZ")  # existence and suffix are what startup checks
+        monkeypatch.setattr(startup, "newest_binding", lambda tid: make_binding())
+        seen = {}
+
+        class Completed:
+            returncode = 0
+
+        def fake_run(argv, check=False):
+            seen["argv"] = argv
+            return Completed()
+
+        monkeypatch.setattr(startup.subprocess, "run", fake_run)
+        config = {"client": str(exe), "tunnel_id": "tunnel_" + "a" * 32}
+        return seen, config
+
+    def test_identity_rotation_with_equal_fingerprint_rebinds(self, tmp_path, monkeypatch,
+                                                              capsys):
+        seen, config = self._prepare(monkeypatch, tmp_path)
+        rc = startup.launch(config, live_state(identity=NEW_IDENTITY), approve=False)
+        assert rc == 0
+        argv = seen["argv"]
+        # The child still runs the approval capture, targeted at the NEW identity,
+        # so it re-records the binding for the rotated generation.
+        assert "--operator-approve-target" in argv
+        assert json.loads(argv[argv.index("--target") + 1]) == NEW_IDENTITY
+        assert "re-binding automatically" in capsys.readouterr().out
+
+    def test_changed_project_still_refuses_and_spawns_nothing(self, tmp_path, monkeypatch):
+        seen, config = self._prepare(monkeypatch, tmp_path)
+        drifted = dict(FINGERPRINT, pattern_count=3)
+        with pytest.raises(StartError, match="--approve-target"):
+            startup.launch(config, live_state(identity=NEW_IDENTITY, fingerprint=drifted),
+                           approve=False)
+        assert "argv" not in seen  # the refusal happens before any child spawn
+
+
+class TestLiveBridgeState:
+    def _install_bridge(self, monkeypatch, ping, metadata):
+        class FakeBridge:
+            def ping(self):
+                return ping
+
+            def call(self, action, **params):
+                assert action == "project.metadata"
+                return metadata
+
+        monkeypatch.setattr("fl_studio_mcp.bridge_client.BridgeClient", FakeBridge)
+
+    def _ready_ping(self, bridge_version):
+        from fl_studio_mcp import __version__
+        from fl_studio_mcp.protocol import PROTOCOL
+
+        return {"project_state": "ready", "protocol": PROTOCOL,
+                "bridge_version": bridge_version or __version__, "identity": IDENTITY}
+
+    def test_version_mismatch_refuses_even_when_fingerprint_matches(self, monkeypatch):
+        self._install_bridge(monkeypatch, self._ready_ping("0.0.0-not-our-build"),
+                             dict(FINGERPRINT))
+        with pytest.raises(StartError, match="not ready for this build"):
+            startup.live_bridge_state()
+
+    def test_matching_build_returns_ping_and_fingerprint(self, monkeypatch):
+        self._install_bridge(monkeypatch, self._ready_ping(None), dict(FINGERPRINT))
+        live = startup.live_bridge_state()
+        assert live["ping"]["identity"] == IDENTITY
+        assert live["fingerprint"] == FINGERPRINT
 
 
 class TestLoadConfig:
@@ -169,7 +244,8 @@ class TestMain:
         monkeypatch.setattr(startup, "discover_tunnel_id", lambda: "tunnel_" + "a" * 32)
         monkeypatch.setattr(startup, "newest_binding", lambda tid: make_binding())
         monkeypatch.setattr(startup, "live_bridge_state",
-                            lambda: live_state(identity={"controller": "999:1:2", "project": 0}))
+                            lambda: live_state(identity=NEW_IDENTITY,
+                                               fingerprint=dict(FINGERPRINT, pattern_count=3)))
         exe = tmp_path / "tunnel-client.exe"
         exe.write_bytes(b"MZ")
         assert startup.main(["--client", str(exe), "--tunnel-id", "tunnel_" + "a" * 32]) == 2
