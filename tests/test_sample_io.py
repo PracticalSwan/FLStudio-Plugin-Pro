@@ -95,11 +95,20 @@ def _bare_ogg_bytes() -> bytes:
     )
 
 
-def _flac_bytes(total: int = 4410, rate: int = 44100, channels: int = 2) -> bytes:
+def _flac_bytes(total: int = 4410, rate: int = 44100, channels: int = 2,
+                padding_block: bool = False) -> bytes:
     packed = (rate << 44) | ((channels - 1) << 41) | ((16 - 1) << 36) | total
     si = bytearray(34)
     si[10:18] = packed.to_bytes(8, "big")
-    return b"fLaC" + bytes([0x80]) + (34).to_bytes(3, "big") + bytes(si)
+    # 0x80 on the first header means "last metadata block"; real encodes only
+    # set it on the FINAL block, so a STREAMINFO-then-PADDING layout is the
+    # normal multi-block shape (the 2026-12-23 audit found the validator
+    # refused exactly that shape).
+    first_flags = 0x00 if padding_block else 0x80
+    blob = b"fLaC" + bytes([first_flags]) + (34).to_bytes(3, "big") + bytes(si)
+    if padding_block:
+        blob += bytes([0x81]) + (64).to_bytes(3, "big") + bytes(64)
+    return blob
 
 
 def _pcm8_wav(path: Path) -> bytes:
@@ -182,6 +191,18 @@ def test_validate_flac_accepted(tmp_path):
     assert info["sample_rate"] == 44100
     assert info["channels"] == 2
     assert info["duration_seconds"] == pytest.approx(0.1, rel=1e-6)
+
+
+def test_validate_flac_accepts_multi_block_metadata(tmp_path):
+    # Real encodes put VORBIS_COMMENT/SEEKTABLE/PADDING after STREAMINFO: the
+    # first block header carries NO last-flag (0x00). The old `flags & 0x80`
+    # check refused exactly this shape - caught live on a genuine Wikimedia
+    # FLAC during the 2026-12-23 audit.
+    src = tmp_path / "multi.flac"
+    src.write_bytes(_flac_bytes(padding_block=True))
+    info = sample_io.validate_sample(src)
+    assert info["format"] == "flac"
+    assert info["sample_rate"] == 44100
 
 
 def test_validate_mp3_accepted(tmp_path):

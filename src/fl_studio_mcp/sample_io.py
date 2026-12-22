@@ -201,9 +201,13 @@ def _validate_ogg_wav(walk: dict[str, Any]) -> dict[str, Any]:
 def _validate_flac(data: bytes) -> dict[str, Any]:
     if len(data) < 42:
         raise ValueError("FLAC file is too short to contain a STREAMINFO block")
+    # Bit 7 of the first metadata-block header is the LAST-BLOCK flag, NOT a
+    # STREAMINFO marker: real encodes set it only on the final block, so
+    # testing `flags & 0x80` here refused every multi-block FLAC (found live
+    # by the 2026-12-23 audit workflow on a genuine Wikimedia FLAC). The block
+    # TYPE (low 7 bits) being 0 IS the STREAMINFO check - STREAMINFO is
+    # mandatory first by the FLAC format spec.
     flags = data[4]
-    if not flags & 0x80:  # STREAMINFO must be the first metadata block
-        raise ValueError("FLAC STREAMINFO block is not first; file is corrupt")
     if (flags & 0x7F) != 0 or int.from_bytes(data[5:8], "big") < 34:
         raise ValueError("FLAC first metadata block is not STREAMINFO")
     si = data[8:42]
