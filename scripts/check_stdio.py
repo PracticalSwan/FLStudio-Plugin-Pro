@@ -30,8 +30,8 @@ async def check() -> None:
         async with Client(params, read_timeout_seconds=20) as client:
             tools = (await client.list_tools()).tools
             names = {tool.name for tool in tools}
-            assert len(names) == len(tools) == 14, names
-            assert {"fl_ping", "fl_search_tools", "fl_project", "fl_piano_roll"} <= names
+            assert len(names) == len(tools) == 15, names
+            assert {"fl_ping", "fl_search_tools", "fl_project", "fl_piano_roll", "fl_samples"} <= names
             result = await client.call_tool("fl_ping", {})
             assert not result.is_error, result.content
             data = result.structured_content
@@ -43,7 +43,7 @@ async def check() -> None:
             assert data["midi_bridge"]["online"] is False, data
             assert data["piano_roll"]["installed"] is False, data
             assert data["available_capabilities"] == [], data
-            print("PASS: real stdio, 14 unique tools, truthful offline status")
+            print(f"PASS: real stdio, {len(names)} unique tools, truthful offline status")
 
 
 if __name__ == "__main__":
