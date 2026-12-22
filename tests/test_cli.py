@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import time
 
@@ -119,7 +120,10 @@ def test_doctor_accepts_wake_only_bridge_with_stale_heartbeat(tmp_path, monkeypa
                         lambda **kw: _FakeBridge(error=RuntimeError("bridge unavailable")))
     assert cli.main(["doctor"]) == 1
     out = capsys.readouterr().out
-    assert "ping failed" in out and "600s old" in out
+    # The doctor prints the heartbeat's REAL age ({age:.0f}); a slow runner
+    # takes >0.5s between the fixture write above and this pass, so the exact
+    # "600s" string is a race. Assert the intent: a stale age is reported.
+    assert "ping failed" in out and re.search(r"is \d{3,}s old", out)
 
 
 @pytest.mark.parametrize(("instances", "age", "wakes", "expected"), [
