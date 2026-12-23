@@ -152,7 +152,8 @@ the user). Tempo 96 BPM, pattern 3, lead channel 4, 128 steps.
 1. `fl_transport` action `set_tempo` args `{bpm: 96}`; confirm with
    `fl_transport` action `status` reporting `bpm: 96.0`.
 2. `fl_patterns` action `set_length` args `{index: 3, steps: 128}`; expect a
-   receipt with `steps: 128`, `bars: 8.0`.
+   receipt with `requested_steps: 128`, `length_steps: 128`,
+   `length_beats: 32.0`, `length_bars: 8.0`, `steps_per_bar: 16.0`.
 3. Statement, bars 0-2, `fl_piano_roll` action `add_notes` args
    `{channel: 4, pattern: 3, clear_first: true, notes: [...]}` with:
 
@@ -164,7 +165,7 @@ the user). Tempo 96 BPM, pattern 3, lead channel 4, 128 steps.
 {"midi": 67, "time_bars": 1.0,   "duration_bars": 0.25,  "velocity": 0.8}
 {"midi": 64, "time_bars": 1.25,  "duration_bars": 0.25,  "velocity": 0.75}
 {"midi": 65, "time_bars": 1.625, "duration_bars": 0.25,  "velocity": 0.7}
-{"midi": 64, "time_bars": 1.875, "duration_bars": 0.125, "velocity": 0.65}
+{"midi": 67, "time_bars": 1.875, "duration_bars": 0.125, "velocity": 0.65}
 ```
 
    Head contour: up, down, down. Rests at bars 0.75-1.0 and 1.5-1.625.

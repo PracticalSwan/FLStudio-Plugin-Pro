@@ -316,15 +316,16 @@ def claim_lifecycle(tunnel_id):
 
 # Only normal, successfully authenticated exits get this marker. Failed,
 # interrupted, legacy and unexpected profiles are retained for diagnosis.
+STOP_MARKER = "stop-requested"
 _RUN_FILES = frozenset({_PROFILE + ".yaml", "health.url", "runtime.pid",
-                        "recovery.jsonl"})
+                        "recovery.jsonl", "operator-target-binding.json",
+                        STOP_MARKER})
 COMPLETED_MARKER = ".completed.json"
 _KEEP_COMPLETED = 5
 
 # Automatic tunnel recovery (operator-directed): the supervisor relaunches the
 # official runtime when it exits on its own, unless `flmcp stop` recorded a
 # stop marker in every live run directory before touching any process.
-STOP_MARKER = "stop-requested"
 _BACKOFF_START_SECONDS = 2.0
 _BACKOFF_MAX_SECONDS = 60.0
 _RESTART_WINDOW_SECONDS = 600.0
@@ -585,7 +586,16 @@ def main():
     if re.fullmatch(r"tunnel_[a-z0-9]{32}", args.tunnel_id) is None:
         parser.error("Expected a newly provisioned official tunnel ID")
     # Claim before creating profiles, prompting, rotating or launching children.
-    claim_lifecycle(args.tunnel_id)
+    try:
+        claim_lifecycle(args.tunnel_id)
+    except RuntimeError as exc:
+        # A live supervisor (or one parked at the key prompt) owns the job: a
+        # bare traceback told the user nothing about the tunnel actually
+        # still running (round-3 seams finding).
+        raise SystemExit(
+            f"{exc}. The dedicated tunnel for this ID is already running and "
+            "still supervised - keep using it, or run `flmcp stop` first to "
+            "replace it.") from None
     # Match the native preflight to the child environment, not inherited overrides.
     os.environ.clear()
     os.environ.update(env)
@@ -704,8 +714,8 @@ def _clear_stale_locators(directory) -> None:
             if target.exists():
                 regular_path(target)
                 target.unlink()
-        except OSError:
-            pass
+        except (OSError, ValueError):
+            pass  # a reparse-point locator must not kill the supervisor
 
 
 def supervise_runtime(client, directory, env, key, credential, *, enroll,
@@ -735,6 +745,8 @@ def supervise_runtime(client, directory, env, key, credential, *, enroll,
     restarts: list[float] = []
     delay = _BACKOFF_START_SECONDS
     while True:
+        if stop_requested(directory):
+            return  # stop landed while we were backing off: do not spawn again
         env[_KEY_ENV] = key if enroll else loader(credential)
         started = mono()
         exit_code = 0
@@ -782,6 +794,14 @@ def supervise_runtime(client, directory, env, key, credential, *, enroll,
                 f"{_RESTART_WINDOW_SECONDS // 60} minutes; giving up so a broken "
                 "runtime cannot loop forever. Inspect " + str(directory) +
                 " and run `flmcp start` again.")
+        if (failed_ready is not None and isinstance(failed_ready, (ValueError, OSError))
+                and not isinstance(failed_ready, TimeoutError)):
+            # A corrupt credential blob or locked file is an operator problem:
+            # surface it with the same guidance the crash loop gets instead of
+            # a bare traceback (round-3 audit).
+            raise SystemExit(
+                f"Dedicated tunnel runtime could not be relaunched: {failed_ready}. "
+                "Inspect " + str(directory) + " and run `flmcp start` again.")
         reason = (f"readiness failed ({failed_ready})" if failed_ready is not None
                   else f"exited with code {exit_code}")
         print(f"Dedicated tunnel runtime {reason}; recovering in {delay:.0f}s "

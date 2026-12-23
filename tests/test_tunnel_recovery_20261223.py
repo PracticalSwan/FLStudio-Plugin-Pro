@@ -150,10 +150,11 @@ def test_long_tenure_resets_crash_budget(tmp_path):
 
 
 def test_stop_marker_before_failed_attempt_stands_down(tmp_path):
+    # Round-3 seams: the pre-spawn marker check now stands down before the
+    # first spawn, so a marker present at loop entry means no attempt at all.
     (tmp_path / launch.STOP_MARKER).write_text(STOP, encoding="ascii")
     run = run_supervisor(tmp_path, [{"exit": 1}])
-    assert run.calls == ["spawn", "ready"]  # one spawn, no recovery cycle
-    assert run.sleeps == [] and run.processes[0].terminated
+    assert run.calls == [] and run.sleeps == [] and not run.processes
     assert not (tmp_path / "recovery.jsonl").exists()
 
 
@@ -342,3 +343,43 @@ def test_stop_stale_locator_reports_marker_without_killing(tmp_path, monkeypatch
 def test_stop_requested_is_false_for_missing_paths(tmp_path):
     assert launch.stop_requested(tmp_path / "absent-run") is False
     assert launch.stop_requested(tmp_path) is False
+
+
+def test_pre_present_marker_prevents_first_spawn(tmp_path):
+    # Round-3 seams: a stop that landed during the backoff sleep used to spawn
+    # one extra runtime generation before the post-readiness marker check saw
+    # the marker. The supervisor now checks before every spawn.
+    marker = tmp_path / "stop-requested"
+    marker.write_text("0\n", encoding="ascii")
+    calls = []
+    run_supervisor(tmp_path, specs=[], calls=calls)
+    assert calls == []
+
+
+def test_claim_conflict_reports_running_tunnel(monkeypatch, tmp_path):
+    # Round-3 seams: a second `flmcp start` while a supervisor owns the job
+    # printed a bare RuntimeError traceback. main() now converts it to a
+    # clear SystemExit naming the running tunnel and `flmcp stop`.
+    exe = tmp_path / "tunnel-client.exe"
+    exe.write_bytes(b"")
+    monkeypatch.setattr(launch, "claim_lifecycle",
+                        lambda tid: (_ for _ in ()).throw(RuntimeError("Dedicated tunnel lifecycle is already owned")))
+    argv = ["flmcp-tunnel-launch", "--client", str(exe), "--tunnel-id", "tunnel_" + "a" * 32]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit, match="already running"):
+        launch.main()
+
+
+def test_mark_completed_covers_binding_record(tmp_path):
+    # Round-3 seams: target-bound runs wrote operator-target-binding.json,
+    # which mark_completed refused - so clean-run retention never applied on
+    # the primary `flmcp start` path. The binding record is now a run file.
+    directory = tmp_path / "run-x"
+    directory.mkdir()
+    (directory / (launch._PROFILE + ".yaml")).write_text("p", encoding="utf-8")
+    (directory / "health.url").write_text("http://127.0.0.1:1", encoding="ascii")
+    (directory / "runtime.pid").write_text("1", encoding="ascii")
+    (directory / "operator-target-binding.json").write_text("{}", encoding="utf-8")
+    launch.mark_completed(directory)
+    assert (directory / launch.COMPLETED_MARKER).is_file()
+    assert launch.completed_profile(directory) is not None

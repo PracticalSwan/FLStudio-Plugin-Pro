@@ -23,9 +23,9 @@ declare it as mode 2 with offsets {480} only if the user asked for sparse.
 
 Kick steps {0, 7, 10} (bar A), {0, 7, 10, 13} (bar B). Rack swing shifts odd
 16ths on step-sequenced channels; piano-roll bass is NOT swung by the rack
-knob, so write swung placements explicitly: step 7 lands ~1/3 of a 16th
-(~80 ticks at ppq 960, swing 0.55) later - declare offset 800 instead of
-720 when locking under a swung kick.
+knob, so write swung placements explicitly: the step-7 kick (straight tick
+1680 at ppq 960) lands ~1/3 of a 16th (~80 ticks, swing 0.55) later -
+declare 1760 instead of 1680 when locking under the swung kick.
 
 | element | declaration |
 |---|---|
@@ -62,7 +62,7 @@ Kick steps {0, 10} (bar A), {0, 7, 10} (bar B); snare {4, 12}.
 | element | declaration |
 |---|---|
 | mode | 2 (offbeat: roots at kick ticks, stabs at +660 ticks = 16th 11) |
-| roots | kick-coincident onsets, duration 900 (gap 60 -> tighten to gap 30 by ending 30 before the next kick at step 10: duration 870) |
+| roots | kick-coincident onsets, each ending 30 ticks before the next kick (ppq 960): step-0 root ends 2370 (duration 2370), bar-B step-7 root 1680->2370 (duration 690) |
 | motion | octave jumps only; 16th pickup stabs at +240 after bar-B step 7 |
 | velocities | 0.85 roots, 0.7 stabs |
 | register anchors | F1-D2 (29-38); sub sine layer stays root-only |

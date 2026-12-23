@@ -370,7 +370,9 @@ def stop(config: dict) -> int:
     if image != "tunnel-client.exe":
         raise StartError(
             f"Refusing to stop pid {pid}: it is {image or 'an unknown process'}, "
-            "not the official tunnel client")
+            "not the official tunnel client. Note: stop markers were already "
+            "recorded, so a recovering supervisor stands down at its next "
+            "boundary - re-run `flmcp start` if the tunnel should stay up.")
     def terminate(flag: str) -> None:
         argv = ["taskkill", "/PID", str(pid)]
         if flag:

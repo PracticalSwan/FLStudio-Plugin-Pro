@@ -16,8 +16,11 @@ verified against `src/fl_studio_mcp/tools/`.
 ## Hard boundaries (verified 2026-12, see docs/LIMITATIONS.md)
 
 1. FL's live scripting API cannot place, delete, or list Playlist clips.
-   `fl_playlist(action="place_pattern")` and `action="delete_clip"` return
-   structured limitation notices. Never use them for arrangement work.
+   `fl_playlist` `place_pattern` and `delete_clip` sit in the UNSUPPORTED
+   set - hidden from the default compact surface, so calling them raises
+   unknown-action (only the `unsupported` preset exposes them, and they
+   return structured limitation notices). Never use them for arrangement
+   work.
 2. The qualified path for clip work is offline: `fl_project(action="flp_build")`
    or `fl_project(action="flp_arrange")` - copy-on-write, round-trip verified -
    then reopen the generated `.flp` in FL Studio or render it with
@@ -111,13 +114,13 @@ The readback carries `arrangements[0].markers` (name + `position_ticks`),
 `arrangements[0].clips` (`track`, `position_ticks`, `length_ticks`, `kind`,
 `pattern` or `channel`), `patterns[].index`, `channels[]`, `tempo`, `ppq`.
 
-Acceptance checks - run all four, every time:
+Acceptance checks - run all five, every time:
 
 | check | how | pass condition |
 |---|---|---|
 | every section has a marker | `fl_project` `inspect_flp`: markers vs the plan's section names | marker names and count match the plan exactly |
 | adjacent element diff >= 1 | group clips by each marker range into pattern-id sets; diff adjacent sets | every adjacent pair differs by >= 1 member |
-| total bars in window | last clip end bar = max(`position_ticks`+`length_ticks`) / (ppq*beats_per_bar); compare to the template window | within window (pop 72-90 bars at 96 BPM for 2:30-3:45) |
+| total bars in window | last clip end bar = max(`position_ticks`+`length_ticks`) / (ppq*beats_per_bar); compare to the template window | within window (pop 60-90 bars at 96 BPM for 2:30-3:45) |
 | no orphan clips | every clip's `pattern` id exists in `patterns[].index` | zero orphans |
 | grid alignment (loops) | `position_ticks % (ppq*beats_per_bar) == 0` per clip | zero off-grid placements |
 

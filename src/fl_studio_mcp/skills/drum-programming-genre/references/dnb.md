@@ -27,7 +27,7 @@ The 2-step signature is kick NOT on beat 3: it hits the downbeat and the
 
 ## Fast path for one-channel kits
 
-`fl_compose` `emit_dnb_groove` writes a 2-bar, 32-step break as GM notes
+`fl_audio` `emit_dnb_groove` writes a 2-bar, 32-step break as GM notes
 (36 kick, 38 snare, 42 closed hat, 46 open hat, 51 ride) into a piano roll.
 Styles: `amen`, `think`, `modern` (default), `halftime`. Its built-in
 patterns are not the grid above; still run the checks below against the

@@ -1,6 +1,6 @@
 # Batch 10 — music production skills
 
-**Disposition: PASS (2026-12-23, operator-approved; CI result recorded in docs/STATUS.md).** Eight authored production skills ship inside the package and serve to every client as MCP resources.
+**Disposition: PASS (2026-12-23, operator-approved; CI SUCCESS at `ca5634c`, both runners).** Eight authored production skills ship inside the package and serve to every client as MCP resources.
 
 ## What shipped
 
@@ -20,7 +20,7 @@ genuine → sourced-facts rule + anti-fabrication pin; top-grade → parameter t
 - **Harmony + melody (live, disposable project, in-memory only)**: the ii-V-I worked example executed through the real tools — 18 notes written, bar-by-bar Dm7/G7/Cmaj7, authentic cadence verified by score readback, motif written with 25 % rest density and a varied recurrence. PASS. **Live finding folded into the skill**: the analyzer reads a bare ii-V-I as G major (0.905 confidence) — the acceptance check now treats the analyzer key as advisory and the declared key as ground truth.
 - **Drums (live)**: techno pack kick grid written to step sequence — onsets exactly {0,4,8,12,16,20,24,28}, swing zero; hat checks honestly marked not executable on the single-channel disposable. PASS.
 - **Mastering closed-loop (FL-closed window, 3 iterations = the cap)**: dry −19.90 LUFS → chain graft −20.68 (factory preset is gentle) → iteration 2 master-fader route → −14.35 LUFS but TP −13.05 over the ceiling path → iteration 3 `fit_eq2_master` (`auto_load_plugins=True`, **22/22 verified parameter writes**, checkpointed) → final render **−14.38 LUFS (offset 0.38 ≤ 0.5), TP −13.1 ≤ −1 ceiling. PASS at the cap.**
-- **Findings folded back into the skills**: the master fader caps at +5.6 dB, so shortfalls larger than ~5 dB must route through the limiter input/ceiling (text sharpened with the live number); first-ever saves of command-line-opened projects refuse by design (MRU staged with backup/restore for the eval saves, as documented in STATUS).
+- **Findings folded back into the skills**: the master fader caps at +5.6 dB, so shortfalls larger than ~5 dB must route through the limiter input/ceiling (text sharpened with the live number); first-ever saves of command-line-opened projects refuse by design (MRU staged with backup/restore for the eval saves — local maintainer record, not published).
 
 ## Boundaries recorded
 

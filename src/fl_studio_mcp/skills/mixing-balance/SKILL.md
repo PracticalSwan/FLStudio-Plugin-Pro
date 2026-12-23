@@ -79,7 +79,7 @@ template. `fl_mixer` action `organize` with
 channels to named inserts, colors roles, and builds role buses for groups of
 two or more inserts. It preserves existing sends, saves a `pre-organize`
 checkpoint, and verifies the layout. Preview with `dry_run: true` first; it
-returns `plan`, `channel_assignments`, `buses`, `notes`, `verification`.
+returns `plan`, `channel_assignments`, `buses`, `notes`.
 Inspect `channel_assignments` and rerun `diagnose` after applying.
 
 For one manual link use `fl_channels` action `route_to_mixer`, or from the
@@ -181,9 +181,9 @@ If the user overrides any of these, follow the user.
 
 | Check | How to run | Pass |
 |---|---|---|
-| Master peak in window | `gain_stage` (`dry_run: true`) -> `verified_peaks_dbfs["0"]` and `master_verified`; or `project_render` + `loudness_report` -> `sample_peak_dbfs` | peak within -6..-3 dBFS window (live meters are relative evidence only) |
+| Master peak in window | `gain_stage` applied run (`dry_run: false`) -> `verified_peaks_dbfs["0"]` and `master_verified`; or `project_render` + `loudness_report` -> `sample_peak_dbfs` | peak within -6..-3 dBFS window (live meters are relative evidence only) |
 | Duck depth 2-6 dB | `peak_watch` over 8 s with the duck slot on (`fx_slots` + `set_slot`), then `enabled: false`, same bars; delta of the target insert's `peak_db` | delta within 2-6 dB |
-| Every channel on a declared bus | `track_info` per insert -> `sends`; `fl_channels` action `info` -> `fx_track`; or `organize` (`dry_run: true`) -> `channel_assignments` | no channel lands on Master unless declared; `diagnose` reports none "routed straight to Master" |
+| Every channel on a declared bus | `all_tracks` (`layout: true`) -> per-track `sends`; `fl_channels` action `info` -> `fx_track`; or `organize` (`dry_run: true`) -> `channel_assignments` | no channel lands on Master unless declared; `diagnose` reports none "routed straight to Master" |
 | HPF per policy | `get_eq` -> `bands[0].gain_db`/`freq_hz` (shelf) or `plugin_get_param` on the loaded EQ 2 after `find_param` | every non-bass/non-kick insert shows the policy corner |
 | Rough-mix loudness | `listen` (`seconds: 8`) or `project_render` + `loudness_report` -> `integrated_lufs`, `crest_db` | reported; crest >= 6 dB or investigate over-compression (`loudness_report` flags it) |
 | Hygiene | `diagnose` | no stray solos, no bypassed active slots, no unrouted channels |
@@ -238,8 +238,7 @@ abridged to the fields that matter.
    "verified_peaks_dbfs": {"0": -6.2, "1": -12.1, "2": -12.0}}`.
 5. HPF the non-bass/non-kick inserts:
    `fl_mixer(action="load_effect", args={"track": 3, "plugin": "Fruity Parametric EQ 2"})`
-   -> `{"ok": true, "track": 3, "loaded": [{"slot": 0, "name": "Fruity Parametric EQ 2"}],
-   "plugin": "Fruity Parametric EQ 2"}`;
+   -> `{"ok": true, "track": 3, "track_name": "...", "loaded": [{"slot": 0, "name": "Fruity Parametric EQ 2"}]}`;
    `fl_plugins(action="find_param", args={"index": 3, "slot": 0,
    "location": "mixer", "name_contains": "freq"})` ->
    `{"matches": [{"idx": 1, "name": "band 1 freq", "value": 0.5, ...}]}`;

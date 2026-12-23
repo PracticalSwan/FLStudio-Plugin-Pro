@@ -3,7 +3,7 @@ name: harmony-and-progression
 title: Harmony and Progression
 description: >-
   Plans, writes, and verifies chord progressions and cadences in FL Studio
-  through the fl_compose, fl_patterns, fl_piano_roll, fl_patterns, and
+  through the fl_compose, fl_piano_roll, fl_patterns, fl_transport, and
   fl_project tools, then proves every write with a score readback. Use when
   the user asks for chord progressions, harmony, chord stabs, pads, cadences,
   modal mixture, ii-V-I, I-V-vi-IV, doo-wop, Andalusian, blues changes, a
@@ -178,7 +178,8 @@ Call sequence, with expected readback shapes:
 3. `fl_patterns` action `create` args `{name: "ii-V-I C"}`; expect the new
    1-based `index` and `name`. Assume it returned index 3.
 4. `fl_patterns` action `set_length` args `{index: 3, steps: 48}` (3 bars x 16
-   steps); expect a receipt with `steps: 48`, `beats: 12`, `bars: 3.0`.
+   steps); expect a receipt with `requested_steps: 48`, `length_steps: 48`,
+   `length_beats: 12.0`, `length_bars: 3.0`, `steps_per_bar: 16.0`.
 5. `fl_compose` action `emit_chord_progression` args
    `{channel: 1, progression: "ii-V-I", root: "C4", scale: "major",
    chord_length_bars: 1.0, pattern: 3, clear_first: true}`. Writes 12 notes:

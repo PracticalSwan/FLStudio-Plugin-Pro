@@ -63,7 +63,7 @@ velocities, swing, and traps. This file covers what all packs share.
 
 For one-channel piano-roll kits, write the same grids as notes with
 `fl_piano_roll` `add_notes` (velocity = 0-127 map / 127), or use
-`fl_compose` `emit_dnb_groove` for 2-bar DnB breaks (styles `amen`,
+`fl_audio` `emit_dnb_groove` for 2-bar DnB breaks (styles `amen`,
 `think`, `modern`, `halftime`; writes GM drum notes). `fl_compose`
 `emit_drum_pattern_step_seq` is the fast path for multi-channel racks when a
 built-in style matches, but its built-in patterns are NOT the pack grids;

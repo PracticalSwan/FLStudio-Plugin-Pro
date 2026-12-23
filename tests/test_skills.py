@@ -108,3 +108,12 @@ def test_skill_response_helper_roundtrip():
     text = _skill_response(first.name)
     meta, _ = parse_frontmatter(text)
     assert meta.get("name") == first.name
+
+
+def test_parse_frontmatter_supports_nested_metadata_map():
+    text = "---\nname: demo-skill\ndescription: Does a thing.\nmetadata:\n  genre: techno\n  bpm: \"134\"\n---\n# Body\n"
+    meta, body = parse_frontmatter(text)
+    assert meta["name"] == "demo-skill"
+    assert meta["metadata.genre"] == "techno"
+    assert meta["metadata.bpm"] == "134"
+    assert body.startswith("# Body")

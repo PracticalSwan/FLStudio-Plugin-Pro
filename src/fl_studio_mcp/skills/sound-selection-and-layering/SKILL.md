@@ -39,7 +39,8 @@ action name below is verified against `src/fl_studio_mcp/tools/`.
 
 ## 1. Tag a role for every loaded sound
 
-Fixed role vocabulary (matches the sample index and Patch Mine role tags):
+Fixed role vocabulary (overlaps both the sample index categories and the
+Patch Mine role tags, without matching either exactly):
 `kick, 808/sub, snare, clap, hat, perc, bass, lead, pad, pluck, keys, vox,
 loop, fx`.
 

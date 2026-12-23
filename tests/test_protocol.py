@@ -1325,3 +1325,19 @@ def test_patterns_clear_timeout_carries_modal_hint(idle, monkeypatch):
     with pytest.raises(RPCError, match="modal Confirm dialog"):
         client.call("patterns.clear", index=2)
     assert client.recovery_status()["status"] == "unknown"
+
+
+def test_jsonable_sanitizes_sets_and_bytes(controller, monkeypatch):
+    monkeypatch.setitem(controller._HANDLERS, "test.exotic",
+                        lambda _: {"tags": {"a", "b"}, "blob": b"caf\xc3\xa9", "keep": [1.5, float("inf")]})
+    controller.OnInit()
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+        100, {"action": "test.exotic"}, identity=controller._identity()))
+    controller.OnIdle()
+    controller.OnMidiMsg(_event())
+    controller.OnIdle()
+    response = _read(controller.RESPONSE_FILE)
+    assert response["ok"] is True
+    assert sorted(response["result"]["tags"]) == ["a", "b"]
+    assert response["result"]["blob"] == "caf\u00e9"  # b"caf\xc3\xa9" round-trips
+    assert response["result"]["keep"] == [1.5, None]

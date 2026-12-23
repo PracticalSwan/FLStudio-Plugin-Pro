@@ -559,6 +559,72 @@ def journal_status() -> dict[str, Any]:
     return {"persistent": True, "path": str(default_journal_path())}
 
 
+def _doctor_tunnel() -> None:
+    """Informational dedicated-tunnel state. Read-only; never a counted problem.
+
+    Surfaces what a stuck tunnel needs for diagnosis (round-3 seams finding):
+    the newest run directory, whether the supervised runtime is live, stop
+    markers, and the recovery log a flapping runtime leaves behind."""
+    if sys.platform != "win32":
+        return
+    from . import startup
+    from .tunnel_launch import STOP_MARKER
+
+    print("\nDedicated tunnel")
+    try:
+        config = startup.load_config(None, {})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
+        _info(f"tunnel config unreadable ({exc}); run `flmcp start` once to set it up")
+        return
+    tunnel_id = config.get("tunnel_id")
+    root = startup._RUNS / str(tunnel_id or "")
+    if not tunnel_id or not root.is_dir():
+        _info("no dedicated tunnel run directory (flmcp start has not been used)")
+        return
+    newest = None
+    for pid_file in root.glob("run-*/runtime.pid"):
+        try:
+            stamp = pid_file.stat().st_mtime
+        except OSError:
+            continue
+        if newest is None or stamp > newest[0]:
+            newest = (stamp, pid_file)
+    markers = list(root.glob("run-*/" + STOP_MARKER))
+    recoveries = list(root.glob("run-*/recovery.jsonl"))
+    if newest is None:
+        _info("no runtime.pid under the tunnel run directory; run `flmcp start` "
+              "to launch the supervised runtime")
+    else:
+        pid_file = newest[1]
+        try:
+            pid = int(pid_file.read_text(encoding="ascii").strip())
+        except (OSError, ValueError):
+            pid = None
+        image = startup._process_image_name(pid) if pid else None
+        if image == "tunnel-client.exe":
+            _ok(f"tunnel runtime live (pid {pid}, {pid_file.parent.name})")
+        elif pid is None:
+            _warn(f"invalid runtime pid file {pid_file}")
+        else:
+            _info(f"runtime pid {pid} not running (locator {pid_file.parent.name}); "
+                  "run `flmcp start` to launch")
+    if markers:
+        _info(f"{len(markers)} stop-requested marker(s) present - a supervisor "
+              "seeing them stands down; run `flmcp start` for a fresh run")
+    last = None
+    for rec in recoveries:
+        try:
+            lines = rec.read_text(encoding="utf-8").strip().splitlines()
+            if lines:
+                last = (rec.parent.name, len(lines), lines[-1])
+        except OSError:
+            continue
+    if last:
+        _info(f"recovery log: {last[1]} restart line(s) in {last[0]}; last: {last[2][:120]}")
+    elif newest is not None:
+        _info("no recoveries recorded in the newest run")
+
+
 def _doctor_v1_features() -> None:
     """Informational v1.0 feature checks. Read-only; never counted as problems."""
     print("\nv1.0 features")
@@ -789,6 +855,7 @@ def cmd_doctor(a: argparse.Namespace) -> int:
                 _warn(f"FL is running bridge {version} but the server is {__version__} - "
                       "run `flmcp install`, then restart FL or reload the script")
 
+    _doctor_tunnel()
     _doctor_v1_features()
 
     print()

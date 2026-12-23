@@ -49,14 +49,15 @@ cross-reads. The kick pattern is the authority; the bass adapts to it.
    itself, so re-verify and adjust durations after.
 4. Verify with every acceptance check below. Judge from readback numbers.
 5. Mono the low end. Route the bass channel to a mixer insert
-   (`fl_channels` `route_to_mixer`, then `fl_mixer` `link_channel_to_track`
-   if needed), then `fl_mixer` `set_stereo_separation` `{track, separation: 1.0}`
+   (`fl_channels` `route_to_mixer`, then `fl_mixer` `link_to_channel`
+   `{channel, track}` if needed), then `fl_mixer` `set_stereo_separation` `{track, separation: 1.0}`
    (1.0 = fully merged). Confirm with `fl_mixer` `track_info` (field
    `stereo_separation`).
 
 ## Defaults
 
-If the user overrides any default here, follow the user.
+Community defaults (tune freely). If the user overrides any default here,
+follow the user.
 
 | parameter | default | range | why |
 |---|---|---|---|
@@ -177,6 +178,7 @@ fl_piano_roll(action="read",
         "duration_ticks": 930, "velocity": 0.85, "slide": false, ...},
        {"midi": 40, "time_bars": 0.125, "time_ticks": 480,
         "duration_ticks": 450, "velocity": 0.72, "slide": false, ...}, ...]}}
+fl_mixer(action="link_to_channel", args={"channel": 7, "track": 3})   # bass ch 7 -> insert 3
 fl_mixer(action="set_stereo_separation", args={"track": 3, "separation": 1.0})
 fl_mixer(action="track_info", args={"track": 3})
   -> {..., "stereo_separation": 1.0, ...}

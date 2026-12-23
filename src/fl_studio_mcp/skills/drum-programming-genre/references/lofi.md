@@ -16,7 +16,7 @@ paraphrased, never quoted.
 
 | voice | steps | velocity (0..127) |
 |---|---|---|
-| kick | 0, 7, 10 / 0, 7, 10, 13 | 105; pickups 96 |
+| kick | 0, 7, 10 / 0, 7, 10, 13 | 105; pickups 100 |
 | snare | 4, 12 | 95 (softer than pop backbeats) |
 | closed hat | 0, 2, 4, 6, 8, 10, 12, 14 (8ths) | 80 on 0, 8; 60 elsewhere |
 | ghost snare | 7 or 15, 1-2 per bar | 28-45 |
@@ -28,7 +28,7 @@ Rack swing handles step lilt; note-level dust comes from the piano-roll
 humanize on melodic channels, and from velocity scatter on drum steps.
 
 - Step-sequencer drums: after the base map, push 1-2 hat or kick hits per
-  bar off their band value by 8-12 (e.g. kick 105 -> 95) with
+  bar off their band value by 8-12 (e.g. kick 112 -> 100) with
   `fl_channels` `set_step_param`. Keep every hit inside the voice band.
 - Piano-roll melodic channels: `fl_piano_roll` `humanize` with
   `timing_jitter_bars` 0.01-0.02 and `velocity_jitter` 0.15-0.25 - higher

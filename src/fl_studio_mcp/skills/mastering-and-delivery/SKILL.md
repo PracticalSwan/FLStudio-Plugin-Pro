@@ -107,11 +107,15 @@ report the gap instead of looping again.
      (`fl_mixer` action `set_volume_db`, `args={"track": 0, "db": round(offset, 1)}`,
      range -inf..+5.6 dB) or lower the limiter ceiling via
      `fit_eq2_master` (`ceiling_dbtp`), accepting the loudness the gain
-     reduction buys. **A shortfall larger than about 5 dB exceeds the fader's
-     +5.6 dB cap (verified live 2026-12-23: a 6.7 LU-short quiet fixture could
-     not reach target on the fader alone) - route it through the limiter:
-     raise input gain into the limiter and set the ceiling to the target with
-     `fit_eq2_master`, letting the gain reduction create the loudness.**
+     reduction buys. **A shortfall larger than about 5 dB exhausts the
+     fader's +5.6 dB cap - route it through the limiter for ceiling
+     compliance instead: raise input gain into the limiter and set the
+     ceiling to the target with `fit_eq2_master`, letting the gain reduction
+     create the loudness. Verified live 2026-12-23: at the +5.59 dB cap the
+     fader DID reach the loudness window on a 6.7 LU-short quiet fixture
+     (-14.3478 LUFS, offset 0.35), but true peak read -13.05 dBTP untouched
+     - the factory preset had no effective limiter, and ceiling compliance
+     holds only when the limiter actually limits.**
    - Loudness hot: pull Master down by `-offset` dB.
    - True peak over ceiling: lower the limiter ceiling to the target
      ceiling or reduce input gain by the overshoot amount.
@@ -135,7 +139,7 @@ report the gap instead of looping again.
 | Lossless delivery ceiling | -1.5 dBTP | -2.0..-1.0 dBTP | codec overshoot insurance (iZotope) |
 | Chain compression | 1-2 dB GR | <= 3 dB | glue without pumping |
 | Loop iterations | 3 | 1-3 | each render costs minutes; gaps are reported, not looped |
-| Loudness pass window | +/-0.5 LU | <= +/-1.0 LU | within meter-to-platform tolerance |
+| Loudness pass window (community default, tune freely) | +/-0.5 LU | <= +/-1.0 LU | within meter-to-platform tolerance |
 
 If the user overrides any of these, follow the user.
 
