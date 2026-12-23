@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Overview — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a class="active" href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Overview</h1>
+      <p class="page-sub">Connection, capability and operation status at a glance. Each health signal reports independently — the panel never shows a combined connected badge.</p>
+      <div class="card-grid">
+        <section class="card">
+          <h3 class="card-title">FL Studio process</h3>
+          <p><span class="status {{fl_status_class}}"><span class="dot"></span>{{fl_status}}</span></p>
+          <div class="field">
+            <label>Edition and version</label>
+            <span class="mono">{{fl_edition}}</span>
+          </div>
+          <div class="field">
+            <label>Process ID (PID)</label>
+            <span class="mono">{{fl_pid}}</span>
+            <p class="helper">PID placeholder — the panel shows the detected FL Studio process id.</p>
+          </div>
+          <div class="field">
+            <label>FL API version</label>
+            <span class="mono">{{fl_api}}</span>
+          </div>
+          <span class="state-note">{{sample_note}}</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Bridge health</h3>
+          <p><span class="status {{bridge_status_class}}"><span class="dot"></span>{{bridge_status}}</span></p>
+          <div class="field">
+            <label>Protocol</label>
+            <span class="mono">{{bridge_protocol}}</span>
+          </div>
+          <div class="field">
+            <label>Bridge version</label>
+            <span class="mono">{{bridge_version}}</span>
+          </div>
+          <p><span class="status ok"><span class="dot"></span>{{bridge_compat}}</span>
+             <span class="helper">Compatibility: bridge protocol matches this panel.</span></p>
+          <span class="state-note">{{sample_note}}</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Tunnel</h3>
+          <p><span class="status {{tunnel_status_class}}"><span class="dot"></span>{{tunnel_status}}</span></p>
+          <div class="field">
+            <label>Tunnel ID</label>
+            <span class="path" title="{{tunnel_id}}">{{tunnel_id}}</span>
+          </div>
+          <div class="field">
+            <label>Supervised runtime</label>
+            <span class="mono">{{tunnel_run}} · pid {{tunnel_pid}}</span>
+            <p class="helper">The supervisor restarts a failed runtime with backoff and records every attempt in the recovery log; it gives up after 5 failures within 10 minutes.</p>
+          </div>
+          <div class="field">
+            <label>Recovery log</label>
+            <span class="path" title="{{tunnel_recovery_note}}">{{tunnel_recovery_note}}</span>
+            <p class="helper">Full value: {{tunnel_recovery_note}}</p>
+          </div>
+          <span class="state-note">{{sample_note}}</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Active project</h3>
+          <p><span class="status {{project_status_class}}"><span class="dot"></span>{{project_status}}</span>
+             <span class="helper">Binding verification awaits operator confirmation.</span></p>
+          <table>
+            <thead><tr><th scope="col">Property</th><th scope="col">Detected value</th></tr></thead>
+            <tbody>
+              <tr><td>Project title</td><td class="mono">{{project_title}}</td></tr>
+              <tr><td>Channels</td><td class="mono">{{project_channels}}</td></tr>
+              <tr><td>Patterns</td><td class="mono">{{project_patterns}}</td></tr>
+              <tr><td>Mixer tracks</td><td class="mono">{{project_mixer}}</td></tr>
+            </tbody>
+          </table>
+          <p class="helper">The target binding is confirmed per session (operator-target-binding.json) and never assumed from a previous run.</p>
+          <span class="state-note">{{sample_note}}</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Current operation</h3>
+          <p><span class="status {{operation_status_class}}"><span class="dot"></span>{{operation_status}}</span></p>
+          <div class="field">
+            <label>Operation</label>
+            <span class="mono">{{operation_name}}</span>
+          </div>
+          <div class="field">
+            <label>Receipt request ID</label>
+            <span class="mono">{{operation_request_id}}</span>
+          </div>
+          <p><span class="status muted"><span class="dot"></span>Unknown</span>
+             <span class="helper">{{operation_receipt_note}}</span></p>
+          <span class="state-note">{{sample_note}}</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Quick actions</h3>
+          <div class="actions">
+            <button class="btn primary" type="button">Connect</button>
+            <button class="btn ghost" type="button">Refresh</button>
+            <button class="btn ghost" type="button">Diagnostics</button>
+          </div>
+          <p class="helper">Connect launches the supervised tunnel runtime (<span class="mono">flmcp start</span>). Buttons are static in this design artifact.</p>
+          <p class="helper">Panel data refreshed {{refreshed_at}}.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

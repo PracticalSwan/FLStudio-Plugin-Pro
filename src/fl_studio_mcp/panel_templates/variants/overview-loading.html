@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Overview / Loading — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html" class="active"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <div class="variant-label">State variant — Overview / Loading: the first ping is out, before the bridge answers; design annotation, not a runtime state.</div>
+      <h1 class="page-title">Overview</h1>
+      <p class="page-sub">Skeleton state: every health signal waits in Checking until the first ping returns. No values are shown and nothing is fabricated.</p>
+      <div class="state-note">Design annotation — all checks pending; the runtime fills these cards from the first successful ping.</div>
+
+      <div class="card-grid">
+        <div class="card">
+          <h3 class="card-title">FL Studio process</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… identity and pid</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Bridge health</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… protocol and bridge version</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Tunnel</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… tunnel runtime state</div>
+          <div class="helper">Checking… supervisor health</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Active project</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… project metadata</div>
+          <div class="helper">Checking… binding verification</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Current operation</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… unresolved receipts</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Doctor checks</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… scripts installed</div>
+          <div class="helper">Checking… MIDI wake port</div>
+          <div class="helper">Checking… FL input enabled</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Quick actions</h3>
+        <div class="actions">
+          <button class="btn primary" type="button" disabled>Connect</button>
+          <button class="btn ghost" type="button" disabled>Run diagnostics</button>
+        </div>
+        <div class="helper">Available once the bridge answers.</div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

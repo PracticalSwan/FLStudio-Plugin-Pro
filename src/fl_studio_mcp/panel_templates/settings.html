@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Settings — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html" class="active"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Settings</h1>
+      <p class="page-sub">Paths, MIDI, optional audio dependencies, startup, diagnostics and updates. Every value binds to server discovery or configuration — nothing is invented.</p>
+      <div class="state-note">{{sample_note}}</div>
+
+      <div class="card">
+        <h3 class="card-title">Paths</h3>
+        {{paths}}
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">MIDI</h3>
+        <table>
+          <thead><tr><th>Device</th><th>State</th><th>Notes</th></tr></thead>
+          <tbody>
+            {{midi_rows}}
+          </tbody>
+        </table>
+        <div class="field">
+          <label>Wake port</label>
+          <div class="row"><span class="mono">fLMCP</span><span class="status ok"><span class="dot"></span>Configured</span></div>
+          <div class="helper">Editable via start configuration; a new port name applies after restart. Devices are detected output — edit them in FL Studio MIDI settings, not here.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Audio analysis dependencies</h3>
+        <div class="helper">Optional extras, checked by import at discovery. Detected state — install or upgrade them in your Python environment, never through this panel.</div>
+        {{audio_deps}}
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Startup preferences</h3>
+        {{startup_prefs}}
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Diagnostics</h3>
+        <div class="field">
+          <div class="row">
+            <button class="btn primary" type="button">Run doctor</button>
+            <span class="helper">Doctor is read-only: it checks, it never repairs.</span>
+          </div>
+        </div>
+        <div class="field">
+          {{diagnostics_status}}
+        </div>
+        <div class="field">
+          <label>Tunnel credential</label>
+          <div class="helper">Protected credential stored</div>
+        </div>
+        <div class="field">
+          <label>Outputs</label>
+          <div><a class="helper" href="activity.html">Open the full report in Activity</a></div>
+          <div><a class="helper" href="overview.html">Health summary on Overview</a></div>
+          <div class="path">{{doctor_report_path}}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Updates</h3>
+        <div class="field">
+          <label>Installed version</label>
+          <div class="row"><span class="mono">{{version}}</span><span class="status muted"><span class="dot"></span>Unknown</span></div>
+          <div class="helper">Version read from package metadata (detected, not editable). Update channel state is Unknown until the bridge answers a check.</div>
+        </div>
+        <div class="row">
+          <button class="btn ghost" type="button">Check for updates</button>
+          <span class="helper">Checking is read-only. Upgrades are a separate authorized action — this panel never upgrades on its own.</span>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

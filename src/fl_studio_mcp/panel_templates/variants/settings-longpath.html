@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Settings / Long Path — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html" class="active"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <div class="variant-label">State variant — Settings / Long Path: a &gt;260-character project path through the real tools; design annotation, not a runtime state.</div>
+      <h1 class="page-title">Settings</h1>
+      <p class="page-sub">Paths card under the long-path condition: one value exceeds the card width and uses the truncation pattern.</p>
+      <div class="state-note">Design sample values — runtime shows detected state.</div>
+
+      <div class="card">
+        <h3 class="card-title">Paths</h3>
+        <div class="field">
+          <label>FL Studio installation</label>
+          <div class="row"><span class="path">C:\Program Files\Image-Line\FL Studio 21</span><span class="status ok"><span class="dot"></span>Verified</span></div>
+          <div class="helper">Detected. Short values render on one line.</div>
+        </div>
+        <div class="field">
+          <label>Project file (long path)</label>
+          <div class="row">
+            <span class="path" title="C:\Users\demo\Documents\Image-Line\FL Studio\Projects\Album Sessions\2026\11 November\Weekend Band Session\Takes\Take 03\Bounces\Stems\Drums\Kick Layered\Alternate Mic\Room Tone\Prints\2026-11-09_Session_03_Kick_Room_Tone_Print_AltMic_RoomTone_96k_24bit_Wave_v4_MASTER_APPROVED_FOR_REVIEW.wav">C:\Users\demo\Documents\Image-Line\FL Studio\Projects\Album Sessions\…\Prints\2026-11-09_Session_03_Kick_…REVIEW.wav</span>
+            <span class="status warn"><span class="dot"></span>Limited</span>
+          </div>
+          <div class="helper">Show full path — complete detected value:</div>
+          <div class="path">C:\Users\demo\Documents\Image-Line\FL Studio\Projects\Album Sessions\2026\11 November\Weekend Band Session\Takes\Take 03\Bounces\Stems\Drums\Kick Layered\Alternate Mic\Room Tone\Prints\2026-11-09_Session_03_Kick_Room_Tone_Print_AltMic_RoomTone_96k_24bit_Wave_v4_MASTER_APPROVED_FOR_REVIEW.wav</div>
+          <div class="helper">Layout must not break: the display line truncates and carries the full value in its tooltip (title attribute), the disclosure line wraps the complete value inside the card box, and wrapping happens at character level. The full path is 292 characters, past the 260-character legacy MAX_PATH limit — hence Limited until a live check confirms tool behavior.</div>
+        </div>
+        <div class="field">
+          <label>fLMCP managed dirs</label>
+          <div class="row"><span class="path">C:\Users\demo\AppData\Local\FLStudioPluginPro</span><span class="status ok"><span class="dot"></span>Configured</span></div>
+          <div class="helper">Created automatically; unaffected by long project paths.</div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

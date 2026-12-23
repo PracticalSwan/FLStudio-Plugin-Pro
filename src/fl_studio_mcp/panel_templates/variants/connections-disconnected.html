@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Connections — Disconnected — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a class="active" href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <p class="variant-label">State variant — Connections / Disconnected (FL closed or tunnel stopped): design annotation, not a runtime state.</p>
+      <h1 class="page-title">Connections</h1>
+      <div class="banner">
+        <p><span class="status muted"><span class="dot"></span>Disconnected</span></p>
+        <p>FL Studio is closed or the tunnel runtime is stopped. Nothing is connected to a live FL session, so tools report truthful offline state instead of pretending success. This is a normal state, not a fault: configuration is preserved and a fresh start recovers the full chain.</p>
+      </div>
+      <h2 class="section">Local stdio clients</h2>
+      <section class="card">
+        <table>
+          <thead><tr><th scope="col">Client</th><th scope="col">Configuration path</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>ZCode</td>
+              <td><span class="path" title="%USERPROFILE%\.zcode\cli\config.json">%USERPROFILE%\.zcode\cli\config.json</span></td>
+              <td><span class="status muted"><span class="dot"></span>Configured</span></td>
+            </tr>
+            <tr>
+              <td>Claude Desktop</td>
+              <td><span class="path" title="%LOCALAPPDATA%\Claude-Data\&lt;profile-folder&gt;\claude_desktop_config.json">%LOCALAPPDATA%\Claude-Data\&lt;profile-folder&gt;\claude_desktop_config.json</span></td>
+              <td><span class="status muted"><span class="dot"></span>Configured</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="helper">Configuration is unchanged while disconnected, and a configured client is still not an active session. Invoked tools return truthful offline state.</p>
+      </section>
+      <h2 class="section">OpenAI Secure MCP Tunnel</h2>
+      <section class="card">
+        <p><span class="status muted"><span class="dot"></span>Disconnected</span>
+           <span class="helper">The tunnel is not serving; no runtime is running.</span></p>
+        <div class="field">
+          <label>Runtime state</label>
+          <p class="helper">No runtime.pid under the tunnel run directory — run <span class="mono">flmcp start</span> to launch. The supervisor restarts only a runtime it started; use a fresh start for a new run.</p>
+        </div>
+        <div class="field">
+          <label>Tunnel ID</label>
+          <span class="path" title="tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536">tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536</span>
+          <p class="helper">Stored configuration in %LOCALAPPDATA%\FLStudioPluginPro\start-config.json is unchanged by a stopped runtime.</p>
+        </div>
+        <p><span class="status ok"><span class="dot"></span>Protected credential stored</span>
+           <span class="helper">The stored credential is untouched; no secret is shown here.</span></p>
+        <div class="actions">
+          <button class="btn primary" type="button">Start</button>
+          <button class="btn danger" type="button" disabled>Stop</button>
+          <button class="btn secondary" type="button" disabled>Reconnect</button>
+        </div>
+        <p class="helper">Stop and Reconnect are unavailable while no runtime is running. Controls are static in this design artifact.</p>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

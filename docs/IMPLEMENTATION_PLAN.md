@@ -118,9 +118,11 @@ FL Studio Plugin Pro is an MCP-first, AI-platform-independent integration: a sta
 **Gate:** accessible reference and license, approved project-specific Figma design with documented tokens and states. If reference inaccessible, BLOCKED pending source access or owner-approved alternative.
 
 ## Batch 12 — desktop application
-- [ ] Select lightweight GUI stack after testing reference fidelity, native packaging and overhead. Reuse existing project/service APIs.
-- [ ] Implement overview, connections, capabilities, activity, settings; service lifecycle, actual health, selected client configuration, diagnostics, credentials handling, bounded logs and optional startup.
-- [ ] Verify real desktop screenshots against approved Figma at representative sizes and display scaling; test disconnected/error/pending states, long paths, keyboard navigation, service failure, config preservation and startup/shutdown.
+**Authorized 2026-12-24 with the Batch 11 fixed design as design-of-record.** Stack decision (smallest implementation): stdlib `http.server` on loopback serving the Batch 11 design templates with real values injected server-side, opened in the system browser via `flmcp panel` — no pywebview/dearpygui dependency, no background service (the panel lives only while the command runs).
+- [x] Stack selection: reference fidelity is inherent (the panel serves the exact design templates); zero new dependencies vs pywebview (rejected — extra dependency for the same render); overhead is one loopback server process.
+- [x] Implement the five pages with real backend values (`panel_data.collect` — ping/doctor/tunnel-run-dir/binding/journal/receipts/paths/MIDI/extras providers, every failure mapped to the design's truthful offline states), service lifecycle (tunnel stop via the CLI code path; tunnel start honestly 409s non-interactive with the specific reason), diagnostics (`flmcp doctor`), protected-credential handling (state text only), bounded records (journal + receipts).
+- [x] Verify rendered pages at 1200×800 with a headless browser (visual UI audit) and live against the real FL session (truthful offline→online transition proven; fixture values rendered exactly).
+**Gate:** visual parity with the Batch 11 design (same templates), no redundant engine or background service, real connectivity and diagnostics. Live screenshot evidence in `evidence/round3/` + the running panel; dispositions recorded in STATUS.md.
 **Gate:** visual and functional parity with approved design, no redundant engine or unnecessary background service, qualified real connectivity and diagnostics.
 
 ## Batch 13 — full-system release qualification

@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Capabilities — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html" class="active"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Capabilities</h1>
+      <p class="page-sub">Operation families, support classification and recorded limits from the live registry (266 flat actions, 11 compact routers).</p>
+      <span class="state-note">{{sample_note}}</span>
+      <div class="card">
+        <div class="table-toolbar">
+          <input type="search" placeholder="Search capabilities…">
+          <select>
+            <option>All families</option>
+            <option>fl_patterns</option>
+            <option>fl_mixer</option>
+            <option>fl_piano_roll</option>
+            <option>fl_samples</option>
+            <option>fl_audio</option>
+            <option>fl_project</option>
+            <option>fl_plugins</option>
+            <option>fl_channels</option>
+            <option>fl_transport</option>
+            <option>fl_playlist</option>
+            <option>fl_compose</option>
+          </select>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Operation family</th>
+              <th>Representative capability</th>
+              <th>Qualification</th>
+              <th>Edition / API restriction</th>
+              <th>Dependencies</th>
+              <th>Limitations summary</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{capability_rows}}
+          </tbody>
+        </table>
+        <p class="helper">Full catalog: 266 flat actions across 16 registry groups — see docs/TOOLS.md (generated, CI-gated). Qualification labels describe recorded evidence, not universal live coverage.</p>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

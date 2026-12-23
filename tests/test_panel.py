@@ -1,0 +1,430 @@
+"""Tests for the loopback control-panel server (`flmcp panel`).
+
+Everything runs against a real ephemeral 127.0.0.1 server with monkeypatched
+panel_data / startup / doctor fakes — the real FL bridge is never touched.
+"""
+from __future__ import annotations
+
+import sys
+import threading
+import types
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import pytest
+
+from fl_studio_mcp import cli, panel, startup
+
+STATE_VARIANTS = ("activity-empty", "connections-disconnected", "connections-error",
+                  "overview-inprogress", "overview-loading", "settings-longpath")
+
+
+# ---------------------------------------------------------------------------
+# Fixtures and helpers
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def fake_panel_data(monkeypatch):
+    """Inject a fake fl_studio_mcp.panel_data module; tests set its collect."""
+    module = types.ModuleType("fl_studio_mcp.panel_data")
+    holder: dict = {"collect": lambda page: {}}
+    module.collect = lambda page: holder["collect"](page)
+    monkeypatch.setitem(sys.modules, "fl_studio_mcp.panel_data", module)
+    # panel.py resolves `from . import panel_data` through the package
+    # attribute, which a real import in the same process (e.g.
+    # test_panel_data running first) pins to the real module — patch BOTH.
+    import fl_studio_mcp
+
+    monkeypatch.setattr(fl_studio_mcp, "panel_data", module, raising=False)
+    return holder
+
+
+@pytest.fixture()
+def server():
+    srv = panel.make_server(None)
+    assert srv.server_address[0] == "127.0.0.1"
+    assert srv.server_address[1] > 0  # ephemeral port, reported via server_address
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+
+
+def base_url(srv) -> str:
+    return f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def http_get(url: str, path: str) -> tuple[int, dict, str]:
+    request = urllib.request.Request(url + path)
+    return _send(request)
+
+
+def http_post(url: str, path: str, fields: dict | None = None) -> tuple[int, dict, str]:
+    data = urllib.parse.urlencode(fields or {}).encode("utf-8")
+    request = urllib.request.Request(url + path, data=data, method="POST")
+    return _send(request)
+
+
+def _send(request: urllib.request.Request) -> tuple[int, dict, str]:
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, dict(response.headers), response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read().decode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Bind posture
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "localhost", "192.168.1.5", ""])
+def test_make_server_refuses_non_loopback_host(host):
+    with pytest.raises(ValueError):
+        panel.make_server(0, host=host)
+
+
+def test_make_server_ephemeral_loopback():
+    srv = panel.make_server(None)
+    try:
+        assert srv.server_address[0] == "127.0.0.1"
+        assert 0 < srv.server_address[1] <= 65535
+    finally:
+        srv.server_close()
+
+
+def test_make_server_rejects_bad_port():
+    with pytest.raises(ValueError):
+        panel.make_server(-1)
+    with pytest.raises(ValueError):
+        panel.make_server(70000)
+    with pytest.raises(ValueError):
+        panel.make_server(True)  # bool is not a port
+
+
+# ---------------------------------------------------------------------------
+# Page routes: rendering, escaping, fallbacks
+# ---------------------------------------------------------------------------
+
+def test_page_get_escapes_injected_values(fake_panel_data, server):
+    def collect(page: str) -> dict:
+        assert page == "overview"
+        return {
+            "project_title": "<script>alert(1)</script>",
+            "fl_edition": '"><img src=x onerror=alert(2)>',
+            "refreshed_at": "2026-12-23 10:00:00",
+            "sample_note": "Design sample values",
+        }
+
+    fake_panel_data["collect"] = collect
+    for path in ("/overview.html", "/"):
+        status, headers, body = http_get(base_url(server), path)
+        assert status == 200
+        assert headers["Content-Type"].startswith("text/html")
+        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+        assert "&quot;&gt;&lt;img src=x onerror=alert(2)&gt;" in body
+        assert "<script" not in body
+        assert "<img" not in body
+        assert "2026-12-23 10:00:00" in body  # honest values render unchanged
+
+
+def test_list_values_pass_through_as_prerendered_rows(fake_panel_data, server):
+    row = '<tr><td class="mono">Client</td><td><span class="status ok">Connected</span></td></tr>'
+    fake_panel_data["collect"] = lambda page: {
+        "stdio_clients": [row],
+        "credential_state": "<script>not-a-credential</script>",
+    }
+    _, _, body = http_get(base_url(server), "/connections.html")
+    assert row in body  # panel_data rows are trusted pre-rendered HTML
+    assert "&lt;script&gt;not-a-credential&lt;/script&gt;" in body
+    assert "<script>not-a-credential" not in body
+
+
+def test_gating_values_map_to_disabled_attribute(fake_panel_data, server):
+    fake_panel_data["collect"] = lambda page: {"can_start": "1", "can_stop": ""}
+    _, _, body = http_get(base_url(server), "/connections.html")
+    assert 'type="button" disabled>Stop' in body
+    assert 'type="button" disabled>Start' not in body
+
+
+def test_all_placeholders_replaced_even_without_panel_data(monkeypatch, server):
+    # No fake panel_data at all: the module is absent, values render empty.
+    monkeypatch.delitem(sys.modules, "fl_studio_mcp.panel_data", raising=False)
+    status, _, body = http_get(base_url(server), "/overview.html")
+    assert status == 200
+    assert "{{" not in body
+
+
+def test_unknown_page_404(server):
+    for path in ("/missing.html", "/deep/nested", "/README.md",
+                 "/variants/settings-longpath.html", "/favicon.ico"):
+        status, _, _ = http_get(base_url(server), path)
+        assert status == 404, path
+
+
+def test_traversal_attempts_404(server):
+    for path in ("/..%2f..%2fpyproject.toml", "/....//panel_templates/overview.html",
+                 "/overview.html%00.png", "/%2e%2e%2f%2e%2e%2fwin.ini.html"):
+        status, _, _ = http_get(base_url(server), path)
+        assert status == 404, path
+
+
+def test_missing_templates_fall_back_to_placeholder(fake_panel_data, server, monkeypatch,
+                                                    tmp_path):
+    monkeypatch.setattr(panel, "TEMPLATES_DIR", tmp_path)
+    fake_panel_data["collect"] = lambda page: {"project_title": "unused"}
+    status, _, body = http_get(base_url(server), "/overview.html")
+    assert status == 200
+    assert "overview.html" in body
+    assert "panel_templates" in body
+
+
+def test_collect_failure_is_contained(fake_panel_data, server):
+    def broken(page: str) -> dict:
+        raise RuntimeError("collector exploded")
+
+    fake_panel_data["collect"] = broken
+    status, _, body = http_get(base_url(server), "/activity.html")
+    assert status == 500
+    assert "collector exploded" in body
+    assert "Traceback" not in body
+    # The panel keeps serving afterwards.
+    status, _, _ = http_get(base_url(server), "/styles.css")
+    assert status == 200
+
+
+def test_styles_css_served_from_templates(server):
+    expected = (panel.TEMPLATES_DIR / "styles.css").read_bytes()
+    status, headers, body = http_get(base_url(server), "/styles.css")
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/css")
+    assert body.encode("utf-8") == expected
+
+
+def test_styles_css_falls_back_to_design_copy(monkeypatch, server, tmp_path):
+    monkeypatch.setattr(panel, "TEMPLATES_DIR", tmp_path)
+    status, headers, _ = http_get(base_url(server), "/styles.css")
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/css")
+
+
+# ---------------------------------------------------------------------------
+# State-variant pages: verbatim
+# ---------------------------------------------------------------------------
+
+def test_variant_pages_served_verbatim(server):
+    for name in STATE_VARIANTS:
+        path = panel.VARIANTS_DIR / f"{name}.html"
+        if not path.is_file():
+            continue  # tolerate the parallel template workstream's partial state
+        expected = path.read_bytes()
+        status, _, body = http_get(base_url(server), f"/{name}.html")
+        assert status == 200, name
+        assert body.encode("utf-8") == expected, name
+
+
+def test_variant_served_verbatim_from_any_file(monkeypatch, server, tmp_path):
+    monkeypatch.setattr(panel, "VARIANTS_DIR", tmp_path)
+    (tmp_path / "overview-loading.html").write_bytes(b"VERBATIM-SENTINEL <b>design</b>")
+    status, _, body = http_get(base_url(server), "/overview-loading.html")
+    assert status == 200
+    assert body == "VERBATIM-SENTINEL <b>design</b>"  # no escaping, no substitution
+
+
+def test_missing_variant_404(monkeypatch, server, tmp_path):
+    monkeypatch.setattr(panel, "VARIANTS_DIR", tmp_path)
+    status, _, _ = http_get(base_url(server), "/overview-loading.html")
+    assert status == 404
+
+
+# ---------------------------------------------------------------------------
+# Actions
+# ---------------------------------------------------------------------------
+
+def test_action_get_is_405(server):
+    for action in ("tunnel-start", "tunnel-stop", "doctor"):
+        status, headers, _ = http_get(base_url(server), f"/action/{action}")
+        assert status == 405, action
+        assert "POST" in headers.get("Allow", ""), action
+
+
+def test_action_post_without_confirm_is_409(server):
+    for action in ("tunnel-start", "tunnel-stop", "doctor"):
+        for fields in (None, {"confirm": "no"}, {"confirm": "YES"}):
+            status, headers, body = http_post(base_url(server), f"/action/{action}", fields)
+            assert status == 409, (action, fields)
+            assert headers.get("X-Panel-Reason")
+            assert "confirm=yes" in body
+
+
+def test_unknown_action_404(server):
+    status, _, _ = http_post(base_url(server), "/action/format-c", {"confirm": "yes"})
+    assert status == 404
+
+
+def test_post_to_page_is_405(server):
+    status, headers, _ = http_post(base_url(server), "/overview.html", {"confirm": "yes"})
+    assert status == 405
+    assert "GET" in headers.get("Allow", "")
+
+
+@pytest.fixture()
+def windows(monkeypatch):
+    monkeypatch.setattr(panel, "_windows", lambda: True)
+
+
+def test_tunnel_stop_success_rerenders_page(windows, monkeypatch, server):
+    calls: dict = {}
+
+    def fake_stop(config):
+        calls["config"] = config
+        return 0
+
+    monkeypatch.setattr(startup, "load_config", lambda explicit, overrides: {"tunnel_id": "x"})
+    monkeypatch.setattr(startup, "stop", fake_stop)
+    status, headers, body = http_post(base_url(server), "/action/tunnel-stop",
+                                      {"confirm": "yes"})
+    assert status == 200
+    assert calls["config"] == {"tunnel_id": "x"}
+    assert "Tunnel stop completed" in headers.get("X-Panel-Reason", "")
+    assert "state-note" in body  # truthful outcome rendered with design classes
+
+
+def test_tunnel_stop_starterror_is_409(windows, monkeypatch, server):
+    monkeypatch.setattr(startup, "load_config", lambda explicit, overrides: {})
+    monkeypatch.setattr(startup, "stop",
+                        lambda config: (_ for _ in ()).throw(startup.StartError("no run dir")))
+    status, headers, body = http_post(base_url(server), "/action/tunnel-stop",
+                                      {"confirm": "yes"})
+    assert status == 409
+    assert "no run dir" in headers.get("X-Panel-Reason", "")
+    assert "state-note" in body
+
+
+@pytest.mark.parametrize("config,expected_reason", [
+    ({}, "tunnel-client executable"),
+    ({"client": "tunnel-client.exe"}, "tunnel identity"),
+])
+def test_tunnel_start_409_with_specific_reason(windows, monkeypatch, server,
+                                               config, expected_reason):
+    monkeypatch.setattr(startup, "load_config", lambda explicit, overrides: dict(config))
+    status, headers, body = http_post(base_url(server), "/action/tunnel-start",
+                                      {"confirm": "yes"})
+    assert status == 409
+    reason = headers.get("X-Panel-Reason", "")
+    assert expected_reason in reason
+    assert "flmcp start" in reason or "terminal" in reason
+    assert "state-note" in body  # the page's truthful state accompanies the refusal
+
+
+def test_tunnel_start_409_when_credential_missing(windows, monkeypatch, server, tmp_path):
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"client": "tunnel-client.exe",
+                                                     "tunnel_id": "tunnel_" + "a" * 32})
+    monkeypatch.setattr("fl_studio_mcp.tunnel_launch.stored_key_path",
+                        lambda tunnel_id: tmp_path / "missing.dpapi")
+    status, headers, _ = http_post(base_url(server), "/action/tunnel-start",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "credential" in headers.get("X-Panel-Reason", "")
+
+
+def test_tunnel_start_never_reaches_launch(windows, monkeypatch, server, tmp_path):
+    """Even with every precondition satisfied the panel refuses: the launch
+    flow is interactive/supervising and must never be spawned from a POST."""
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"client": "tunnel-client.exe",
+                                                     "tunnel_id": "tunnel_" + "a" * 32})
+    credential = tmp_path / "stored.dpapi"
+    credential.write_bytes(b"stub")
+    monkeypatch.setattr("fl_studio_mcp.tunnel_launch.stored_key_path",
+                        lambda tunnel_id: credential)
+
+    def forbidden_launch(*args, **kwargs):
+        raise AssertionError("panel must never spawn the interactive launch flow")
+
+    def forbidden_live_bridge_state():
+        raise AssertionError("panel must never drive the launch flow's bridge calls")
+
+    monkeypatch.setattr(startup, "launch", forbidden_launch)
+    monkeypatch.setattr(startup, "live_bridge_state", forbidden_live_bridge_state)
+    status, headers, _ = http_post(base_url(server), "/action/tunnel-start",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "flmcp start" in headers.get("X-Panel-Reason", "")
+
+
+def test_doctor_uses_the_cli_code_path(monkeypatch, server):
+    seen: dict = {}
+
+    def fake_doctor(namespace):
+        seen["fix"] = namespace.fix
+        seen["install_loopmidi"] = namespace.install_loopmidi
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_doctor", fake_doctor)
+    status, headers, body = http_post(base_url(server), "/action/doctor",
+                                      {"confirm": "yes"})
+    assert status == 200
+    assert seen == {"fix": False, "install_loopmidi": False}  # read-only, never --fix
+    assert "no problems found" in headers.get("X-Panel-Reason", "")
+    assert "state-note" in body
+
+
+def test_doctor_nonzero_exit_still_reports(monkeypatch, server):
+    monkeypatch.setattr(cli, "cmd_doctor", lambda namespace: 1)
+    status, headers, _ = http_post(base_url(server), "/action/doctor", {"confirm": "yes"})
+    assert status == 200  # diagnostics ran; problems are reported, not a failed action
+    assert "exit code 1" in headers.get("X-Panel-Reason", "")
+
+
+def test_action_rerenders_referer_page(monkeypatch, server):
+    monkeypatch.setattr(cli, "cmd_doctor", lambda namespace: 0)
+    status, _, body = http_post(base_url(server), "/action/doctor", {"confirm": "yes"})
+    status_again, _, _ = http_get(base_url(server), "/settings.html")
+    assert status == 200 and status_again == 200
+    assert "<!DOCTYPE html>" in body
+
+
+# ---------------------------------------------------------------------------
+# CLI wiring
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def panel_main_spy(monkeypatch):
+    calls: dict = {}
+
+    def fake_main(*, port=None, open_browser=True):
+        calls["port"] = port
+        calls["open_browser"] = open_browser
+        return 0
+
+    monkeypatch.setattr("fl_studio_mcp.panel.main", fake_main)
+    return calls
+
+
+def test_cli_panel_subcommand_parses(panel_main_spy):
+    assert cli.main(["panel", "--port", "8123", "--no-browser"]) == 0
+    assert panel_main_spy == {"port": 8123, "open_browser": False}
+    assert cli.main(["panel"]) == 0
+    assert panel_main_spy == {"port": None, "open_browser": True}
+    assert cli.main(["panel", "--no-browser"]) == 0
+    assert panel_main_spy == {"port": None, "open_browser": False}
+
+
+def test_cli_panel_rejects_out_of_range_port(panel_main_spy):
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["panel", "--port", "-5"])
+    assert excinfo.value.code == 2
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["panel", "--port", "70000"])
+    assert excinfo.value.code == 2
+    assert panel_main_spy == {}  # never reached the panel module
+
+
+def test_cli_panel_port_zero_is_ephemeral_choice(panel_main_spy):
+    assert cli.main(["panel", "--port", "0"]) == 0
+    assert panel_main_spy == {"port": 0, "open_browser": True}

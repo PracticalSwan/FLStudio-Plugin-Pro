@@ -940,6 +940,20 @@ def main(argv: list[str] | None = None) -> int | None:
 
         serve(http=True, host=args.host, port=args.port)
         return 0
+    if argv and argv[0] == "panel":
+        parser = argparse.ArgumentParser(prog="flmcp panel",
+                                         description="Serve the local control panel "
+                                                     "on loopback (127.0.0.1 only).")
+        parser.add_argument("--port", type=int, default=None,
+                            help="fixed port (default: an ephemeral port, printed on start)")
+        parser.add_argument("--no-browser", action="store_true",
+                            help="do not open the system browser")
+        args = parser.parse_args(argv[1:])
+        if args.port is not None and not 0 <= args.port <= 65535:
+            parser.error("--port must be between 0 and 65535")
+        from .panel import main as panel_main
+
+        return panel_main(port=args.port, open_browser=not args.no_browser)
     if not argv or argv[0] == "serve":
         from .server import main as serve
 

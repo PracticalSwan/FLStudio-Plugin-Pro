@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Connections — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a class="active" href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Connections</h1>
+      <p class="page-sub">Local stdio clients and the official OpenAI Secure MCP Tunnel. A configured client is not an active session; each is reported separately.</p>
+      <h2 class="section">Local stdio clients</h2>
+      <section class="card">
+        <p class="helper">Configured means a client configuration points at the local stdio server (<span class="mono">python -m fl_studio_mcp serve</span>). It does not mean a session is active — a session is active only while that client is running against the bridge.</p>
+        <table>
+          <thead><tr><th scope="col">Client</th><th scope="col">Configuration path</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            {{stdio_clients}}
+          </tbody>
+        </table>
+        <p class="helper">The Microsoft Store build reads its config from Claude-Data; the classic installer uses %APPDATA%\Claude\claude_desktop_config.json.</p>
+      </section>
+      <h2 class="section">OpenAI Secure MCP Tunnel</h2>
+      <section class="card">
+        <p><span class="status {{tunnel_status_class}}"><span class="dot"></span>{{tunnel_status}}</span>
+           <span class="helper">{{tunnel_state_note}}</span></p>
+        <div class="field">
+          <label>Tunnel ID</label>
+          <span class="path" title="{{tunnel_id}}">{{tunnel_id}}</span>
+          <p class="helper">Your own dedicated tunnel — never shared, never a public endpoint. Stored in %LOCALAPPDATA%\FLStudioPluginPro\start-config.json with the client path, profile and tempos.</p>
+        </div>
+        <div class="field">
+          <label for="profile">Profile</label>
+          <select id="profile">
+            <option>{{tunnel_profile}}</option>
+          </select>
+          <p class="helper">The tempo profile restricts remote writes to an approved BPM pair (sample: 126, 127) on an idle transport — a policy decision, not a product default.</p>
+        </div>
+        <p><span class="status ok"><span class="dot"></span>{{credential_state}}</span>
+           <span class="helper">Enrolled at a local masked prompt; encrypted per product, tunnel ID and Windows account. It is never displayed, logged or shared.</span></p>
+        <div class="field">
+          <label>Supervisor</label>
+          <p class="helper">{{supervisor_note}}</p>
+        </div>
+        <div class="field">
+          <label>Recovery log</label>
+          <span class="path" title="{{recovery_log_path}}">{{recovery_log_path}}</span>
+        </div>
+        <div class="actions">
+          <button class="btn primary" type="button" {{can_start}}>Start</button>
+          <button class="btn danger" type="button" {{can_stop}}>Stop</button>
+          <button class="btn secondary" type="button">Reconnect</button>
+        </div>
+        <p class="helper">Controls are static in this design artifact.</p>
+        <span class="state-note">{{sample_note}}</span>
+      </section>
+      <h2 class="section">Setup guidance</h2>
+      <section class="card">
+        <p class="helper">Prerequisites: FL Studio running with the fLMCP Bridge controller script enabled, the package installed in the project virtual environment, and the client running as the same OS user as FL Studio. Provision your own tunnel ID and least-privilege runtime key; enrollment happens at a local masked prompt.</p>
+        <p class="helper"><span class="mono">flmcp start</span> automates the chain: identity derivation from the bridge, operator approval capture, protected credential storage, readiness gating and automatic recovery of the supervised runtime.</p>
+        <p class="helper">Diagnostics runs the doctor checks: scripts installed, MIDI wake port reachable, FL input enabled.</p>
+        <div class="actions">
+          <button class="btn ghost" type="button">Diagnostics</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</body>
+</html>

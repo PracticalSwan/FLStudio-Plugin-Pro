@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Connections — Error — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a class="active" href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <p class="variant-label">State variant — Connections / Error (supervisor give-up after repeated runtime failures): design annotation, not a runtime state.</p>
+      <h1 class="page-title">Connections</h1>
+      <div class="banner error">
+        <p><span class="status err"><span class="dot"></span>Failed</span></p>
+        <p>Dedicated tunnel runtime failed 5 times within 10 minutes; giving up so a broken runtime cannot loop forever. Inspect the run directory and run <span class="mono">flmcp start</span> again for a fresh supervised runtime.</p>
+      </div>
+      <h2 class="section">OpenAI Secure MCP Tunnel</h2>
+      <section class="card">
+        <p><span class="status err"><span class="dot"></span>Failed</span>
+           <span class="helper">The supervisor gave up — no further automatic restarts until you start again.</span></p>
+        <div class="field">
+          <label>Restart window</label>
+          <span class="mono">5 restarts within 10 minutes, backoff doubled per attempt</span>
+        </div>
+        <div class="field">
+          <label>Recovery log</label>
+          <span class="path" title="%LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536\run-7k2m9x4q\recovery.jsonl">%LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\&lt;id&gt;\run-7k2m9x4q\recovery.jsonl</span>
+          <p class="helper">Each attempt is recorded with exit code, restart number and backoff delay. Read the log before retrying — a corrupt credential blob or locked file needs an operator fix, not another launch.</p>
+        </div>
+        <p><span class="status ok"><span class="dot"></span>Protected credential stored</span>
+           <span class="helper">The stored credential is untouched by the give-up; no secret is shown here.</span></p>
+        <div class="actions">
+          <button class="btn primary" type="button">Start</button>
+          <button class="btn danger" type="button" disabled>Stop</button>
+          <button class="btn ghost" type="button">Diagnostics</button>
+        </div>
+        <p class="helper">Stop is unavailable: no runtime is running after the give-up. Controls are static in this design artifact.</p>
+      </section>
+      <h2 class="section">Unresolved operation</h2>
+      <section class="card">
+        <p><span class="status err"><span class="dot"></span>Unresolved</span>
+           <span class="helper">A dispatched operation never reached a confirmed result while the runtime was failing.</span></p>
+        <div class="field">
+          <label>Operation</label>
+          <span class="mono">remote_set_tempo — approved pair</span>
+        </div>
+        <div class="field">
+          <label>Receipt request ID</label>
+          <span class="mono">4182</span>
+          <p class="helper">The receipt is unknown: the result was never confirmed. The panel never retries it automatically — review the recovery log, then decide explicitly.</p>
+        </div>
+        <div class="actions">
+          <button class="btn secondary" type="button">Acknowledge</button>
+          <button class="btn ghost" type="button">Diagnostics</button>
+        </div>
+        <p class="helper">Acknowledge records an explicit operator decision without retrying the mutation.</p>
+      </section>
+      <p class="helper">Local stdio clients remain <span class="status muted"><span class="dot"></span>Configured</span> — this failure affects the tunnel runtime only.</p>
+    </main>
+  </div>
+</div>
+</body>
+</html>
