@@ -356,10 +356,8 @@ def test_pre_present_marker_prevents_first_spawn(tmp_path):
     assert calls == []
 
 
+@pytest.mark.skipif(os.name != "nt", reason="the dedicated launcher is Windows-only")
 def test_claim_conflict_reports_running_tunnel(monkeypatch, tmp_path):
-    # Round-3 seams: a second `flmcp start` while a supervisor owns the job
-    # printed a bare RuntimeError traceback. main() now converts it to a
-    # clear SystemExit naming the running tunnel and `flmcp stop`.
     exe = tmp_path / "tunnel-client.exe"
     exe.write_bytes(b"")
     monkeypatch.setattr(launch, "claim_lifecycle",
