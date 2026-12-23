@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html" class="active"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Activity</h1>
+      <p class="page-sub">Bounded local operation records with result receipts and the client behind each call, when known.</p>
+      <span class="state-note">Design sample values — runtime shows journal records with live results and clients.</span>
+      <div class="card">
+        <div class="table-toolbar">
+          <input type="search" placeholder="Search operations, clients…">
+          <select>
+            <option>All results</option>
+            <option>ok</option>
+            <option>failed</option>
+            <option>unknown</option>
+            <option>abandoned</option>
+            <option>Unresolved</option>
+          </select>
+          <span class="helper">Bounded local records — in-memory journal; enable persistence in Settings</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Operation</th>
+              <th>Result</th>
+              <th>Client</th>
+              <th>Duration</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono">23:02:41</td>
+              <td class="mono">patterns.step set (4 steps, pattern 2)</td>
+              <td><span class="status ok"><span class="dot"></span>ok</span></td>
+              <td>ZCode (stdio)</td>
+              <td class="mono">42 ms</td>
+            </tr>
+            <tr>
+              <td class="mono">23:01:58</td>
+              <td class="mono">remote_set_tempo 126 BPM</td>
+              <td><span class="status ok"><span class="dot"></span>ok</span></td>
+              <td>ChatGPT (tunnel)</td>
+              <td class="mono">180 ms</td>
+            </tr>
+            <tr>
+              <td class="mono">23:00:12</td>
+              <td class="mono">project_save (fingerprint verified)</td>
+              <td><span class="status ok"><span class="dot"></span>ok</span></td>
+              <td>ZCode (stdio)</td>
+              <td class="mono">2.1 s</td>
+            </tr>
+            <tr>
+              <td class="mono">22:58:47</td>
+              <td class="mono">mix_session checkpoint restore</td>
+              <td><span class="status ok"><span class="dot"></span>ok</span></td>
+              <td>Claude Desktop (stdio)</td>
+              <td class="mono">1.4 s</td>
+            </tr>
+            <tr>
+              <td class="mono">22:57:03</td>
+              <td class="mono">mixer_load_effect (.fst, plugin missing)</td>
+              <td><span class="status err"><span class="dot"></span>failed</span></td>
+              <td>Claude Desktop (stdio)</td>
+              <td class="mono">612 s</td>
+            </tr>
+            <tr>
+              <td class="mono">22:55:20</td>
+              <td class="mono">remote_set_tempo (stale mutation_revision)</td>
+              <td><span class="status err"><span class="dot"></span>failed</span></td>
+              <td>ChatGPT (tunnel)</td>
+              <td class="mono">95 ms</td>
+            </tr>
+            <tr>
+              <td class="mono">22:54:02</td>
+              <td class="mono">piano_roll ComposeWithLLM trigger (receipt missing)</td>
+              <td><span class="status warn"><span class="dot"></span>unknown</span></td>
+              <td>ZCode (stdio)</td>
+              <td class="mono">—</td>
+            </tr>
+            <tr>
+              <td class="mono">22:51:37</td>
+              <td class="mono">ui_show_picker FLEX load (non-verifiable UI action)</td>
+              <td><span class="status warn"><span class="dot"></span>unknown</span></td>
+              <td>ZCode (stdio)</td>
+              <td class="mono">—</td>
+            </tr>
+            <tr>
+              <td class="mono">22:48:15</td>
+              <td class="mono">transport_set_position (interrupted dispatch)</td>
+              <td><span class="status muted"><span class="dot"></span>abandoned</span></td>
+              <td>Unknown</td>
+              <td class="mono">—</td>
+            </tr>
+            <tr>
+              <td class="mono">22:47:58</td>
+              <td class="mono">project_save dispatch (disk persistence unverified)</td>
+              <td><span class="status warn"><span class="dot"></span>Unresolved</span></td>
+              <td>ZCode (stdio)</td>
+              <td class="mono">—</td>
+            </tr>
+            <tr>
+              <td colspan="5">
+                <span class="helper">Request <span class="mono">1797358248017348500</span> — unresolved: inspect actual native state and file persistence, then acknowledge with <span class="mono">flmcp recover --acknowledge-inspected 1797358248017348500</span>. Writers stay blocked until disposition; a disposition is not evidence of execution.</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="helper">Receipts come from the ActionJournal and recovery_status(); a receipt is not proof of an audible or persistent change — verify actual state and output.</p>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

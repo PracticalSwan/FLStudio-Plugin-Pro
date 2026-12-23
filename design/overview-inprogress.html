@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview / Operation in Progress — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html" class="active"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <div class="variant-label">State variant — Overview / Operation in Progress: an unresolved receipt or an active render holds the session; design annotation, not a runtime state.</div>
+      <h1 class="page-title">Overview</h1>
+      <p class="page-sub">One operation is active; its receipt has not resolved yet, so other actions stay disabled.</p>
+      <div class="state-note">Design sample values — runtime shows detected state.</div>
+
+      <div class="banner">
+        <div class="row">
+          <span class="status warn"><span class="dot"></span>In progress</span>
+          <span>In progress — rendering…</span>
+        </div>
+        <div class="path mono">▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░</div>
+        <div class="helper">Indeterminate bar — a static styled bar only. This artifact uses no CSS animation, and a determinate bar is drawn only from real progress reported by the bridge; percentages are never fabricated.</div>
+      </div>
+
+      <div class="card-grid">
+        <div class="card">
+          <h3 class="card-title">Current operation</h3>
+          <div class="row"><span class="mono">render_matrix</span><span class="status warn"><span class="dot"></span>In progress</span></div>
+          <div class="helper">Started 2026-12-23 14:32:07 (local) · client: ZCode (stdio)</div>
+          <div class="helper">Name, start time and client come from the journal record of the running operation.</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Receipt</h3>
+          <div class="row"><span class="mono">req-7f3c21</span><span class="status warn"><span class="dot"></span>Unresolved</span></div>
+          <div class="helper">The dispatched receipt stays Unresolved until the bridge confirms completion; the outcome is then recorded with evidence in Activity.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Other actions</h3>
+        <div class="actions">
+          <button class="btn primary" type="button" disabled>New render</button>
+          <button class="btn secondary" type="button" disabled>Reconnect tunnel</button>
+          <button class="btn danger" type="button">Cancel current render</button>
+        </div>
+        <div class="helper">Other actions stay disabled while an unresolved operation blocks the session; cancel remains available for the active render only.</div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

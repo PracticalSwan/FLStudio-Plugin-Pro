@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design tokens — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Design tokens</h1>
+      <p class="page-sub">Component library — every token from styles.css and docs/DESIGN_REFERENCE.md, rendered as the product renders it.</p>
+      <div class="state-note">Design reference values extracted from styles.css and docs/DESIGN_REFERENCE.md; swatches demonstrate tokens, they are not backend state.</div>
+
+      <h2 class="section">Colors</h2>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#212529;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--sidebar-bg · #212529</span><span class="helper">Sidebar background</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#343A40;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--nav-active-bg · #343A40</span><span class="helper">Selected navigation item</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#495057;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--secondary-dark · #495057</span><span class="helper">Secondary dark surfaces</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#6C757D;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--text-muted · #6C757D</span><span class="helper">Muted text</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#ADB5BD;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--placeholder · #ADB5BD</span><span class="helper">Placeholder text</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#E9ECEF;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--surface-disabled · #E9ECEF</span><span class="helper">Disabled surfaces, state notes</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#F8F9FA;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--app-bg · #F8F9FA</span><span class="helper">Page background</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#FFFFFF;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--surface · #FFFFFF</span><span class="helper">Content surfaces (cards, header)</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#0057FC;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--primary · #0057FC</span><span class="helper">Primary actions / focus</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#0B48C4;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--primary-hover · #0B48C4</span><span class="helper">Primary button hover</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#56BA28;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--status-positive · #56BA28</span><span class="helper">Positive indicator dots</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#FF1F25;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--status-error · #FF1F25</span><span class="helper">Error indicator dots, error borders</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#2F6B1D;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--status-positive-text · #2F6B1D</span><span class="helper">[adaptation] Positive text on white</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#A82022;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--status-error-text · #A82022</span><span class="helper">[adaptation] Error text on white</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#495057;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--status-neutral-text · #495057</span><span class="helper">Neutral status text, default dot</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#DEE2E6;border:1px solid #6C757D;border-radius:4px;flex-shrink:0"></span><span class="mono">--border · #DEE2E6</span><span class="helper">[adaptation] Card and separator borders</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#212529;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">--text · #212529</span><span class="helper">Body text (same value as sidebar-bg)</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#B58900;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">.status.warn dot · #B58900</span><span class="helper">Hard-coded warning dot in styles.css</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#7A5C00;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">.status.warn text · #7A5C00</span><span class="helper">Hard-coded warning text in styles.css</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#F0F5FF;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">secondary hover · #F0F5FF</span><span class="helper">Hard-coded secondary button hover</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#FCFDFE;border:1px solid #DEE2E6;border-radius:4px;flex-shrink:0"></span><span class="mono">table stripe · #FCFDFE</span><span class="helper">Hard-coded even-row surface</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:20px;background:#FFFFFF;border:1px solid #6C757D;border-radius:4px;flex-shrink:0"></span><span class="mono">sidebar text · #FFFFFF</span><span class="helper">Hard-coded text on charcoal surfaces</span></div>
+
+      <h2 class="section">Typography (Inter — --font)</h2>
+      <div class="row"><span style="font-size:28px;font-weight:500;line-height:36px">Overview</span><span class="mono">page title · 28 px / 500 / 36 lh</span></div>
+      <div class="row"><span style="font-size:24px;font-weight:500;line-height:32px">Bridge unavailable</span><span class="mono">state heading · 24 px / 500 / 32 lh</span></div>
+      <div class="row"><span style="font-size:18px;font-weight:500;line-height:26px">Section heading</span><span class="mono">section heading · 18 px / 500 / 26 lh</span></div>
+      <div class="row"><span style="font-size:16px;font-weight:500;line-height:24px">Card heading</span><span class="mono">card heading · 16 px / 500 / 24 lh</span></div>
+      <div class="row"><span style="font-size:14px;font-weight:500;line-height:24px">Navigation, label, button</span><span class="mono">nav / label · 14 px / 500 / 24 lh (button 20 lh)</span></div>
+      <div class="row"><span style="font-size:14px;font-weight:400;line-height:22px">Body copy renders at this size.</span><span class="mono">body · 14 px / 400 / 22 lh</span></div>
+      <div class="row"><span style="font-size:13px;font-weight:500;line-height:20px">Table heading</span><span class="mono">table heading · 13 px / 500 / 20 lh</span></div>
+      <div class="row"><span style="font-size:12px;font-weight:400;line-height:18px">Helper text</span><span class="mono">helper · 12 px / 400 / 18 lh</span></div>
+      <div class="row"><span class="mono">Cascadia Mono / Consolas — technical values</span><span class="mono">--mono · paths, ports, ids, versions</span></div>
+
+      <h2 class="section">Layout</h2>
+      <div class="row"><span class="mono">--sidebar-w · 208 px / --sidebar-w-collapsed · 64 px</span><span class="helper">Expanded and collapsed sidebar (both designed)</span></div>
+      <div class="row"><span class="mono">--header-h · 56 px</span><span class="helper">Top header height</span></div>
+      <div class="row"><span class="mono">--main-pad · 24 px / --card-pad · 16 px</span><span class="helper">Main padding, card padding</span></div>
+      <div class="row"><span class="mono">--control-h · 40 px</span><span class="helper">Button and input height</span></div>
+      <div class="row"><span class="mono">gaps · 16–24 px</span><span class="helper">Card and section gaps; button group gap 8 px</span></div>
+
+      <h2 class="section">Spacing scale (multiples of eight)</h2>
+      <div class="row"><span style="display:inline-block;width:4px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s1 · 4 px</span></div>
+      <div class="row"><span style="display:inline-block;width:8px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s2 · 8 px</span></div>
+      <div class="row"><span style="display:inline-block;width:12px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s3 · 12 px</span></div>
+      <div class="row"><span style="display:inline-block;width:16px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s4 · 16 px</span></div>
+      <div class="row"><span style="display:inline-block;width:24px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s6 · 24 px</span></div>
+      <div class="row"><span style="display:inline-block;width:32px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s8 · 32 px</span></div>
+      <div class="row"><span style="display:inline-block;width:40px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s10 · 40 px</span></div>
+      <div class="row"><span style="display:inline-block;width:48px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s12 · 48 px</span></div>
+      <div class="row"><span style="display:inline-block;width:64px;height:8px;background:#0057FC;border-radius:2px"></span><span class="mono">--s16 · 64 px</span></div>
+
+      <h2 class="section">Radii (no pills, no exaggerated rounding)</h2>
+      <div class="row"><span style="display:inline-block;width:32px;height:32px;background:#E9ECEF;border:1px solid #6C757D;border-radius:2px;flex-shrink:0"></span><span class="mono">--r2 · 2 px</span><span class="helper">Small elements</span></div>
+      <div class="row"><span style="display:inline-block;width:32px;height:32px;background:#E9ECEF;border:1px solid #6C757D;border-radius:4px;flex-shrink:0"></span><span class="mono">--r4 · 4 px</span><span class="helper">Progress bars, path values, notes</span></div>
+      <div class="row"><span style="display:inline-block;width:32px;height:32px;background:#E9ECEF;border:1px solid #6C757D;border-radius:6px;flex-shrink:0"></span><span class="mono">--r6 · 6 px</span><span class="helper">Cards, inputs, buttons, banners</span></div>
+      <div class="row"><span style="display:inline-block;width:32px;height:32px;background:#E9ECEF;border:1px solid #6C757D;border-radius:8px;flex-shrink:0"></span><span class="mono">--r8 · 8 px</span><span class="helper">Sidebar items</span></div>
+
+      <h2 class="section">Buttons (40 px height, radius 6, right-aligned groups)</h2>
+      <div class="row">
+        <button class="btn primary" type="button">Primary</button>
+        <button class="btn secondary" type="button">Secondary</button>
+        <button class="btn ghost" type="button">Ghost</button>
+        <button class="btn danger" type="button">Danger</button>
+        <button class="btn primary" type="button" disabled>Disabled</button>
+      </div>
+      <div class="helper">Hover: primary → #0B48C4 · secondary → #F0F5FF · ghost → #F8F9FA · danger defines no hover · disabled cursor not-allowed, surface #E9ECEF, text #6C757D. Destructive actions use danger.</div>
+
+      <h2 class="section">Status vocabulary (dot + text, never color-only)</h2>
+      <div class="row">
+        <span class="status ok"><span class="dot"></span>Verified</span>
+        <span class="status ok"><span class="dot"></span>Connected</span>
+        <span class="status ok"><span class="dot"></span>Configured</span>
+        <span class="status ok"><span class="dot"></span>Qualified</span>
+      </div>
+      <div class="row">
+        <span class="status err"><span class="dot"></span>Disconnected</span>
+        <span class="status err"><span class="dot"></span>Unavailable</span>
+        <span class="status err"><span class="dot"></span>Unsupported</span>
+        <span class="status err"><span class="dot"></span>Failed</span>
+      </div>
+      <div class="row">
+        <span class="status warn"><span class="dot"></span>Limited</span>
+        <span class="status warn"><span class="dot"></span>In progress</span>
+        <span class="status warn"><span class="dot"></span>Unresolved</span>
+      </div>
+      <div class="row">
+        <span class="status muted"><span class="dot"></span>Unknown</span>
+        <span class="status muted"><span class="dot"></span>Checking</span>
+      </div>
+      <div class="helper">A configured local client is not necessarily connected or active; vocabulary mapping shown is the default severity per word.</div>
+
+      <h2 class="section">Form controls</h2>
+      <div class="card">
+        <div class="field">
+          <label>Selected client (required)</label>
+          <input type="text" value="ZCode (stdio)">
+          <div class="helper">Stacked label / input / helper; blue focus border — try tabbing.</div>
+        </div>
+        <div class="field">
+          <label>Transport profile</label>
+          <select><option>read-only (tempo, position)</option><option>full transport</option></select>
+          <div class="helper">Same 40 px height, radius 6, border #DEE2E6 as inputs.</div>
+        </div>
+        <div class="row">
+          <button class="btn secondary" type="button">Save</button>
+          <button class="btn ghost" type="button">Cancel</button>
+        </div>
+      </div>
+
+      <h2 class="section">Paths, ports and identifiers</h2>
+      <div class="field">
+        <div class="path" title="C:\Users\demo\AppData\Local\FLStudioPluginPro\tunnel-runs\run-0142\run-001\health.url">C:\Users\demo\AppData\Local\FLStudioPluginPro\tunnel-runs\run-0142\…\health.url</div>
+        <div class="helper">.path — monospace 13 px, boxed, character-level wrapping; long values truncate with a title attribute plus a full-value disclosure line.</div>
+      </div>
+      <div class="field">
+        <span class="mono">fLMCP · pid 4108 · bridge 0.4.3 · req-7f3c21 · port 9080</span>
+        <div class="helper">.mono — monospace 13 px inline for ports, pids, versions, request ids.</div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

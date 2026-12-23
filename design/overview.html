@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a class="active" href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Overview</h1>
+      <p class="page-sub">Connection, capability and operation status at a glance. Each health signal reports independently — the panel never shows a combined connected badge.</p>
+      <div class="card-grid">
+        <section class="card">
+          <h3 class="card-title">FL Studio process</h3>
+          <p><span class="status ok"><span class="dot"></span>Connected</span></p>
+          <div class="field">
+            <label>Edition and version</label>
+            <span class="mono">FL Producer Edition v26.2.1 build 5875</span>
+          </div>
+          <div class="field">
+            <label>Process ID (PID)</label>
+            <span class="mono">12884</span>
+            <p class="helper">PID placeholder — the panel shows the detected FL Studio process id.</p>
+          </div>
+          <div class="field">
+            <label>FL API version</label>
+            <span class="mono">45</span>
+          </div>
+          <span class="state-note">Design sample values — runtime shows detected state.</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Bridge health</h3>
+          <p><span class="status ok"><span class="dot"></span>Connected</span></p>
+          <div class="field">
+            <label>Protocol</label>
+            <span class="mono">3</span>
+          </div>
+          <div class="field">
+            <label>Bridge version</label>
+            <span class="mono">1.0.0+batch02.4</span>
+          </div>
+          <p><span class="status ok"><span class="dot"></span>Verified</span>
+             <span class="helper">Compatibility: bridge protocol matches this panel.</span></p>
+          <span class="state-note">Design sample values — runtime shows detected state.</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Tunnel</h3>
+          <p><span class="status ok"><span class="dot"></span>Connected</span></p>
+          <div class="field">
+            <label>Tunnel ID</label>
+            <span class="path" title="tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536">tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536</span>
+          </div>
+          <div class="field">
+            <label>Supervised runtime</label>
+            <span class="mono">run-7k2m9x4q · pid 22148</span>
+            <p class="helper">The supervisor restarts a failed runtime with backoff and records every attempt in the recovery log; it gives up after 5 failures within 10 minutes.</p>
+          </div>
+          <div class="field">
+            <label>Recovery log</label>
+            <span class="path" title="%LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536\run-7k2m9x4q\recovery.jsonl">%LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\&lt;id&gt;\run-7k2m9x4q\recovery.jsonl</span>
+            <p class="helper">Full value: %LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\tunnel_5f2c8a91d7e34b60a9c1f8d24e7b0536\run-7k2m9x4q\recovery.jsonl</p>
+          </div>
+          <span class="state-note">Design sample values — runtime shows detected state.</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Active project</h3>
+          <p><span class="status warn"><span class="dot"></span>Unknown</span>
+             <span class="helper">Binding verification awaits operator confirmation.</span></p>
+          <table>
+            <thead><tr><th scope="col">Property</th><th scope="col">Detected value</th></tr></thead>
+            <tbody>
+              <tr><td>Project title</td><td class="mono">Neon Skyline (draft mix)</td></tr>
+              <tr><td>Channels</td><td class="mono">14</td></tr>
+              <tr><td>Patterns</td><td class="mono">9</td></tr>
+              <tr><td>Mixer tracks</td><td class="mono">32</td></tr>
+            </tbody>
+          </table>
+          <p class="helper">The target binding is confirmed per session (operator-target-binding.json) and never assumed from a previous run.</p>
+          <span class="state-note">Design sample values — runtime shows detected state.</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Current operation</h3>
+          <p><span class="status warn"><span class="dot"></span>In progress</span></p>
+          <div class="field">
+            <label>Operation</label>
+            <span class="mono">mix_session — checkpoint and level pass</span>
+          </div>
+          <div class="field">
+            <label>Receipt request ID</label>
+            <span class="mono">4182</span>
+          </div>
+          <p><span class="status muted"><span class="dot"></span>Unknown</span>
+             <span class="helper">Unresolved receipts: none in this sample. Pending, unknown or abandoned receipts wait for an explicit operator decision — never an automatic retry.</span></p>
+          <span class="state-note">Design sample values — runtime shows detected state.</span>
+        </section>
+        <section class="card">
+          <h3 class="card-title">Quick actions</h3>
+          <div class="actions">
+            <button class="btn primary" type="button">Connect</button>
+            <button class="btn ghost" type="button">Refresh</button>
+            <button class="btn ghost" type="button">Diagnostics</button>
+          </div>
+          <p class="helper">Connect launches the supervised tunnel runtime (<span class="mono">flmcp start</span>). Buttons are static in this design artifact.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

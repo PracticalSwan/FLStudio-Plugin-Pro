@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity (empty) — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html" class="active"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <div class="variant-label">State variant — Activity / Empty: journal with no records; design annotation, not a runtime state.</div>
+      <h1 class="page-title">Activity</h1>
+      <p class="page-sub">Bounded local operation records with result receipts and the client behind each call, when known.</p>
+      <div class="card">
+        <div class="empty">
+          <h3 class="card-title">No operations recorded yet</h3>
+          <p class="helper">Operations appear here as clients drive FL Studio through this server.</p>
+          <p class="helper">The journal is in-memory by default; enable persistence in Settings to keep records across sessions.</p>
+          <p><a class="btn secondary" href="settings.html">Open Settings</a>
+          <a class="btn ghost" href="capabilities.html">View capabilities</a></p>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

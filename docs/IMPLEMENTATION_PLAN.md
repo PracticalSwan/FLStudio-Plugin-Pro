@@ -111,9 +111,10 @@ FL Studio Plugin Pro is an MCP-first, AI-platform-independent integration: a sta
 - [ ] Broader genre coverage in live briefs plus editing an existing test multitrack and available VST tasks beyond the sampled evals (recorded for a follow-up qualification; the bounded eval set above is this batch's evidence).
 **Gate:** actual skill execution through MCP and real FL Studio; qualified audio and production artifacts; no inflated quality claims. **Disposition (2026-12-23 ICT): PASS on the executed rows** — skills authored, served, machine-pinned, and live-executed with real rendered audio evidence; no perceptual claims (the single human-listen item, mono fold-down, is declared, not asserted). Final genre scope: six packs authored; broader live-brief coverage deferred to the follow-up row above. See [Batch 10](BATCH10.md).
 
-## Batch 11 — Figma design
-- [ ] Inspect exact Community reference, license, components, design tokens, dimensions, typography and states. Duplicate/adapt only when authorized; do not invent unavailable reference details.
-- [ ] Design five focused screens with real backend state and error flows. Review layout, accessibility, scaling and visual consistency. Obtain owner design approval before implementation.
+## Batch 11 — design (rerouted 2026-12-23: the Figma file step was removed by operator direction)
+- [x] Reference inspection: exact visual system extracted programmatically via an external agent (ChatGPT) into [DESIGN_REFERENCE.md](DESIGN_REFERENCE.md) — tokens, typography, layout dimensions, component conventions, state treatments, node IDs, licensing notes (CC BY 4.0 general policy; Neue Montreal replaced by Inter; specific file license flagged for attribution at distribution). Do-not-invent discipline preserved: values are extracted, adaptations labeled.
+- [x] Design five focused screens with real backend state and error flows: static HTML/CSS design-of-record under [design/](../design/) (styles.css token system + SPEC.md contract + 5 pages + 6 state variants + token inventory, built by a 3-builder swarm against the real backend-state inventory; per-page self-checks: classes exist, fixed status vocabulary, no credentials, no fabricated runtime data).
+- [ ] Owner approval of the rendered design (open design/overview.html and the variant pages; the approved tree is recorded as the design-of-record) — PENDING; gates Batch 12 implementation.
 **Gate:** accessible reference and license, approved project-specific Figma design with documented tokens and states. If reference inaccessible, BLOCKED pending source access or owner-approved alternative.
 
 ## Batch 12 — desktop application

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capabilities — FL Studio Plugin Pro</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">FL Studio Plugin Pro</div>
+    <nav>
+      <a href="overview.html"><span class="icon">⌂</span>Overview</a>
+      <a href="connections.html"><span class="icon">⇄</span>Connections</a>
+      <a href="capabilities.html" class="active"><span class="icon">☰</span>Capabilities</a>
+      <a href="activity.html"><span class="icon">◷</span>Activity</a>
+      <a href="settings.html"><span class="icon">⚙</span>Settings</a>
+    </nav>
+  </aside>
+  <div class="content">
+    <div class="header">
+      <span class="status muted"><span class="dot"></span>Not detected</span>
+      <button class="btn ghost" type="button">Refresh</button>
+      <button class="btn ghost" type="button">Diagnostics</button>
+    </div>
+    <main class="main">
+      <h1 class="page-title">Capabilities</h1>
+      <p class="page-sub">Operation families, support classification and recorded limits from the live registry (266 flat actions, 11 compact routers).</p>
+      <span class="state-note">Design sample values — runtime shows detected state. Rows are representative samples of the recorded qualification inventory, not the full catalog.</span>
+      <div class="card">
+        <div class="table-toolbar">
+          <input type="search" placeholder="Search capabilities…">
+          <select>
+            <option>All families</option>
+            <option>fl_patterns</option>
+            <option>fl_mixer</option>
+            <option>fl_piano_roll</option>
+            <option>fl_samples</option>
+            <option>fl_audio</option>
+            <option>fl_project</option>
+            <option>fl_plugins</option>
+            <option>fl_channels</option>
+            <option>fl_transport</option>
+            <option>fl_playlist</option>
+            <option>fl_compose</option>
+          </select>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Operation family</th>
+              <th>Representative capability</th>
+              <th>Qualification</th>
+              <th>Edition / API restriction</th>
+              <th>Dependencies</th>
+              <th>Limitations summary</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono">fl_patterns</td>
+              <td>Step-sequence edits (<span class="mono">step</span> set/clear)</td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>Exact tick matching is the default</td>
+              <td>fLMCP bridge controller script</td>
+              <td>Grid API reaches the selected pattern only; non-current patterns jump and restore selection.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_patterns</td>
+              <td><span class="mono">pattern_set_length</span> / <span class="mono">pattern_clear</span></td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>FL 2026+ (26.1) — <span class="mono">patterns.setPatternLength</span></td>
+              <td>—</td>
+              <td>Older FL returns <span class="mono">ok:false</span> with a hint; clear may open a confirm dialog (<span class="mono">pending_confirmation</span>).</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_mixer</td>
+              <td>3-band EQ read/write (<span class="mono">mixer_get_eq</span>, <span class="mono">mixer_set_eq_band</span>)</td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>Hz/dB reads checked on FL 26.1.7; loudness metrics need a full 400 ms block (3 s for short-term/LRA).</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_piano_roll</td>
+              <td>Note add/edit/quantize via <span class="mono">flpianoroll.score</span></td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>Score mutation protocol 2; controller revision 2–3</td>
+              <td>Corrected score script installed</td>
+              <td>Score identity not independently authenticated; verify controller generation and selection around dispatch.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_samples</td>
+              <td>Validate → download → import → attach with license provenance</td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>Operator-approved sources only (per-user allowlist, fail-closed)</td>
+              <td>Managed per-user samples folder</td>
+              <td>Files validated by magic bytes, never extensions; browser-attach proven not viable; downloads refused without an approved source.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_audio</td>
+              <td>Polyphonic voice transcription (Basic Pitch)</td>
+              <td><span class="status warn"><span class="dot"></span>Limited</span></td>
+              <td>Python 3.12: install with <span class="mono">--no-deps</span> (TensorFlow pin)</td>
+              <td>Optional <span class="mono">polyphonic</span> extra; ONNX runtime</td>
+              <td>Missing install returns a structured hint; the monophonic <span class="mono">librosa</span> pyin path still works.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_project</td>
+              <td><span class="mono">project.open</span></td>
+              <td><span class="status err"><span class="dot"></span>Unsupported</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>API limitation — opening a project requires FL's UI; legacy placeholders need <span class="mono">FLMCP_TOOLSETS=all,unsupported</span>.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_project</td>
+              <td>CLI mp3 render (<span class="mono">project_render</span>)</td>
+              <td><span class="status err"><span class="dot"></span>Unsupported</span></td>
+              <td>Windows tested install (FL 26.2.1 build 5875, API 45)</td>
+              <td>FL executable; interactive instance closed first</td>
+              <td>Failed on all 5 tested fixtures (Batch 09 render matrix); CLI renders export the default arrangement only.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_plugins</td>
+              <td>Loading generators into the Channel Rack</td>
+              <td><span class="status err"><span class="dot"></span>Unsupported</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>No API; <span class="mono">ui_show_picker("plugin")</span> opens the picker for one manual user click, then parameters automate fully.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_channels</td>
+              <td><span class="mono">channel_set_pitch</span></td>
+              <td><span class="status warn"><span class="dot"></span>Limited</span></td>
+              <td>—</td>
+              <td>—</td>
+              <td>API semitone mode 2 is broken; pitch is set in cents (mode 1) and clamped to the channel's pitch range.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_transport</td>
+              <td>Recording-options toggles (metronome / countdown)</td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>Revision 3 required (validated before dispatch)</td>
+              <td>—</td>
+              <td>Live-qualified 2026-12-19 with independent readback; overdub has no getter; post-dispatch failures remain uncertain.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_playlist</td>
+              <td>Clip editing (place / delete / move)</td>
+              <td><span class="status warn"><span class="dot"></span>Limited</span></td>
+              <td>Offline only — copy-on-write via <span class="mono">project_flp_arrange</span></td>
+              <td>—</td>
+              <td>FL exposes no native clip accessors; live in-place clip editing still goes through the controller bridge.</td>
+            </tr>
+            <tr>
+              <td class="mono">fl_compose</td>
+              <td>Chord / bassline / companion-part emission (<span class="mono">compose_companion</span>)</td>
+              <td><span class="status ok"><span class="dot"></span>Qualified</span></td>
+              <td>Emission lands through the protocol-2 score path</td>
+              <td>Corrected score script installed</td>
+              <td>Theory primitives run offline; live ii-V-I emission verified with independent readback (12 notes, target verified).</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="helper">Full catalog: 266 flat actions across 16 registry groups — see docs/TOOLS.md (generated, CI-gated). Qualification labels describe recorded evidence, not universal live coverage.</p>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

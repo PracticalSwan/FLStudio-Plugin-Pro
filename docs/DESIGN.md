@@ -2,7 +2,7 @@
 
 Mandatory reference: [Admin Panel Dashboard — Figma Community](https://www.figma.com/community/file/1372994776309654608/admin-panel-dashboard).
 
-Status: exact Community file was not accessible in prior web inspection; no verified colors, dimensions, fonts or component tokens. No Figma project created during preparation. Do not guess reference appearance. Inspect and verify license/attribution, duplicate or adapt only when authorized; obtain owner approval of the adapted design before frontend code.
+**Batch 11 route (2026-12-23, operator-directed): the Figma file step is removed.** The reference's visual system was extracted programmatically instead (see [DESIGN_REFERENCE.md](DESIGN_REFERENCE.md) — tokens, typography, layout, component conventions, licensing notes), and the design-of-record is the static HTML/CSS implementation under [`design/`](../design/) (the pywebview candidate stack — viewable directly in a browser). Owner approval of that design opens the Batch 12 gate.
 
 ## Purpose
 A small desktop control panel for connection, capability and operation status, not a second DAW. FL Studio remains the production interface. Functional proposed pages:
