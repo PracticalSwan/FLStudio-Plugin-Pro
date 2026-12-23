@@ -233,6 +233,18 @@ td {
   vertical-align: top;
 }
 
+/* Long unbroken tokens (registry names, env vars) must not expand a table
+   past its container: they wrap at character level instead (round-3 UI audit:
+   the capabilities Limitations column clipped at the viewport edge). */
+th, td { overflow-wrap: anywhere; }
+
+/* Short enum columns (family/name, qualification/result) never mid-break. */
+th:first-child, td:first-child,
+th:nth-child(3), td:nth-child(3) { white-space: nowrap; }
+
+.table-toolbar > * { flex: 1 1 auto; min-width: 0; }
+.table-toolbar select { max-width: 280px; flex: 0 1 280px; }
+
 tbody tr:nth-child(even) { background: #FCFDFE; }
 
 .table-toolbar { display: flex; gap: var(--s2); margin-bottom: var(--s3); }

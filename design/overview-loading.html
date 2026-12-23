@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Overview / Loading — FL Studio Plugin Pro</title>
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -32,27 +33,31 @@
 
       <div class="card-grid">
         <div class="card">
-          <h3 class="card-title">FL process &amp; bridge</h3>
+          <h3 class="card-title">FL Studio process</h3>
           <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
           <div class="helper">Checking… identity and pid</div>
-          <div class="helper">Checking… bridge version</div>
         </div>
         <div class="card">
-          <h3 class="card-title">Active project</h3>
+          <h3 class="card-title">Bridge health</h3>
           <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
-          <div class="helper">Checking… project metadata</div>
-          <div class="helper">Checking… transport status</div>
-        </div>
-        <div class="card">
-          <h3 class="card-title">Render capacity</h3>
-          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
-          <div class="helper">Checking… FL instance count</div>
+          <div class="helper">Checking… protocol and bridge version</div>
         </div>
         <div class="card">
           <h3 class="card-title">Tunnel</h3>
           <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
           <div class="helper">Checking… tunnel runtime state</div>
           <div class="helper">Checking… supervisor health</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Active project</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… project metadata</div>
+          <div class="helper">Checking… binding verification</div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Current operation</h3>
+          <div class="row"><span class="status muted"><span class="dot"></span>Checking</span></div>
+          <div class="helper">Checking… unresolved receipts</div>
         </div>
         <div class="card">
           <h3 class="card-title">Doctor checks</h3>
