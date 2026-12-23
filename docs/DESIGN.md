@@ -22,3 +22,17 @@ Show actual detected status, not fabricated connected state or project data. Dis
 
 ## Technology decision
 Evaluate upstream GUI first; pywebview + HTML/CSS/JS is a candidate, not a committed stack. Choose the smallest implementation that meets Figma fidelity, native packaging, accessibility and measured overhead. Avoid maintaining multiple frontends. No implementation before Batch 11 design gate and Batch 12 authorization.
+
+## Real backend state per page (Batch 11 design inputs, verified 2026-12-23)
+
+Every screen binds to data the server already produces — no invented status:
+
+| Page | Real data sources (module → what it yields) |
+| --- | --- |
+| Overview | `bridge_client.ping()` (identity, project_state ready/loading, bridge_version, pid); `project.metadata` + `transport.status`; `fl_render.fl_instance_count()`; tunnel runtime state from `%LOCALAPPDATA%\FLStudioPluginPro\tunnel-runs\<id>\run-*\{health.url,runtime.pid}` + supervisor `recovery.jsonl`; `cli` doctor checks (scripts installed, MIDI wake port, FL input enabled) |
+| Connections | `startup` start-config (`%LOCALAPPDATA%\FLStudioPluginPro\start-config.json`: client path, tunnel id, profile read/tempo, tempos); `newest_binding` operator-target-binding.json (binding kind, identity, fingerprint, timestamp); `startup.stop`/launch state; `approve-remote-target` printed env (serve-http readiness); wake port name + loopMIDI state |
+| Capabilities | `_toolsets.describe()` (compact/flat counts, routers, unsupported list); generated `docs/TOOLS.md` registry; `plugin_database.search`; Patch Mine index state (`patch_mine.sqlite3` presence); docs/LIMITATIONS rows |
+| Activity | ActionJournal (`FLMCP_JOURNAL_PERSIST`/`FLMCP_JOURNAL_PATH`; in-memory default) — operation, time, result, client; `recovery_status()` receipts (pending/unknown/abandoned + request_id); mixer checkpoints (`mix_session`); render jobs (`fl_render`) |
+| Settings | `paths` discovery (FL install, user data, bridge dir, plugin database, fLMCP managed dirs); MIDI output names + wake port; audio extra import checks (numpy/scipy/soundfile/sounddevice/librosa); `FLMCP_*` env configuration; package version |
+
+State variants (each page × the six variants) map to real triggers: **loading** = first ping before bridge answer; **disconnected** = `RPCError "bridge unavailable"` with FL closed (`fl_instance_count()==0`) vs FL running; **error** = recovery receipts in `unknown`/`invalid`, render refusal, tunnel supervisor give-up (crash-loop cap message); **empty** = journal with no records, no tunnel runs, Patch Mine unbuilt; **long-path** = >260-char project/sample paths through the real tools; **operation-in-progress** = `pending`/`dispatched` receipt, active render, tunnel launch mid-readiness.
