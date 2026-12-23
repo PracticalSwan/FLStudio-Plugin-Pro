@@ -275,6 +275,27 @@ def test_restarted_controller_ignores_leftover_command(controller, monkeypatch):
     assert count == [True]
 
 
+def test_non_finite_handler_result_serializes_as_null(controller, monkeypatch):
+    # A probe endpoint can legitimately read -inf dB (live finding 2026-12-23:
+    # Fruity Limiter on a mixer slot). The strict encoder used to refuse the
+    # WHOLE response ("cannot serialize response: Out of range float values"),
+    # which the client classified as malformed and wedged an unknown receipt.
+    # Non-finite floats now become null at the serialization boundary.
+    monkeypatch.setitem(controller._HANDLERS, "test.infinitely_loud",
+                        lambda _: {"value": float("-inf"), "rows": [1.5, float("nan")]})
+    controller.OnInit()
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+        100, {"action": "test.infinitely_loud"}, identity=controller._identity()))
+    controller.OnIdle()
+    controller.OnMidiMsg(_event())
+    controller.OnIdle()
+    response = _read(controller.RESPONSE_FILE)
+    assert response["ok"] is True
+    assert response["result"]["value"] is None
+    assert response["result"]["rows"] == [1.5, None]
+    assert "cannot serialize" not in json.dumps(response)
+
+
 def test_pending_response_is_not_replaced_by_a_new_command(controller, monkeypatch):
     seen = []
     blocked = {"on": True}

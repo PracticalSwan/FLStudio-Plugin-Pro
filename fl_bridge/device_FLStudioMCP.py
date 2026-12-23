@@ -382,13 +382,31 @@ def _poll_command():
     if "results" not in response:
         response["elapsed_ms"] = elapsed_ms
     try:
-        _pending_response = json.dumps(response, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        _pending_response = json.dumps(_jsonable(response), ensure_ascii=True, allow_nan=False,
+                                       separators=(",", ":"))
     except Exception as e:
         _pending_response = json.dumps({
             "id": request_id, "protocol": PROTOCOL, "identity": _identity(),
             "ok": False, "error": "cannot serialize response: %s" % e,
             "elapsed_ms": elapsed_ms,
         })
+
+
+def _jsonable(value):
+    """Map non-finite floats to None for the strict JSON encoder.
+
+    Handler results can legitimately contain ±inf — a probe endpoint reading
+    "-inf dB" from a limiter parses to -inf (live finding 2026-12-23: every
+    mixer-slot probeParamEndpoints call replaced the WHOLE response with a
+    serialize error). None is the protocol-safe representation; the decoder
+    rejects NaN/Infinity on the client side."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    return value
 
 
 def _run_bridge_tick():
