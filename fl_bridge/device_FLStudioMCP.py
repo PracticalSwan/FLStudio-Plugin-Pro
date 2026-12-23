@@ -316,6 +316,25 @@ class _RejectedBeforeDispatch(ValueError):
     """Validation stopped the request before touching native state."""
 
 
+def _int_arg(value, label):
+    """Strict pre-dispatch integer coercion (see _float_arg)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise _RejectedBeforeDispatch(f"Expected an integer {label}")
+
+
+def _float_arg(value, label):
+    """Strict pre-dispatch float coercion: a malformed caller argument must
+    produce a non-blocking rejected receipt, never an operator-blocking
+    unknown one (round-3 audit finding 3)."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise _RejectedBeforeDispatch(f"Expected a numeric {label}")
+
+
+
 def _action_response(request, *, include_traceback=True):
     try:
         if not isinstance(request, dict):
@@ -939,7 +958,7 @@ def h_transport_step_edit(p):
 
 
 def h_transport_jog(p):
-    steps = int(p.get("steps", 0))
+    steps = _int_arg(p.get("steps", 0), "steps")
     if not -512 <= steps <= 512:
         # One native call per step runs inside FL's callback thread: an
         # unbounded count (a plausible unit mistake) would freeze the DAW.
@@ -1005,7 +1024,7 @@ def h_patterns_list(_):
 
 
 def h_patterns_select(p):
-    idx = _check_pattern_index(int(p.get("index", 1)))
+    idx = _check_pattern_index(_int_arg(p.get("index", 1), "index"))
     patterns.jumpToPattern(idx)
     return {"selected": idx, "name": patterns.getPatternName(idx)}
 
@@ -1020,13 +1039,13 @@ def h_patterns_create(p):
 
 
 def h_patterns_rename(p):
-    idx = _check_pattern_index(int(p["index"])); name = p.get("name", "")
+    idx = _check_pattern_index(_int_arg(p["index"], "index")); name = p.get("name", "")
     patterns.setPatternName(idx, name)
     return {"index": idx, "name": patterns.getPatternName(idx)}
 
 
 def h_patterns_set_color(p):
-    idx = _check_pattern_index(int(p["index"])); color = _color_to_int(p.get("color", "#888888"), strict=True)
+    idx = _check_pattern_index(_int_arg(p["index"], "index")); color = _color_to_int(p.get("color", "#888888"), strict=True)
     patterns.setPatternColor(idx, color)
     return {"index": idx, "color": _int_to_color_hex(patterns.getPatternColor(idx))}
 
@@ -1038,7 +1057,7 @@ def h_patterns_delete(p):
     The rename genuinely applies, so the result reports ok=True: an ok=False
     here made the client persist an 'unknown' receipt that blocked every later
     mutation until operator reconciliation (audit finding)."""
-    idx = _check_pattern_index(int(p["index"]))
+    idx = _check_pattern_index(_int_arg(p["index"], "index"))
     patterns.setPatternName(idx, "")
     return {"ok": True,
             "soft_deleted": idx,
@@ -1048,7 +1067,7 @@ def h_patterns_delete(p):
 def h_patterns_clone(p):
     """clonePattern(index) copies into the next free slot and selects the copy;
     FL 2026 (API 43+) also accepts a destination index."""
-    src = _check_pattern_index(int(p["index"]))
+    src = _check_pattern_index(_int_arg(p["index"], "index"))
     dest = p.get("dest_index")
     before = patterns.patternNumber()
     if dest is not None:
@@ -1140,7 +1159,7 @@ def h_patterns_move(p):
 def h_patterns_duplicate_data(p):
     if not hasattr(patterns, "duplicatePatternData"):
         return _unsupported("Duplicating pattern data", "FL API 45")
-    index = _check_pattern_index(int(p["index"]))
+    index = _check_pattern_index(_int_arg(p["index"], "index"))
     patterns.duplicatePatternData(index)
     return {"index": index, "length_steps": patterns.getPatternLength(index)}
 
@@ -1154,7 +1173,7 @@ def h_patterns_clear(p):
     the dialog is answered. Answer it at the FL window; the receipt left behind
     is uncertain until reconciled. Earlier builds reportedly cleared at once.
     """
-    index = _check_pattern_index(int(p["index"]))
+    index = _check_pattern_index(_int_arg(p["index"], "index"))
     if not hasattr(patterns, "clearPattern"):
         return _unsupported("Clearing a pattern", "FL Studio 2026 (26.1.3+)")
     patterns.clearPattern(index)
@@ -1219,7 +1238,7 @@ def h_channels_get_swing(_):
 def h_channels_set_swing(p):
     if not hasattr(channels, "setSwing"):
         return _unsupported("Channel rack swing", "FL Studio 2026 (26.1+)")
-    amount = max(0.0, min(1.0, float(p["amount"])))
+    amount = max(0.0, min(1.0, _float_arg(p["amount"], "amount")))
     channels.setSwing(amount)
     return {"ok": True, "swing": round(float(channels.getSwing()), 4)}
 
@@ -1241,7 +1260,7 @@ def h_channels_reroll_loop_starter(p):
 
 
 def h_channels_info(p):
-    return _ch_info(int(p["index"]))
+    return _ch_info(_int_arg(p["index"], "index"))
 
 
 def h_channels_all(_):
@@ -1259,7 +1278,7 @@ def h_channels_selected(_):
 
 
 def h_channels_select(p):
-    idx = int(p["index"])
+    idx = _int_arg(p["index"], "index")
     if p.get("exclusive", True):
         channels.selectOneChannel(idx, True)
     else:
@@ -1271,18 +1290,18 @@ def h_channels_set_volume(p):
     # setChannelVolume(index, volume, pickupMode, useGlobalIndex): keep pickup
     # off (0) and use the GLOBAL index — the 3rd positional arg is pickupMode,
     # NOT useGlobalIndex, which earlier versions got wrong.
-    channels.setChannelVolume(int(p["index"]), float(p["volume"]), 0, True)
-    return _ch_info(int(p["index"]))
+    channels.setChannelVolume(_int_arg(p["index"], "index"), _float_arg(p["volume"], "volume"), 0, True)
+    return _ch_info(_int_arg(p["index"], "index"))
 
 
 def h_channels_set_pan(p):
-    channels.setChannelPan(int(p["index"]), float(p["pan"]), 0, True)
-    return _ch_info(int(p["index"]))
+    channels.setChannelPan(_int_arg(p["index"], "index"), _float_arg(p["pan"], "pan"), 0, True)
+    return _ch_info(_int_arg(p["index"], "index"))
 
 
 def h_channels_set_pitch(p):
-    idx = int(p["index"])
-    semitones = float(p["semitones"])
+    idx = _int_arg(p["index"], "index")
+    semitones = _float_arg(p["semitones"], "semitones")
     # mode 1 = cents. (mode 0 is a factor of the bend range; mode 2 is broken.)
     # The result is clamped to the channel's configured pitch range.
     channels.setChannelPitch(idx, semitones * 100.0, 1, 0, True)
@@ -1290,7 +1309,7 @@ def h_channels_set_pitch(p):
 
 
 def h_channels_mute(p):
-    idx = int(p["index"]); muted = p.get("muted")
+    idx = _int_arg(p["index"], "index"); muted = p.get("muted")
     # muteChannel(index, value=-1, useGlobalIndex): value -1 toggles, 0/1 set.
     if muted is None:
         channels.muteChannel(idx, -1, True)
@@ -1303,7 +1322,7 @@ _SOLO_MUTE_SNAPSHOT: dict[int, dict[str, object]] = {}
 
 
 def h_channels_solo(p):
-    idx = int(p["index"]); solo = p.get("solo")
+    idx = _int_arg(p["index"], "index"); solo = p.get("solo")
     # Use the global channel index for both the read and the write.
     is_solo = channels.isChannelSolo(idx, True) == 1
     want = (not is_solo) if solo is None else bool(solo)
@@ -1364,19 +1383,19 @@ def h_channels_solo(p):
 
 
 def h_channels_set_name(p):
-    idx = int(p["index"]); name = p.get("name", "")
+    idx = _int_arg(p["index"], "index"); name = p.get("name", "")
     channels.setChannelName(idx, name)
     return _ch_info(idx)
 
 
 def h_channels_set_color(p):
-    idx = int(p["index"])
+    idx = _int_arg(p["index"], "index")
     channels.setChannelColor(idx, _color_to_int(p["color"], strict=True))
     return _ch_info(idx)
 
 
 def h_channels_route_to_mixer(p):
-    idx = int(p["index"]); tr = _mixer_track(p["mixer_track"])
+    idx = _int_arg(p["index"], "index"); tr = _mixer_track(p["mixer_track"])
     expected_name = p.get("expected_name")
     if expected_name is not None:
         matches = [i for i in range(channels.channelCount(True))
@@ -1405,9 +1424,9 @@ def _set_target_fx_track(index, track):
 
 
 def h_channels_trigger_note(p):
-    idx = int(p["index"]); note = int(p.get("note", 60))
-    vel = int(p.get("velocity", 100))
-    midi_ch = int(p.get("midi_channel", -1))
+    idx = _int_arg(p["index"], "index"); note = _int_arg(p.get("note", 60), "note")
+    vel = _int_arg(p.get("velocity", 100), "velocity")
+    midi_ch = _int_arg(p.get("midi_channel", -1), "midi_channel")
     channels.midiNoteOn(idx, note, vel, midi_ch)
     return {"triggered": True, "note": note}
 
@@ -1677,12 +1696,12 @@ def h_mixer_all_tracks(p):
 
 
 def h_mixer_set_volume(p):
-    mixer.setTrackVolume(_mixer_track(p["track"]), float(p["volume"]))
+    mixer.setTrackVolume(_mixer_track(p["track"]), _float_arg(p["volume"], "volume"))
     return _mx_info(_mixer_track(p["track"]))
 
 
 def h_mixer_set_pan(p):
-    mixer.setTrackPan(_mixer_track(p["track"]), float(p["pan"]))
+    mixer.setTrackPan(_mixer_track(p["track"]), _float_arg(p["pan"], "pan"))
     return _mx_info(_mixer_track(p["track"]))
 
 
@@ -1697,7 +1716,7 @@ def h_mixer_mute(p):
 
 def h_mixer_solo(p):
     tr = _mixer_track(p["track"]); solo = p.get("solo")
-    mode = int(p.get("mode", 3))
+    mode = _int_arg(p.get("mode", 3), "mode")
     if solo is None:
         mixer.soloTrack(tr, -1, mode)
     else:
@@ -1730,12 +1749,12 @@ def h_mixer_color_value(p):
 
 
 def h_mixer_set_stereo_sep(p):
-    mixer.setTrackStereoSep(_mixer_track(p["track"]), float(p["separation"]))
+    mixer.setTrackStereoSep(_mixer_track(p["track"]), _float_arg(p["separation"], "separation"))
     return _mx_info(_mixer_track(p["track"]))
 
 
 def h_mixer_set_send_level(p):
-    src = _mixer_track(p["src_track"]); dst = _mixer_track(p["dst_track"]); lvl = float(p["level"])
+    src = _mixer_track(p["src_track"]); dst = _mixer_track(p["dst_track"]); lvl = _float_arg(p["level"], "level")
     # ensure the route exists, then set its level
     mixer.setRouteTo(src, dst, True, False)
     if hasattr(mixer, "setRouteToLevel"):
@@ -1964,7 +1983,7 @@ def h_mixer_set_volume_db(p):
     """Set a fader to a level in dB. FL's dB readback lags within a callback, so the
     position comes from the fader law and the server reads the result back."""
     tr = _mixer_track(p["track"])
-    want = float(p["db"])
+    want = _float_arg(p["db"], "db")
     if math.isnan(want):
         raise ValueError("db must be a number")
     top = _fader_db(1.0)
@@ -2083,7 +2102,7 @@ def h_mixer_get_eq(p):
 
 def h_mixer_set_eq_band(p):
     tr = _mixer_track(p["track"])
-    band = int(p["band"])
+    band = _int_arg(p["band"], "band")
     missing = _missing_eq_reader()
     if missing:
         return _unsupported("Reading mixer EQ", "mixer." + missing)
@@ -2097,7 +2116,7 @@ def h_mixer_set_eq_band(p):
     for field in ("gain", "gain_db", "frequency", "freq_hz", "bandwidth"):
         if p.get(field) is not None and not math.isfinite(float(p[field])):
             raise ValueError("%s must be a finite number" % field)
-    if p.get("freq_hz") is not None and float(p["freq_hz"]) <= 0:
+    if p.get("freq_hz") is not None and _float_arg(p["freq_hz"], "freq_hz") <= 0:
         raise ValueError("freq_hz must be positive")
     for field, setter in (("gain", "setEqGain"), ("gain_db", "setEqGain"),
                           ("frequency", "setEqFrequency"), ("freq_hz", "setEqFrequency"),
@@ -2114,19 +2133,19 @@ def h_mixer_set_eq_band(p):
             except TypeError:
                 return None
 
-        found = _bisect_control(frequency_at, float(p["freq_hz"]))
+        found = _bisect_control(frequency_at, _float_arg(p["freq_hz"], "freq_hz"))
         if found is None:
             mixer.setEqFrequency(tr, band, original_freq)
             return _unsupported("Setting mixer EQ in Hz", "mixer.getEqFrequency(track, band, 1)")
         mixer.setEqFrequency(tr, band, found[0])
     elif p.get("frequency") is not None:
-        mixer.setEqFrequency(tr, band, float(p["frequency"]))
+        mixer.setEqFrequency(tr, band, _float_arg(p["frequency"], "frequency"))
     if p.get("gain_db") is not None:
-        mixer.setEqGain(tr, band, max(0., min(1., (float(p["gain_db"]) + 18.) / 36.)))
+        mixer.setEqGain(tr, band, max(0., min(1., (_float_arg(p["gain_db"], "gain_db") + 18.) / 36.)))
     elif p.get("gain") is not None:
-        mixer.setEqGain(tr, band, float(p["gain"]))
+        mixer.setEqGain(tr, band, _float_arg(p["gain"], "gain"))
     if p.get("bandwidth") is not None:
-        mixer.setEqBandwidth(tr, band, max(0., min(1., float(p["bandwidth"]))))
+        mixer.setEqBandwidth(tr, band, max(0., min(1., _float_arg(p["bandwidth"], "bandwidth"))))
     return h_mixer_get_eq({"track": tr})
 
 
@@ -2158,8 +2177,8 @@ def h_mixer_link_channel(p):
 
 def _resolve_plugin_loc(p):
     location = p.get("location", "channel")
-    slot = int(p.get("slot", -1))
-    index = int(p["index"])
+    slot = _int_arg(p.get("slot", -1), "slot")
+    index = _int_arg(p["index"], "index")
     # plugins.* API: (index, slot, useGlobalIndex)
     useGlobal = (location == "channel")
     return index, slot, useGlobal
@@ -2283,7 +2302,7 @@ def _close_enough(got, want, unit=""):
 
 
 def h_plugins_fpc_pads(p):
-    index = int(p["index"])
+    index = _int_arg(p["index"], "index")
     if not 0 <= index < channels.channelCount(True):
         raise _RejectedBeforeDispatch("Channel index out of range")
     fields = ("PAD_Count", "PAD_Semitone", "PAD_Color", "PAD_Empty", "PAD_Muted")
@@ -2332,8 +2351,8 @@ def h_plugins_params(p):
     if error:
         return error
     idx, slot, ug = target
-    limit = int(p.get("limit", 128))
-    offset = int(p.get("offset", 0))
+    limit = _int_arg(p.get("limit", 128), "limit")
+    offset = _int_arg(p.get("offset", 0), "offset")
     n = plugins.getParamCount(idx, slot, ug)
     out = []
     for i in range(offset, min(offset + limit, n)):
@@ -2354,7 +2373,7 @@ def h_plugins_get_param(p):
     if error:
         return error
     idx, slot, ug = target
-    pid = int(p["param"])
+    pid = _int_arg(p["param"], "param")
     result = {
         "value": plugins.getParamValue(pid, idx, slot, ug),
         "value_string": _param_value_string(pid, idx, slot, ug),
@@ -2373,7 +2392,7 @@ def h_plugins_set_param(p):
     if error:
         return error
     idx, slot, ug = target
-    pid = int(p["param"]); v = float(p["value"])
+    pid = _int_arg(p["param"], "param"); v = _float_arg(p["value"], "value")
     # setParamValue(value, paramIndex, index, slotIndex, pickupMode, useGlobalIndex)
     # — pickupMode comes BEFORE useGlobalIndex; keep pickup off (0).
     plugins.setParamValue(v, pid, idx, slot, 0, ug)
@@ -2393,7 +2412,7 @@ def h_plugins_set_param_value(p):
     if error:
         return error
     idx, slot, ug = target
-    pid = int(p["param"])
+    pid = _int_arg(p["param"], "param")
     want = _parse_amount(p.get("target"))
     if want is None or want[0] in (float("inf"), float("-inf")):
         raise ValueError("target must be a number with an optional unit, e.g. '-6 dB', '2.5 kHz', "
@@ -2475,7 +2494,7 @@ def h_plugins_prev_preset(p):
 
 def h_plugins_set_preset(p):
     idx, slot, ug = _resolve_plugin_loc(p)
-    preset = int(p["preset"])
+    preset = _int_arg(p["preset"], "preset")
     if not hasattr(plugins, "setPreset"):
         return {"ok": False, "unchanged": True,
                 "error": "plugins.setPreset is not exposed by FL's Python API; "
@@ -2504,8 +2523,8 @@ def h_plugins_describe_params(p):
         return error
     idx, slot, ug = target
     count = plugins.getParamCount(idx, slot, ug)
-    limit = max(1, min(int(p.get("limit", 128)), 512))
-    offset = max(0, int(p.get("offset", 0)))
+    limit = max(1, min(_int_arg(p.get("limit", 128), "limit"), 512))
+    offset = max(0, _int_arg(p.get("offset", 0), "offset"))
     params = []
     unnamed = 0
     for pid in range(offset, min(offset + limit, count)):
@@ -2539,7 +2558,7 @@ def h_plugins_probe_param_endpoints(p):
     if error:
         return error
     idx, slot, ug = target
-    pid = int(p["param"])
+    pid = _int_arg(p["param"], "param")
     count = plugins.getParamCount(idx, slot, ug)
     if not 0 <= pid < count:
         raise ValueError(f"param {pid} out of range (count {count})")
@@ -2606,8 +2625,8 @@ def h_plugins_preset_names(p):
         return error
     idx, slot, ug = target
     count = plugins.getPresetCount(idx, slot, ug)
-    limit = max(1, min(int(p.get("limit", 256)), 1024))
-    offset = max(0, int(p.get("offset", 0)))
+    limit = max(1, min(_int_arg(p.get("limit", 256), "limit"), 1024))
+    offset = max(0, _int_arg(p.get("offset", 0), "offset"))
     flag = getattr(midi, "FPN_Preset", 6)
     names = []
     errors = []
@@ -2655,7 +2674,7 @@ def h_plugins_step_preset(p):
     direction = p.get("direction")
     if direction not in ("next", "prev"):
         raise ValueError("direction must be 'next' or 'prev'")
-    times = int(p.get("times", 1))
+    times = _int_arg(p.get("times", 1), "times")
     if not 1 <= times <= 256:
         raise ValueError("times must be 1..256 (all steps run in one callback)")
     step = plugins.nextPreset if direction == "next" else plugins.prevPreset
@@ -2673,7 +2692,7 @@ def h_plugins_resolve_param_target(p):
     if error:
         return error
     idx, slot, ug = target
-    pid = int(p["param"])
+    pid = _int_arg(p["param"], "param")
     want = _parse_amount(p.get("target"))
     if want is None or want[0] in (float("inf"), float("-inf")):
         raise ValueError("target must be a number with an optional unit, e.g. '-6 dB', "
@@ -2772,7 +2791,7 @@ def h_playlist_select_tool(p):
 
 
 def h_playlist_track_info(p):
-    return _pl_info(int(p["track"]))
+    return _pl_info(_int_arg(p["track"], "track"))
 
 
 def h_playlist_all_tracks(p):
@@ -2787,26 +2806,26 @@ def h_playlist_all_tracks(p):
 
 
 def h_playlist_set_track_name(p):
-    tr = int(p["track"]); name = p.get("name", "")
+    tr = _int_arg(p["track"], "track"); name = p.get("name", "")
     playlist.setTrackName(tr, name)
     return _pl_info(tr)
 
 
 def h_playlist_set_track_color(p):
-    tr = int(p["track"])
+    tr = _int_arg(p["track"], "track")
     playlist.setTrackColor(tr, _color_to_int(p["color"], strict=True))
     return _pl_info(tr)
 
 
 def h_playlist_mute_track(p):
-    tr = int(p["track"]); muted = p.get("muted")
+    tr = _int_arg(p["track"], "track"); muted = p.get("muted")
     # muteTrack(index, value=-1): -1 toggles, 0/1 set explicitly.
     playlist.muteTrack(tr, -1 if muted is None else (1 if muted else 0))
     return _pl_info(tr)
 
 
 def h_playlist_solo_track(p):
-    tr = int(p["track"]); solo = p.get("solo")
+    tr = _int_arg(p["track"], "track"); solo = p.get("solo")
     # soloTrack(index, value=-1, inGroup=False): -1 toggles, 0/1 set explicitly.
     playlist.soloTrack(tr, -1 if solo is None else (1 if solo else 0))
     return _pl_info(tr)
@@ -2931,11 +2950,11 @@ def h_arr_set_selection(p):
     if not hasattr(arrangement, "selectionSet"):
         return _unsupported("Playlist selection", "arrangement.selectionSet")
     if "start_tick" in p and "end_tick" in p:
-        start, end = int(p["start_tick"]), int(p["end_tick"])
+        start, end = _int_arg(p["start_tick"], "start_tick"), _int_arg(p["end_tick"], "end_tick")
     else:
         ticks = general.getRecPPB()
-        start = round((float(p["start_bar"]) - 1) * ticks)
-        end = round((float(p["end_bar"]) - 1) * ticks)
+        start = round((_float_arg(p["start_bar"], "start_bar") - 1) * ticks)
+        end = round((_float_arg(p["end_bar"], "end_bar") - 1) * ticks)
     if not 0 <= start < end <= 2**31 - 1:
         raise _RejectedBeforeDispatch("Selection must convert to a nonempty supported native tick range")
     arrangement.selectionSet(start, end, False, True, False)
@@ -2956,7 +2975,7 @@ def h_arr_clear_selection(_):
 
 
 def h_arr_jump_marker(p):
-    direction = int(p.get("direction", 1))
+    direction = _int_arg(p.get("direction", 1), "direction")
     if hasattr(arrangement, "jumpToMarker"):
         arrangement.jumpToMarker(direction, False)
         return {"direction": direction}
@@ -3200,7 +3219,7 @@ def h_automation_record_tempo(p):
 
 
 def h_automation_record_channel_volume(p):
-    ch = int(p["channel"])
+    ch = _int_arg(p["channel"], "channel")
     return _enqueue_automation(
         p.get("points", []),
         lambda v: channels.setChannelVolume(ch, v, 0, True),
@@ -3208,7 +3227,7 @@ def h_automation_record_channel_volume(p):
 
 
 def h_automation_record_channel_pan(p):
-    ch = int(p["channel"])
+    ch = _int_arg(p["channel"], "channel")
     return _enqueue_automation(
         p.get("points", []),
         lambda v: channels.setChannelPan(ch, v, 0, True),
@@ -3224,9 +3243,9 @@ def h_automation_record_mixer_volume(p):
 
 
 def h_automation_record_plugin_param(p):
-    idx = int(p["channel"]); slot = int(p.get("slot", -1))
+    idx = _int_arg(p["channel"], "channel"); slot = _int_arg(p.get("slot", -1), "slot")
     ug = (p.get("location", "channel") == "channel")
-    param = int(p["param"])
+    param = _int_arg(p["param"], "param")
     return _enqueue_automation(
         p.get("points", []),
         lambda v: plugins.setParamValue(v, param, idx, slot, 0, ug),
@@ -3340,7 +3359,7 @@ def h_project_undo_history(_):
 
 
 def h_project_save_undo(p):
-    general.saveUndo(p.get("name", "fLMCP edit"), int(p.get("flags", 0)))
+    general.saveUndo(p.get("name", "fLMCP edit"), _int_arg(p.get("flags", 0), "flags"))
     return {"ok": True}
 
 
@@ -3430,7 +3449,7 @@ def h_ui_show_picker(p):
     mode = modes.get(str(p.get("mode", "plugin")).lower())
     if mode is None:
         raise ValueError("mode must be 'plugin' or 'project'")
-    ui.showPicker(mode, int(p.get("category", -1)))
+    ui.showPicker(mode, _int_arg(p.get("category", -1), "category"))
     return {"ok": True, "shown": "plugin" if mode == 0 else "project"}
 
 
@@ -3612,7 +3631,7 @@ def h_ui_selected_channel(_):
 
 def h_ui_scroll_to_channel(p):
     # Best effort — there's no direct 'scrollTo' API for channel rack.
-    channels.selectOneChannel(int(p["channel"]), True)
+    channels.selectOneChannel(_int_arg(p["channel"], "channel"), True)
     return {"ok": True}
 
 
@@ -3684,7 +3703,7 @@ def h_pianoroll_add_arpeggio(p):
     step_bars = float(p.get("step_bars", 0.25))
     dur_bars = float(p.get("note_duration_bars", 0.25))
     start_bars = float(p.get("time_bars", 0.0))
-    repeats = int(p.get("repeats", 1))
+    repeats = _int_arg(p.get("repeats", 1), "repeats")
 
     total_notes = len(notes_midi) * repeats
     out = []
@@ -3735,7 +3754,7 @@ def h_pianoroll_quantize(p):
 
 def h_pianoroll_transpose(p):
     _prepare_piano_roll(p["channel"], p.get("pattern"))
-    _stage_piano_roll_request({"action": "transpose", "semitones": int(p.get("semitones", 0))})
+    _stage_piano_roll_request({"action": "transpose", "semitones": _int_arg(p.get("semitones", 0), "semitones")})
     return {"staged": True, "needs_keystroke": True}
 
 
@@ -3753,9 +3772,9 @@ def h_pianoroll_duplicate(p):
     _prepare_piano_roll(p["channel"], p.get("pattern"))
     _stage_piano_roll_request({
         "action": "duplicate",
-        "source_time": float(p["source_time_bars"]) * 4,
-        "length": float(p["length_bars"]) * 4,
-        "dest_time": float(p["dest_time_bars"]) * 4,
+        "source_time": _float_arg(p["source_time_bars"], "source_time_bars") * 4,
+        "length": _float_arg(p["length_bars"], "length_bars") * 4,
+        "dest_time": _float_arg(p["dest_time_bars"], "dest_time_bars") * 4,
     })
     return {"staged": True, "needs_keystroke": True}
 

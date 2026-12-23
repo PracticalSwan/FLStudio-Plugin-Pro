@@ -1341,3 +1341,24 @@ def test_jsonable_sanitizes_sets_and_bytes(controller, monkeypatch):
     assert sorted(response["result"]["tags"]) == ["a", "b"]
     assert response["result"]["blob"] == "caf\u00e9"  # b"caf\xc3\xa9" round-trips
     assert response["result"]["keep"] == [1.5, None]
+
+
+def test_pre_dispatch_argument_error_is_rejected_not_blocking(controller):
+    # Round-3 finding 3: a malformed argument that fails BEFORE any native
+    # call used to be recorded as an operator-blocking unknown receipt even
+    # though nothing was dispatched. It is a rejected, non-blocking refusal.
+    controller.OnInit()
+    controller.COMMAND_FILE.write_bytes(protocol.encode_command(
+        100, {"action": "channels.triggerNote",
+              "params": {"index": 0, "note": "loud"}},
+        identity=controller._identity()))
+    controller.OnIdle()
+    controller.OnMidiMsg(_event())
+    controller.OnIdle()
+    response = _read(controller.RESPONSE_FILE)
+    assert response["ok"] is False
+    assert response["status"] == "rejected"
+    assert "Expected an integer note" in response["error"]
+    # Non-blocking is the client-side classifier's treatment of "rejected"
+    # (pinned by the receipt-classifier tests); the controller's part is the
+    # honest rejected status itself.
