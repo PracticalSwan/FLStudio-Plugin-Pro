@@ -617,6 +617,22 @@ def test_operator_abandonment_does_not_verify_old_project(idle, monkeypatch):
     assert result["disposition_identity"] == idle._identity() != identity
 
 
+def test_verify_readback_cli_flag_drives_the_automatic_path(idle):
+    """flmcp recover --verify-readback routes to the disposition-None path: a
+    Piano Roll record without verification data fails closed (exit 1) and the
+    receipt stays blocking."""
+    from fl_studio_mcp import cli
+
+    client = BridgeClient()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": idle._identity(),
+              "action": "pianoroll.callback", "batch_count": -1,
+              "target": {"channel": 0, "pattern": 1}}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    assert cli.main(["recover", "--verify-readback", "100"]) == 1
+    result = client.recovery_status()
+    assert result["status"] == "unknown" and result["target"] == {"channel": 0, "pattern": 1}
+
+
 def test_interrupted_recovery_acknowledgement_remains_unresolved(idle, monkeypatch):
     client = BridgeClient()
     record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": idle._identity(),

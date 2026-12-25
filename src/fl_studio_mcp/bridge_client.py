@@ -79,8 +79,13 @@ _NATIVE_VALIDATION_ACTIONS = frozenset({
 _UNRESOLVED_STATES = ("unknown", "partial")
 _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
 _PIANO_ROLL_ACTION = "pianoroll.callback"
+# Piano Roll reservation kinds (bounded: action names only, never parameters).
+_PIANO_ROLL_KINDS = frozenset({
+    "add_notes", "import_notes", "add_chord", "clear", "delete_notes", "edit_notes",
+    "quantize", "transpose", "humanize", "duplicate", "set_timeline_selection",
+})
 _OPERATION_STATES = ("pending", "dispatched", "acknowledged", "failed", "rejected", "reconciled",
-                     "operator_acknowledged", "abandoned", *_UNRESOLVED_STATES)
+                     "operator_acknowledged", "abandoned", "not_applied", *_UNRESOLVED_STATES)
 
 
 def native_batch_status(actions: list[str | None], records: Any) -> str | None:
@@ -712,11 +717,29 @@ class BridgeClient:
                     or type(target["pattern"]) is not int or target["pattern"] < 1):
                 return {"status": "invalid", "error": "Unreadable Piano Roll mutation target"}
             result["target"] = target
+            kind = record.get("kind")
+            if kind in _PIANO_ROLL_KINDS:
+                result["kind"] = kind
+            pre = record.get("pre_state")
+            if (isinstance(pre, dict) and isinstance(pre.get("digest"), str)
+                    and type(pre.get("note_count")) is int and type(pre.get("ppq")) is int):
+                result["pre_state"] = {key: pre[key] for key in
+                                       ("digest", "note_count", "ppq", "quarters_per_bar")
+                                       if key in pre}
         proof_id = record.get("readback_request_id")
         proof_identity = record.get("disposition_identity")
         if (isinstance(proof_id, str) and re.fullmatch(r"[1-9][0-9]{0,31}", proof_id)
                 and int(proof_id) > int(rid) and valid_identity(proof_identity)):
             result.update(readback_request_id=proof_id, disposition_identity=proof_identity)
+        digest = record.get("readback_state_digest")
+        if isinstance(digest, str):
+            result["readback_state_digest"] = digest
+        source = record.get("readback_source")
+        if isinstance(source, str):
+            result["readback_source"] = source
+        note_count = record.get("readback_note_count")
+        if type(note_count) is int:
+            result["readback_note_count"] = note_count
         return result
 
     def _persist_operation(self, record, status, deadline):
@@ -735,8 +758,13 @@ class BridgeClient:
         finally:
             _request_lock.release()
 
-    def reserve_piano_roll(self, identity, target) -> dict[str, Any]:
-        """Reserve the shared mutation slot before publishing a GUI callback."""
+    def reserve_piano_roll(self, identity, target, *, pre=None, kind=None) -> dict[str, Any]:
+        """Reserve the shared mutation slot before publishing a GUI callback.
+
+        ``pre`` carries the digest-only pre-state snapshot captured by the file
+        bridge before dispatch; it is the evidence automatic receipt recovery
+        compares against. ``kind`` is the bounded staged action name.
+        """
         if _remote_policy.get() is not None:
             raise RPCError(_PIANO_ROLL_ACTION, "Piano Roll excluded from remote profile")
         deadline = time.monotonic() + self.timeout
@@ -750,6 +778,14 @@ class BridgeClient:
             request_id = self._next_id(heartbeat, after=int(previous.get("request_id", "0")))
             record = {"protocol": PROTOCOL, "request_id": str(request_id), "identity": identity,
                       "action": _PIANO_ROLL_ACTION, "batch_count": -1, "target": target}
+            if kind in _PIANO_ROLL_KINDS:
+                record["kind"] = kind
+            if (isinstance(pre, dict) and isinstance(pre.get("digest"), str)
+                    and type(pre.get("note_count")) is int and type(pre.get("ppq")) is int):
+                bars = pre.get("quarters_per_bar")
+                record["pre_state"] = {"digest": pre["digest"], "note_count": pre["note_count"],
+                                       "ppq": pre["ppq"],
+                                       "quarters_per_bar": bars if type(bars) in (int, float) else None}
             self._persist_operation(record, "pending", deadline)
             return record
 
@@ -855,9 +891,14 @@ class BridgeClient:
             raise RPCError("recovery", "Receipt disposition excluded from remote profile")
         if operator_disposition not in (None, "operator_acknowledged", "abandoned"):
             raise ValueError("Invalid operator disposition")
-        if operator_disposition is not None:
-            from .file_bridge import piano_roll_recovery_guard
+        from .file_bridge import piano_roll_recovery_guard
 
+        # Operator dispositions and automatic Piano Roll verification both run
+        # Piano Roll scripts, so both hold the request-queue lock for the whole
+        # recovery. The guard is reentrant with stage_and_run and preserves the
+        # codebase-wide lock order (queue lock -> bridge _request_lock).
+        if operator_disposition is not None or (
+                self.recovery_status().get("action") == _PIANO_ROLL_ACTION):
             with piano_roll_recovery_guard(self.timeout):
                 return self._acknowledge_recovery(request_id, operator_disposition)
         return self._acknowledge_recovery(request_id, None)
@@ -881,34 +922,117 @@ class BridgeClient:
                 if heartbeat["project_state"] != "ready":
                     raise RPCError("recovery", "Wait for the project to become ready")
                 expected = record.get("expected_tempo_milli")
-                if operator_disposition is None and expected is None:
-                    raise RPCError("recovery", "No automatic readback for this request; use local operator recovery after inspecting native state")
                 piano_roll = record["action"] == _PIANO_ROLL_ACTION
+                if operator_disposition is None and expected is None and not piano_roll:
+                    raise RPCError("recovery", "No automatic readback for this request; use local operator recovery after inspecting native state")
                 if piano_roll:
                     from .file_bridge import neutralize_piano_roll_request
 
                     neutralize_piano_roll_request(request_id, record["identity"])
-                # Operator disposition must have fresh idle-transport evidence,
-                # not merely proof that the controller answered a ping.
+                # Operator dispositions and automatic Piano Roll verification
+                # need fresh idle-transport evidence, not merely proof that the
+                # controller answered a ping; the tempo path verifies by
+                # matching the intended BPM instead.
                 action = "transport.status"
                 _check_action_policy(((action, {}),))
                 probe_id = self._next_id(heartbeat, after=int(request_id))
                 self._write_command(encode_command(probe_id, {"action": action}, identity=identity), deadline)
                 response = self._wait_for_response(action, probe_id, deadline, identity)
                 result = response.get("result")
+                require_idle = operator_disposition is not None or piano_roll
                 if (not valid_response_record(response) or not response["ok"] or not isinstance(result, dict)
                         or result.get("ok", True) is not True or incomplete_status(result) is not None
-                        or (operator_disposition is None and _tempo_milli(result.get("bpm")) != expected)
-                        or (operator_disposition is not None and (result.get("is_playing") is not False
-                                                                  or result.get("is_recording") is not False))):
+                        or (operator_disposition is None and not piano_roll
+                            and _tempo_milli(result.get("bpm")) != expected)
+                        or (require_idle and (result.get("is_playing") is not False
+                                              or result.get("is_recording") is not False))):
                     raise RPCError("recovery", "Fresh native readback did not verify the required state")
                 if self._require_heartbeat("recovery", deadline)["identity"] != identity:
                     raise RPCError("recovery", "Controller/project generation changed during readback")
                 record.update(readback_request_id=str(probe_id), disposition_identity=identity)
+                if piano_roll and operator_disposition is None:
+                    status, evidence = self._verify_piano_roll_receipt(record, identity, deadline)
+                    if self._require_heartbeat("recovery", deadline)["identity"] != identity:
+                        raise RPCError("recovery", "Controller/project generation changed during readback")
+                    record.update(evidence)
+                    self._persist_operation(record, status, deadline)
+                    return record
                 self._persist_operation(record, operator_disposition or "reconciled", deadline)
                 return record
         finally:
             _request_lock.release()
+
+    def _verify_piano_roll_receipt(self, record, identity, deadline):
+        """Resolve a lost-callback Piano Roll receipt from independent evidence.
+
+        Step 1 accepts a late native receipt (the mutation may have completed
+        after the client stopped waiting). Step 2 compares an untargeted export
+        against the reservation's pre-state digest: identical content proves
+        the request never took effect ("not_applied"), and a clear whose target
+        now reads empty reconciles even without a pre-state. Anything else
+        stays blocked with a specific reason - the fail-closed default.
+        """
+        from .file_bridge import (_valid_receipt, export_piano_roll_state,
+                                  piano_roll_state_digest, read_state)
+
+        late = read_state()
+        if (_valid_receipt(late, record["request_id"])
+                and late.get("target") == record.get("target")
+                and late.get("identity") == record["identity"]
+                and type(late.get("pid")) is int):
+            evidence = {"readback_source": "piano_roll_state",
+                        "readback_note_count": late["noteCount"]}
+            if not late["errors"] and late.get("completed_actions") == late.get("action_count"):
+                return "reconciled", evidence
+            if late.get("rejected_before_execution") is True and late.get("completed_actions") == 0:
+                return "rejected", evidence
+            if late.get("completed_actions"):
+                return "partial", evidence
+        pre = record.get("pre_state")
+        if not isinstance(pre, dict) and record.get("kind") != "clear":
+            raise RPCError("recovery",
+                           "No automatic readback for this request; use local operator "
+                           "recovery after inspecting native state")
+        target = record.get("target") or {}
+        action = "project.metadata"
+        _check_action_policy(((action, {}),))
+        probe_id = self._next_id(self._require_heartbeat("recovery", deadline),
+                                 after=int(record["readback_request_id"]))
+        self._write_command(encode_command(probe_id, {"action": action}, identity=identity), deadline)
+        response = self._wait_for_response(action, probe_id, deadline, identity)
+        observed = response.get("result")
+        if (not valid_response_record(response) or not response["ok"] or not isinstance(observed, dict)
+                or observed.get("ok", True) is not True or incomplete_status(observed) is not None
+                or observed.get("selected_channel") != target.get("channel")
+                or observed.get("selected_pattern") != target.get("pattern")):
+            raise RPCError("recovery",
+                           "Selection no longer matches the recorded Piano Roll target; "
+                           "inspect the Piano Roll and use local operator recovery")
+        exported = export_piano_roll_state()
+        if not exported:
+            raise RPCError("recovery",
+                           "Readback export failed: no state from the Piano Roll script; "
+                           "use local operator recovery")
+        digest = piano_roll_state_digest(exported)
+        if digest is None:
+            raise RPCError("recovery", "Readback export was invalid; refusing to resolve the receipt")
+        if isinstance(pre, dict):
+            if (digest == pre["digest"]
+                    and exported.get("ppq") == pre.get("ppq")
+                    and exported.get("quarters_per_bar") == pre.get("quarters_per_bar")):
+                return "not_applied", {"readback_source": "piano_roll_export",
+                                       "readback_state_digest": digest,
+                                       "readback_note_count": exported["noteCount"]}
+            raise RPCError("recovery",
+                           "The score changed since the reservation and the intended "
+                           "postcondition is not provable from readback; use local operator recovery")
+        if record.get("kind") == "clear" and exported.get("noteCount") == 0:
+            return "reconciled", {"readback_source": "piano_roll_export",
+                                  "readback_state_digest": digest,
+                                  "readback_note_count": 0}
+        raise RPCError("recovery",
+                       "No automatic readback for this request; use local operator "
+                       "recovery after inspecting native state")
 
     def _wait_for_response(self, action: str, request_id: int, deadline: float,
                            identity: dict[str, Any]) -> dict[str, Any]:

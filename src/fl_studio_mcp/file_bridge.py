@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -222,6 +223,71 @@ def wait_for_state(deadline_sec: float = 3.0, expected_request_id: str | None = 
     return None
 
 
+_DIGEST_FIELDS = ("velocity", "pan", "color", "muted", "slide", "porta",
+                  "fcut", "fres", "pitchofs", "release")
+
+
+def piano_roll_state_digest(state) -> str | None:
+    """Content identity of an exported score, for receipt recovery comparisons.
+
+    Reconstructs integer ticks exactly like the tool layer's note-tick
+    enrichment (same PPQ bounds and float-error tolerance), drops the
+    editor-only ``selected`` flag, and hashes the canonically sorted rows.
+    Returns None for any invalid or incomplete export so a malformed readback
+    can never masquerade as a digest match.
+    """
+    if (not isinstance(state, dict) or type(state.get("noteCount")) is not int
+            or state["noteCount"] != len(state.get("notes") or [])
+            or type(state.get("ppq")) is not int or not 1 <= state["ppq"] <= 32767):
+        return None
+    ppq = state["ppq"]
+    encoded = []
+    for note in state["notes"]:
+        if not isinstance(note, dict):
+            return None
+        fields = {}
+        for field in ("time", "duration"):
+            quarters = note.get(field + "_quarters")
+            if (type(quarters) not in (int, float)
+                    or not 0 <= quarters <= (2**31 - 1) / ppq):
+                return None
+            ticks = quarters * ppq
+            nearest = round(ticks)
+            if not math.isclose(ticks, nearest, rel_tol=0.0,
+                                abs_tol=max(1e-9, 2 * math.ulp(ticks))):
+                return None
+            fields[field + "_ticks"] = nearest
+        if (fields["duration_ticks"] < 1
+                or fields["time_ticks"] + fields["duration_ticks"] > 2**31 - 1):
+            return None
+        midi = note.get("midi")
+        if type(midi) is not int or not 0 <= midi <= 127:
+            return None
+        row = [fields["time_ticks"], fields["duration_ticks"], midi]
+        row.extend(note.get(key) for key in _DIGEST_FIELDS)
+        try:
+            encoded.append(json.dumps(row, separators=(",", ":"), allow_nan=False))
+        except (TypeError, ValueError):
+            return None
+    # Sort the JSON text, not the rows: exported values mix bool/None/float and
+    # a Python tuple sort would raise on None-vs-number ties.
+    encoded.sort()
+    return hashlib.sha256(("[" + ",".join(encoded) + "]").encode("utf-8")).hexdigest()
+
+
+def export_piano_roll_state(wait_sec: float = 5.0) -> dict | None:
+    """Independent score readback that dispatches no native RPC.
+
+    The untargeted ``export_only`` round-trip runs entirely through the local
+    queue (no BridgeClient calls), so it stays available while a blocking
+    mutation receipt stands - it is the readback behind automatic Piano Roll
+    receipt recovery. Returns None when no valid state arrived.
+    """
+    result = stage_and_run([{"action": "export_only"}], wait_sec=wait_sec)
+    state = result.get("state")
+    return state if result.get("ok") and isinstance(state, dict) else None
+
+
 def open_piano_roll(channel: int | None = None, pattern: int | None = None) -> dict:
     """Open an explicit target before staging. Pattern alone uses the selected channel."""
     if channel is None and pattern is None:
@@ -371,9 +437,34 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
                     "error": "Piano Roll target selection was not verified before dispatch"}
 
     reservation = None
+    pre_state = None
+    kind = None
     if mutating:
+        # Best-effort pre-state snapshot for automatic receipt verification:
+        # a digest-only identity of the score before the mutation (no raw note
+        # data enters the receipt). Capture failure never fails the mutation;
+        # a lost callback then stays operator-gated instead of auto-resolving.
+        # The export round-trip owns its queue residue: when the queue was
+        # empty before it ran, it is empty again (file gone) afterwards.
+        queue_was_empty = not _has_pending_request(request_path)
         try:
-            reservation = client.reserve_piano_roll(identity, target)
+            exported = export_piano_roll_state(min(wait_sec, 5.0))
+            digest = piano_roll_state_digest(exported) if exported else None
+            if digest is not None:
+                pre_state = {"digest": digest, "note_count": exported["noteCount"],
+                             "ppq": exported["ppq"],
+                             "quarters_per_bar": exported.get("quarters_per_bar")}
+        except Exception:
+            pre_state = None
+        finally:
+            if queue_was_empty and request_path.exists() and _read_json(request_path) == []:
+                try:
+                    request_path.unlink()
+                except OSError:
+                    log.debug("could not remove the pre-capture queue marker", exc_info=True)
+        kind = actions[0]["action"]
+        try:
+            reservation = client.reserve_piano_roll(identity, target, pre=pre_state, kind=kind)
         except (OSError, RPCError) as exc:
             return {"ok": False, "error": str(exc), "staged_actions": 0}
 

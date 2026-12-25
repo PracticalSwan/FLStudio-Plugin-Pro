@@ -359,6 +359,8 @@ _RECEIPT_CHIP = {
     # An abandoned receipt is a RESOLVED disposition (explicitly inspected and
     # written off) — rendering it as Unresolved would overstate the block.
     "abandoned": ("Abandoned", _MUTED),
+    # not_applied: readback proved the request never took effect — resolved.
+    "not_applied": ("Not applied", _MUTED),
     "unknown": ("Unresolved", _WARN),
     "partial": ("Unresolved", _WARN),
     "invalid": ("Unresolved", _WARN),

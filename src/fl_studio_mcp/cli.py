@@ -997,6 +997,10 @@ def main(argv: list[str] | None = None) -> int | None:
                              help="acknowledge after inspecting the original native state and confirming it is idle")
     disposition.add_argument("--abandon-changed-target", dest="abandon_id", metavar="REQUEST_ID",
                              help="record abandonment after confirming the original generation cannot be recovered")
+    disposition.add_argument("--verify-readback", dest="verify_id", metavar="REQUEST_ID",
+                             help="verify an unresolved Piano Roll receipt against fresh native readback: "
+                                  "reconciles a late receipt or proves not-applied; stays blocked when "
+                                  "evidence is ambiguous")
     p.set_defaults(func=cmd_recover)
 
     p = sub.add_parser("uninstall", help="remove FL scripts and client registrations")
@@ -1013,8 +1017,13 @@ def main(argv: list[str] | None = None) -> int | None:
 
     a = parser.parse_args(argv)
     if a.cmd == "recover":
-        a.disposition = "abandoned" if a.abandon_id is not None else "operator_acknowledged"
-        a.request_id = a.abandon_id if a.abandon_id is not None else a.request_id
+        if getattr(a, "verify_id", None) is not None:
+            # disposition None = the automatic native-readback verification path.
+            a.disposition = None
+            a.request_id = a.verify_id
+        else:
+            a.disposition = "abandoned" if a.abandon_id is not None else "operator_acknowledged"
+            a.request_id = a.abandon_id if a.abandon_id is not None else a.request_id
     if a.cmd == "doctor" and a.install_loopmidi and not a.fix:
         parser.error("--install-loopmidi requires doctor --fix")
     return a.func(a)

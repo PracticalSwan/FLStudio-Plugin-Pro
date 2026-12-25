@@ -523,3 +523,10 @@ def test_collect_supplies_every_template_key(isolated, monkeypatch):
         data = panel_data.collect(page)
         missing = keys - set(data)
         assert not missing, (page, sorted(missing))
+
+
+def test_not_applied_receipt_chip_is_resolved_muted():
+    from fl_studio_mcp import panel_data
+
+    label, tone = panel_data._receipt_chip({"status": "not_applied"})
+    assert label == "Not applied" and tone == panel_data._MUTED

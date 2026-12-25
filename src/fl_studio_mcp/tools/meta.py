@@ -252,7 +252,7 @@ def register(
     def fl_reconnect(
         acknowledge_request_id: Annotated[
             str | None,
-            Field(description="Exact unresolved mutation request ID for operation-specific native verification. Automatic verification currently supports tempo changes."),
+            Field(description="Exact unresolved mutation request ID for operation-specific native verification. Automatic verification supports tempo changes and Piano Roll receipts (late-receipt reconciliation, or not-applied proof against the captured pre-state; ambiguous evidence stays blocked)."),
         ] = None,
     ) -> dict[str, Any]:
         """Reset the controller bridge client connection and return the refreshed health status.
@@ -262,7 +262,11 @@ def register(
         Rediscovers external MIDI destinations, keeps the macOS virtual input connected, and re-pings FL Studio.
         Returns `online=False` with a setup hint if FL Studio is still unreachable.
         An unresolved tempo write requires a fresh readback of the intended BPM in the
-        original controller and project generation. Other requests require local operator recovery.
+        original controller and project generation. An unresolved Piano Roll mutation is
+        verified the same way: a late native receipt reconciles it, or an untargeted score
+        export compared against the captured pre-state proves the edit never applied
+        (status `not_applied` - re-read the target before re-issuing destructive edits).
+        Ambiguous evidence stays blocked and requires local operator recovery.
         """
         client = get_client()
         client.reconnect()
