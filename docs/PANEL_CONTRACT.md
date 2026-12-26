@@ -4,12 +4,22 @@
 injected. Smallest implementation: stdlib `http.server` (ThreadingHTTPServer),
 bound to `127.0.0.1` on an ephemeral port, system browser opened via
 `webbrowser.open`. No pywebview dependency; no background service — the panel
-lives while the command runs, Ctrl+C shuts it down. Read-only pages; the only
-consequential buttons (tunnel start/stop, doctor) map to the same code paths
-the CLI exposes and require a confirm parameter. The deliberate exception is
-tunnel start: it never launches anything — it performs precondition reads only
-and always answers 409 with the specific missing-operator-step reason (the CLI
-`flmcp start` remains the only launch path).
+lives while the command runs, Ctrl+C shuts it down. The consequential buttons
+map to the same code paths the CLI exposes and require a `confirm=yes`
+parameter. The served templates carry real confirm-gated forms: tunnel
+start/stop and doctor on Connections (Start/Stop disabled unless
+`can_start`/`can_stop`), a three-button profile switcher that shows and sets
+the stored profile, and the tunnel-configuration editor on Settings.
+
+Tunnel start manages the tunnel like the CLI (operator decision 2026-12-27).
+It pre-validates the recorded configuration and credential, naming the exact
+missing step — the tunnel-client executable, the tunnel ID, or the stored
+runtime credential (credential enrollment still needs a one-time interactive
+terminal `flmcp start`) — and answers 409 with that specific reason when
+something is missing. With everything present it spawns the supervisor
+DETACHED (own process group, output appended to
+`%LOCALAPPDATA%\FLStudioPluginPro\panel-start.log`) and returns 200; the
+action returns immediately and status re-reads from the run directories.
 
 ## Modules
 
@@ -24,9 +34,20 @@ and always answers 409 with the specific missing-operator-step reason (the CLI
   states).
 - `src/fl_studio_mcp/panel.py` — the server: routes `/{page}.html`, static
   `styles.css`, `/action/<name>` POST endpoints (tunnel-start, tunnel-stop,
-  doctor) each gated on `confirm=yes` and re-rendering the page afterward;
+  doctor, profile, settings) each gated on `confirm=yes` and re-rendering the
+  page afterward (200 on success, 409 with the escaped reason on failure);
   binds `127.0.0.1`, ephemeral port, logs one line to stderr, shuts down on
   Ctrl+C.
+  - `profile` (`POST /action/profile`, field `value` = `full|read|tempo`) —
+    stores the remote profile used by the next `flmcp start` into the per-user
+    start configuration.
+  - `settings` (`POST /action/settings`, fields `profile`, `client` (official
+    tunnel-client `.exe` path), `tunnel_id` (`tunnel_` + 32 lowercase
+    characters), `tempos` (approved pair for the tempo profile), `midi_port`)
+    — edits the tunnel-start configuration from the Settings page. A blank
+    field keeps the stored value; every provided value is validated with the
+    same rules the launcher applies (regular path + `.exe`, tunnel-ID
+    pattern, tempo-pair parse, printable bounded port name).
 
 ## Template data keys (page → keys; values from the real surfaces)
 
@@ -42,6 +63,10 @@ and always answers 409 with the specific missing-operator-step reason (the CLI
   status_class}), `tunnel_status`, `tunnel_status_class`, `tunnel_state_note`,
   `tunnel_id`, `tunnel_profile`, `credential_state`, `supervisor_note`,
   `recovery_log_path`, `can_start`, `can_stop` ("1"/"" gating button disabled),
+  `config_profile`, `config_client`, `config_tunnel_id`, `config_tempos`,
+  `config_midi_port` (the stored tunnel-start configuration; no secrets),
+  `profile_full_disabled`, `profile_read_disabled`, `profile_tempo_disabled`
+  (attribute text disabling the active profile's switcher button),
   `sample_note` (sample-attachment hint line).
 - capabilities: `capability_rows` (list of {family, capability, qualification,
   qualification_class, restriction, dependencies, limitations}) — sourced from
@@ -53,13 +78,16 @@ and always answers 409 with the specific missing-operator-step reason (the CLI
 - settings: `paths` (list of {label, value, status, status_class, note}),
   `midi_rows`, `audio_deps` (list of {name, status, status_class, note}),
   `startup_prefs`, `diagnostics_status`, `version`, `doctor_report_path`,
+  `config_profile`, `config_client`, `config_tunnel_id`, `config_tempos`,
+  `config_midi_port` (the stored tunnel-start configuration; no secrets),
   `sample_note` (sample-attachment hint line).
 
 ## Safety
 
 - Bind `127.0.0.1` only; refuse other hosts.
-- GET only for pages; POST only for the three actions; actions map to the same
-  functions the CLI uses (startup helpers, doctor) — nothing new is authorized.
+- GET only for pages; POST only for the five actions; actions map to the same
+  code paths the CLI exposes (startup stop/start-configuration storage, the
+  detached `flmcp start` spawn, doctor) — nothing new is authorized.
 - No secrets in templates: the credential renders as the fixed
   "Protected credential stored" text from panel_data, never the value.
 - Escape every injected value HTML-safely (the escaper is part of the

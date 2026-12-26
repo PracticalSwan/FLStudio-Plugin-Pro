@@ -85,6 +85,37 @@
       </div>
 
       <div class="card">
+        <h3 class="card-title">Tunnel configuration</h3>
+        <form method="post" action="/action/settings">
+          <input type="hidden" name="confirm" value="yes">
+          <div class="field">
+            <label>Remote profile — full | read | tempo (full = complete local surface over the tunnel)</label>
+            <input class="mono" type="text" name="profile" value="{{config_profile}}" maxlength="10">
+          </div>
+          <div class="field">
+            <label>Official tunnel client executable (.exe path; blank = keep stored)</label>
+            <input class="mono" type="text" name="client" value="{{config_client}}" maxlength="400">
+          </div>
+          <div class="field">
+            <label>Tunnel ID (tunnel_ + 32 lowercase characters; blank = keep stored)</label>
+            <input class="mono" type="text" name="tunnel_id" value="{{config_tunnel_id}}" maxlength="64">
+          </div>
+          <div class="field">
+            <label>Approved tempo pair for the tempo profile, e.g. 126,127 (blank = keep stored)</label>
+            <input class="mono" type="text" name="tempos" value="{{config_tempos}}" maxlength="40">
+          </div>
+          <div class="field">
+            <label>MIDI wake port (blank = keep stored; default fLMCP)</label>
+            <input class="mono" type="text" name="midi_port" value="{{config_midi_port}}" maxlength="256">
+          </div>
+          <div class="row">
+            <button class="btn primary" type="submit">Save tunnel configuration</button>
+            <span class="helper">Stored in the per-user config used by flmcp start. This file never holds secrets: the runtime key is DPAPI-protected separately. Every value is validated with the same rules the launcher applies.</span>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
         <h3 class="card-title">Updates</h3>
         <div class="field">
           <label>Installed version</label>

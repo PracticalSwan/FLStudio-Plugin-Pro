@@ -46,12 +46,18 @@ CONTRACT_KEYS = {
         "stdio_clients", "tunnel_status", "tunnel_status_class",
         "tunnel_state_note", "tunnel_id", "tunnel_profile", "credential_state",
         "supervisor_note", "recovery_log_path", "can_start", "can_stop",
+        "config_profile", "config_client", "config_tunnel_id", "config_tempos",
+        "config_midi_port", "profile_full_disabled", "profile_read_disabled",
+        "profile_tempo_disabled",
     },
     "capabilities": {"capability_rows"},
     "activity": {"activity_rows", "unresolved"},
     "settings": {
         "paths", "midi_rows", "audio_deps", "startup_prefs",
         "diagnostics_status", "version", "doctor_report_path",
+        "config_profile", "config_client", "config_tunnel_id", "config_tempos",
+        "config_midi_port", "profile_full_disabled", "profile_read_disabled",
+        "profile_tempo_disabled",
     },
 }
 

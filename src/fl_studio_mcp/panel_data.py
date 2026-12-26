@@ -484,6 +484,36 @@ def _client_row(name: str, path: Path) -> str:
             f"<td>{_status_chip(status, _MUTED)}</td></tr>")
 
 
+def _startup_config_values() -> dict:
+    """The persisted tunnel-start configuration for the Settings editor and
+    the Connections profile display. Never contains secrets: the runtime key
+    is DPAPI-protected outside this file."""
+    from . import startup
+
+    try:
+        config = startup.load_config(None, {})
+    except Exception:
+        import json
+
+        try:
+            config = json.loads(startup._CONFIG.read_text(encoding="utf-8"))
+        except Exception:
+            config = {}
+    if not isinstance(config, dict):
+        config = {}
+    profile = str(config.get("profile", "full"))
+    return {
+        "config_profile": profile,
+        "config_client": str(config.get("client", "")),
+        "config_tunnel_id": str(config.get("tunnel_id", "")),
+        "config_tempos": str(config.get("tempos", "")),
+        "config_midi_port": str(config.get("midi_port", "")),
+        "profile_full_disabled": "disabled" if profile == "full" else "",
+        "profile_read_disabled": "disabled" if profile == "read" else "",
+        "profile_tempo_disabled": "disabled" if profile == "tempo" else "",
+    }
+
+
 def _connections() -> dict:
     tunnel = _tunnel_state()
     credential_text, credential_class = _credential_state(tunnel["tunnel_id"])
@@ -502,6 +532,7 @@ def _connections() -> dict:
         "can_start": can_start,
         "can_stop": can_stop,
         "sample_note": _SAMPLE_NOTE,
+        **_startup_config_values(),
     }
 
 
@@ -873,6 +904,7 @@ def _settings() -> dict:
         "version": __version__,
         "doctor_report_path": _doctor_report_path(),
         "sample_note": _SAMPLE_NOTE,
+        **_startup_config_values(),
     }
 
 
@@ -919,6 +951,10 @@ def _fallback(page: str, error: Exception) -> dict:
             "tunnel_profile": "read", "credential_state": _UNKNOWN,
             "supervisor_note": reason, "recovery_log_path": "no recovery log recorded",
             "can_start": "1" if os.name == "nt" else "", "can_stop": "",
+            "config_profile": "full", "config_client": "", "config_tunnel_id": "",
+            "config_tempos": "", "config_midi_port": "",
+            "profile_full_disabled": "disabled", "profile_read_disabled": "",
+            "profile_tempo_disabled": "",
             "sample_note": _SAMPLE_NOTE,
         }
     if page == "capabilities":
@@ -933,6 +969,8 @@ def _fallback(page: str, error: Exception) -> dict:
             "paths": [], "midi_rows": [], "audio_deps": [], "startup_prefs": [],
             "diagnostics_status": [], "version": __version__,
             "doctor_report_path": _doctor_report_path(),
+            "config_profile": "full", "config_client": "", "config_tunnel_id": "",
+            "config_tempos": "", "config_midi_port": "",
             "sample_note": _SAMPLE_NOTE, "note": reason,
         }
     return {"sample_note": _SAMPLE_NOTE, "note": reason}

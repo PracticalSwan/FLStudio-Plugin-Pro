@@ -66,20 +66,50 @@
           <span class="path" title="{{recovery_log_path}}">{{recovery_log_path}}</span>
         </div>
         <div class="actions">
-          <button class="btn primary" type="button" {{can_start}}>Start</button>
-          <button class="btn danger" type="button" {{can_stop}}>Stop</button>
-          <button class="btn secondary" type="button">Reconnect</button>
+          <form method="post" action="/action/tunnel-start" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <button class="btn primary" type="submit" {{can_start}}>Start</button>
+          </form>
+          <form method="post" action="/action/tunnel-stop" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <button class="btn danger" type="submit" {{can_stop}}>Stop</button>
+          </form>
         </div>
-        <p class="helper">Controls are static in this design artifact.</p>
+        <p class="helper">Start launches the supervisor detached — the same code path as <span class="mono">flmcp start</span>, pre-validated here (client, tunnel ID, stored credential). Stop shuts the runtime down. Both are confirm-gated POST actions.</p>
+        <span class="state-note">{{sample_note}}</span>
+      </section>
+      <h2 class="section">Remote profile</h2>
+      <section class="card">
+        <p class="helper">Stored profile for the next <span class="mono">flmcp start</span>: <span class="mono">{{config_profile}}</span>. <span class="mono">full</span> serves the complete local tool surface to the tunnel (local parity, durable audit journal); <span class="mono">read</span>/<span class="mono">tempo</span> are restricted opt-ins — tempo needs two approved BPM values in Settings first.</p>
+        <div class="actions">
+          <form method="post" action="/action/profile" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <input type="hidden" name="value" value="full">
+            <button class="btn primary" type="submit" {{profile_full_disabled}}>Use full</button>
+          </form>
+          <form method="post" action="/action/profile" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <input type="hidden" name="value" value="read">
+            <button class="btn secondary" type="submit" {{profile_read_disabled}}>Use read</button>
+          </form>
+          <form method="post" action="/action/profile" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <input type="hidden" name="value" value="tempo">
+            <button class="btn secondary" type="submit" {{profile_tempo_disabled}}>Use tempo</button>
+          </form>
+        </div>
         <span class="state-note">{{sample_note}}</span>
       </section>
       <h2 class="section">Setup guidance</h2>
       <section class="card">
         <p class="helper">Prerequisites: FL Studio running with the fLMCP Bridge controller script enabled, the package installed in the project virtual environment, and the client running as the same OS user as FL Studio. Provision your own tunnel ID and least-privilege runtime key; enrollment happens at a local masked prompt.</p>
-        <p class="helper"><span class="mono">flmcp start</span> automates the chain: identity derivation from the bridge, operator approval capture, protected credential storage, readiness gating and automatic recovery of the supervised runtime.</p>
+        <p class="helper"><span class="mono">flmcp start</span> automates the chain: identity derivation from the bridge, protected credential storage, readiness gating and automatic recovery of the supervised runtime. The <span class="mono">full</span> profile needs no approval capture; the restricted profiles record an operator binding.</p>
         <p class="helper">Diagnostics runs the doctor checks: scripts installed, MIDI wake port reachable, FL input enabled.</p>
         <div class="actions">
-          <button class="btn ghost" type="button">Diagnostics</button>
+          <form method="post" action="/action/doctor" class="inline">
+            <input type="hidden" name="confirm" value="yes">
+            <button class="btn ghost" type="submit">Diagnostics</button>
+          </form>
         </div>
       </section>
     </main>

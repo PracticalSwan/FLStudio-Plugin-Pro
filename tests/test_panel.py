@@ -5,6 +5,7 @@ panel_data / startup / doctor fakes — the real FL bridge is never touched.
 """
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import types
@@ -146,8 +147,8 @@ def test_list_values_pass_through_as_prerendered_rows(fake_panel_data, server):
 def test_gating_values_map_to_disabled_attribute(fake_panel_data, server):
     fake_panel_data["collect"] = lambda page: {"can_start": "1", "can_stop": ""}
     _, _, body = http_get(base_url(server), "/connections.html")
-    assert 'type="button" disabled>Stop' in body
-    assert 'type="button" disabled>Start' not in body
+    assert 'type="submit" disabled>Stop' in body
+    assert 'type="submit" disabled>Start' not in body
 
 
 def test_all_placeholders_replaced_even_without_panel_data(monkeypatch, server):
@@ -332,12 +333,19 @@ def test_tunnel_start_409_when_credential_missing(windows, monkeypatch, server, 
     assert "credential" in headers.get("X-Panel-Reason", "")
 
 
-def test_tunnel_start_never_reaches_launch(windows, monkeypatch, server, tmp_path):
-    """Even with every precondition satisfied the panel refuses: the launch
-    flow is interactive/supervising and must never be spawned from a POST."""
+def test_tunnel_start_spawns_detached_never_the_interactive_launch(windows, monkeypatch,
+                                                                   server, tmp_path):
+    """Operator decision 2026-12-27: with every precondition satisfied the
+    panel spawns the supervisor DETACHED (its own process group, logged
+    output) — never startup.launch, never an interactive child."""
+    import subprocess
+
+    config_path = tmp_path / "start-config.json"
+    monkeypatch.setattr(startup, "_CONFIG", config_path)
     monkeypatch.setattr(startup, "load_config",
                         lambda explicit, overrides: {"client": "tunnel-client.exe",
-                                                     "tunnel_id": "tunnel_" + "a" * 32})
+                                                     "tunnel_id": "tunnel_" + "a" * 32,
+                                                     "profile": "full"})
     credential = tmp_path / "stored.dpapi"
     credential.write_bytes(b"stub")
     monkeypatch.setattr("fl_studio_mcp.tunnel_launch.stored_key_path",
@@ -349,12 +357,28 @@ def test_tunnel_start_never_reaches_launch(windows, monkeypatch, server, tmp_pat
     def forbidden_live_bridge_state():
         raise AssertionError("panel must never drive the launch flow's bridge calls")
 
+    captured = {}
+    real_popen = subprocess.Popen
+
+    def fake_popen(command, **kwargs):
+        captured["argv"] = list(command)
+        captured["flags"] = kwargs.get("creationflags")
+        captured["log"] = kwargs.get("stdout")
+        return real_popen(["cmd", "/c", "exit", "0"],
+                          creationflags=kwargs.get("creationflags"),
+                          stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setattr(startup, "launch", forbidden_launch)
     monkeypatch.setattr(startup, "live_bridge_state", forbidden_live_bridge_state)
-    status, headers, _ = http_post(base_url(server), "/action/tunnel-start",
-                                   {"confirm": "yes"})
-    assert status == 409
-    assert "flmcp start" in headers.get("X-Panel-Reason", "")
+    status, _, _ = http_post(base_url(server), "/action/tunnel-start",
+                             {"confirm": "yes"})
+    assert status == 200
+    assert captured["argv"][-1] == "full" and "--profile" in captured["argv"]
+    assert captured["flags"] & subprocess.DETACHED_PROCESS
+    assert captured["flags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert "panel-start.log" in str(captured["log"])
 
 
 def test_doctor_uses_the_cli_code_path(monkeypatch, server):
@@ -387,7 +411,7 @@ def test_action_localized_reason_preserves_http_response(monkeypatch, server, fa
     reason = "Café: ไม่พร้อม 中文 <details>\r\n" + "x" * 430
     calls = []
 
-    def fake_action():
+    def fake_action(form=None):
         calls.append(True)
         return False, reason
 
@@ -487,3 +511,111 @@ def test_cli_panel_rejects_out_of_range_port(panel_main_spy):
 def test_cli_panel_port_zero_is_ephemeral_choice(panel_main_spy):
     assert cli.main(["panel", "--port", "0"]) == 0
     assert panel_main_spy == {"port": 0, "open_browser": True}
+
+
+# ---------------------------------------------------------------------------
+# Settings/profile/tunnel-start management (operator decision 2026-12-27)
+# ---------------------------------------------------------------------------
+
+def _stored_config(monkeypatch, tmp_path):
+    """Point the per-user startup config at a scratch file; returns its path."""
+    config_path = tmp_path / "start-config.json"
+    monkeypatch.setattr(startup, "_CONFIG", config_path)
+    return config_path
+
+
+def test_settings_action_persists_validated_config(monkeypatch, tmp_path, server):
+    """Fail-to-pass for the GUI settings editor: before this action existed the
+    route 404'd; now valid fields are validated with launcher rules and stored."""
+    config_path = _stored_config(monkeypatch, tmp_path)
+    client_exe = tmp_path / "tunnel-client.exe"
+    client_exe.write_bytes(b"MZ")
+    status, _, _ = http_post(base_url(server), "/action/settings", {
+        "confirm": "yes", "profile": "full",
+        "client": str(client_exe),
+        "tunnel_id": "tunnel_" + "a" * 32,
+        "tempos": "126,127", "midi_port": "fLMCP"})
+    assert status == 200
+    stored = json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored["profile"] == "full" and stored["tempos"] == "126,127"
+    assert stored["midi_port"] == "fLMCP"
+    assert stored["tunnel_id"] == "tunnel_" + "a" * 32
+
+
+def test_settings_action_refuses_invalid_values(monkeypatch, tmp_path, server, fake_panel_data):
+    _stored_config(monkeypatch, tmp_path)
+    (tmp_path / "not-an-exe.txt").write_bytes(b"x")
+    for fields, reason in (
+            ({"profile": "everything"}, "full, read, tempo"),
+            ({"tunnel_id": "not-a-tunnel-id"}, "tunnel_"),
+            ({"tempos": "126"}, "tempo pair"),
+            ({"midi_port": "x" * 300}, "printable"),
+            ({"client": str(tmp_path)}, "must be an existing .exe file"),
+            ({"client": str(tmp_path / "absent-client.exe")}, "Tunnel-client path refused"),
+            ({"client": str(tmp_path / "not-an-exe.txt")}, "must be an existing .exe file")):
+        status, _, body = http_post(base_url(server), "/action/settings",
+                                    {"confirm": "yes", **fields})
+        assert status == 409, fields
+        assert reason in body or reason in str(body)
+
+
+def test_settings_action_requires_confirmation(monkeypatch, tmp_path, server):
+    _stored_config(monkeypatch, tmp_path)
+    status, _, _ = http_post(base_url(server), "/action/settings",
+                             {"profile": "full"})
+    assert status == 409
+
+
+def test_profile_action_stores_and_refuses_unknown(monkeypatch, tmp_path, server):
+    config_path = _stored_config(monkeypatch, tmp_path)
+    status, _, _ = http_post(base_url(server), "/action/profile",
+                             {"confirm": "yes", "value": "read"})
+    assert status == 200
+    assert json.loads(config_path.read_text(encoding="utf-8"))["profile"] == "read"
+    status_again, _, body = http_post(base_url(server), "/action/profile",
+                                      {"confirm": "yes", "value": "everything"})
+    assert status_again == 409 and "full, read, tempo" in body
+
+
+def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, server):
+    """Pre-validation names the missing piece; with everything recorded the
+    supervisor spawns detached (creationflags, log file, --profile full)."""
+    import subprocess
+    from fl_studio_mcp import tunnel_launch
+
+    _stored_config(monkeypatch, tmp_path)
+    # Missing client: the 409 names the exact missing step.
+    status, _, body = http_post(base_url(server), "/action/tunnel-start",
+                                {"confirm": "yes"})
+    assert status == 409 and "tunnel-client executable" in body
+
+    client_exe = tmp_path / "tunnel-client.exe"
+    client_exe.write_bytes(b"MZ")
+    credential = tmp_path / "tunnel_cred.dpapi"
+    credential.write_bytes(b"blob")
+    monkeypatch.setattr(tunnel_launch, "stored_key_path",
+                        lambda tunnel_id: credential)
+    # The Settings action stores the configuration the launch pre-validates.
+    status, _, _ = http_post(base_url(server), "/action/settings", {
+        "confirm": "yes", "profile": "full", "client": str(client_exe),
+        "tunnel_id": "tunnel_" + "a" * 32})
+    assert status == 200
+    captured = {}
+    real_popen = subprocess.Popen
+
+    def fake_popen(command, **kwargs):
+        captured["argv"] = list(command)
+        captured["flags"] = kwargs.get("creationflags")
+        captured["log"] = kwargs.get("stdout")
+        return real_popen(["cmd", "/c", "exit", "0"],
+                          creationflags=kwargs.get("creationflags"),
+                          stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    status, _, _ = http_post(base_url(server), "/action/tunnel-start",
+                             {"confirm": "yes"})
+    assert status == 200
+    assert "--profile" in captured["argv"] and "full" in captured["argv"]
+    assert captured["flags"] & subprocess.DETACHED_PROCESS
+    assert captured["log"] is not None

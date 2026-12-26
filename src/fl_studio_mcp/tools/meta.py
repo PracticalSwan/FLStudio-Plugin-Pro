@@ -390,6 +390,35 @@ def register(
             "modules": modules,
         }
 
+    @tools.read("Read Production Skill")
+    def fl_skill_read(
+        name: Annotated[
+            str | None,
+            Field(description="Skill name as listed by this tool with no arguments (e.g. 'drum-programming-genre'). Omit to list the available skills."),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Read an authored music-production skill guide (or list the skills).
+
+        Serves the same content as the `fl://skills/{name}` resource as a TOOL so
+        clients whose connector does not surface MCP resources (some tunnel
+        connectors) can still follow the genre/production guidance. Read-only;
+        runs locally with no FL Studio connection."""
+        import re
+        from pathlib import Path
+
+        base = (Path(__file__).resolve().parents[1] / "skills").resolve()
+        if not name:
+            names = sorted(item.name for item in base.iterdir()
+                           if (item / "SKILL.md").is_file()) if base.is_dir() else []
+            return {"skills": names}
+        if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) is None:
+            raise ToolError("Skill name must be lowercase letters, digits and hyphens")
+        target = (base / name / "SKILL.md").resolve()
+        if not target.is_relative_to(base) or not target.is_file():
+            raise ToolError(f"Unknown skill {name!r}; call this tool with no argument to list skills")
+        text = target.read_text(encoding="utf-8", errors="replace")[:65536]
+        return {"name": name, "path": str(target), "text": text}
+
     @tools.read("List fLMCP Toolsets")
     def fl_list_toolsets() -> dict[str, Any]:
         """List enabled fLMCP toolsets, presets, compact router status, disabled tools, and startup configuration.

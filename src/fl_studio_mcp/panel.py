@@ -18,9 +18,15 @@ Route table
                             ``panel_templates/variants/`` (the six
                             state-annotation pages; design copies, no
                             substitution), plus ``tokens`` if present
-``POST /action/tunnel-start``  gated (see below); 409 with the reason
+``POST /action/tunnel-start``  pre-validates config + credential, then
+                            spawns the ``flmcp start`` supervisor detached
+                            (own process group, logged output); 409 with the
+                            exact missing step when a precondition fails
 ``POST /action/tunnel-stop``   the ``flmcp stop`` code path (startup.stop)
 ``POST /action/doctor``        the ``flmcp doctor`` code path, read-only
+``POST /action/profile``       stores the remote profile (value=full|read|tempo)
+``POST /action/settings``      stores tunnel-start configuration fields
+                               (blank = keep stored; launcher-identical rules)
 anything else               404; GET on an action is 405; POST on a page 405
 ==========================  ====================================================
 
@@ -56,16 +62,13 @@ form body; the response re-renders the page's truthful state afterwards.
   (deadline loops inside), never prompts.
 * ``doctor`` → ``cli.cmd_doctor(Namespace(fix=False, install_loopmidi=False))``:
   read-only diagnostics; the report prints on the panel console.
-* ``tunnel-start`` → the ``flmcp start`` launch flow is INTERACTIVE and
-  supervising by design: the first run prompts for the runtime API key at a
-  local console (``tunnel_launch.read_runtime_key`` refuses anything else),
-  a drifted binding needs a human vouching at the FL window, and the child
-  owns the runtime for its whole session. The panel therefore NEVER spawns
-  it. It runs the non-interactive precondition reads only (per-user config,
-  stored-credential presence) to give a specific 409 reason, and always
-  answers 409 with that reason plus the page's truthful state — a panel-
-  dispatched start would either hang the request or orphan a supervisor
-  after Ctrl+C (no background service).
+* ``tunnel-start`` → pre-validates the recorded configuration and stored
+  credential (409 with the exact missing step — client, tunnel ID, or a
+  credential whose one-time enrollment still needs an interactive terminal),
+  then spawns ``flmcp start`` DETACHED (own process group, logged output) —
+  operator decision 2026-12-27: the GUI manages the tunnel like the CLI.
+  The full profile needs no approval capture; the restricted profiles still
+  record an operator binding inside the detached child.
 
 Safety posture: bind 127.0.0.1 only and refuse anything else (stricter than
 server.py's HTTP transport, which still allows authenticated remote
@@ -91,7 +94,8 @@ from urllib.parse import parse_qs, urlsplit
 LOOPBACK_HOST = "127.0.0.1"
 DATA_PAGES = ("overview", "connections", "capabilities", "activity", "settings")
 ACTION_PAGES = {"tunnel-start": "connections", "tunnel-stop": "connections",
-                "doctor": "settings"}
+                "doctor": "settings", "profile": "connections",
+                "settings": "settings"}
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "panel_templates"
 VARIANTS_DIR = TEMPLATES_DIR / "variants"
@@ -313,7 +317,7 @@ def handle_post(path: str, form: dict[str, str], referer: str | None) -> Resp:
 # Actions — the same code paths the CLI exposes, confirm-gated
 # ---------------------------------------------------------------------------
 
-def _action_tunnel_stop() -> tuple[bool, str]:
+def _action_tunnel_stop(form: dict[str, str]) -> tuple[bool, str]:
     """`flmcp stop`: startup.stop() after startup.load_config(). Non-interactive
     and bounded (deadline loops inside stop); never prompts."""
     if not _windows():
@@ -329,12 +333,16 @@ def _action_tunnel_stop() -> tuple[bool, str]:
     return False, f"flmcp stop exited with code {code}"
 
 
-def _action_tunnel_start() -> tuple[bool, str]:
-    """Always 409: the mapped launch flow is interactive and supervising.
-    Runs only the non-interactive precondition reads so the reason names the
-    exact missing operator step. See the module docstring."""
+def _action_tunnel_start(form: dict[str, str]) -> tuple[bool, str]:
+    """Launch `flmcp start` detached (operator decision 2026-12-27: the GUI
+    manages the tunnel like every other setting). The panel pre-validates the
+    recorded configuration and credential — naming the exact missing step —
+    then spawns the supervisor in its own detached process group with output
+    appended to the per-user data dir; the action returns immediately and the
+    status is re-read from the run directories."""
     if not _windows():
         return False, "flmcp start/stop is currently qualified on Windows only"
+    import subprocess
     from . import startup
     from .tunnel_launch import stored_key_path
 
@@ -343,25 +351,35 @@ def _action_tunnel_start() -> tuple[bool, str]:
     except startup.StartError as exc:
         return False, f"flmcp start cannot run from the panel ({exc})"
     if not config.get("client"):
-        return False, ("No tunnel-client executable recorded. Run `flmcp start "
-                       "--client <official tunnel-client.exe>` once in a terminal.")
+        return False, ("No tunnel-client executable recorded. Set it in Settings "
+                       "below (or run `flmcp start --client <official "
+                       "tunnel-client.exe>` once in a terminal).")
     try:
         credential = stored_key_path(str(config.get("tunnel_id") or ""))
     except ValueError:
-        return False, ("No valid tunnel identity recorded. Run `flmcp start "
-                       "--tunnel-id <id>` once in a terminal.")
+        return False, ("No valid tunnel identity recorded. Set it in Settings "
+                       "below (or run `flmcp start --tunnel-id <id>` once in a "
+                       "terminal).")
     if not credential.is_file():
-        return False, ("No stored runtime credential for this tunnel; the launcher "
-                       "would prompt for the API key at an interactive console. "
-                       "Run `flmcp start` once in a terminal to enroll it.")
-    return False, ("The launch flow supervises the tunnel runtime for its whole "
-                   "session and its operator gates (credential prompt, binding "
-                   "approval) are interactive. The panel cannot run it without "
-                   "prompts or orphaning a supervisor after Ctrl+C. Run "
-                   "`flmcp start` in a terminal.")
+        return False, ("No stored runtime credential for this tunnel: enrollment "
+                       "needs a local masked prompt. Run `flmcp start` once in a "
+                       "terminal to enroll it, then start from the panel.")
+    profile = str(config.get("profile", "full"))
+    log_path = startup._CONFIG.parent / "panel-start.log"
+    command = [sys.executable, "-m", "fl_studio_mcp.cli", "start", "--profile", profile]
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        with open(log_path, "ab") as log:
+            subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, creationflags=flags,
+                             close_fds=True)
+    except OSError as exc:
+        return False, f"Tunnel launch failed to spawn: {type(exc).__name__}: {exc}"
+    return True, (f"Tunnel launch detached (profile {profile}); output appends to "
+                  f"{log_path}. Status refreshes from the run directories.")
 
 
-def _action_doctor() -> tuple[bool, str]:
+def _action_doctor(form: dict[str, str]) -> tuple[bool, str]:
     """`flmcp doctor` without --fix: read-only diagnostics via the same
     function the CLI dispatches to; the report prints on the panel console."""
     from . import cli as cli_module
@@ -372,10 +390,88 @@ def _action_doctor() -> tuple[bool, str]:
     return True, f"Doctor finished with exit code {code}; see the panel console."
 
 
+_PROFILES = ("full", "read", "tempo")
+
+
+def _action_profile(form: dict[str, str]) -> tuple[bool, str]:
+    """Store the remote profile used by the next `flmcp start`."""
+    value = (form.get("value") or "").strip()
+    if value not in _PROFILES:
+        return False, "Profile must be one of: full, read, tempo."
+    from . import startup
+
+    try:
+        config = startup.load_config(None, {})
+    except startup.StartError as exc:
+        return False, f"Cannot load the stored configuration ({exc})"
+    config["profile"] = value
+    startup.save_config(None, config)
+    note = (" — it needs two approved BPM values in Settings before starting"
+            if value == "tempo" else "")
+    return True, f"Remote profile set to {value}; stored for the next flmcp start{note}."
+
+
+def _action_settings(form: dict[str, str]) -> tuple[bool, str]:
+    """Store tunnel-start configuration fields from the Settings editor.
+    Blank fields mean 'keep the stored value'; every provided value is
+    validated with the same rules the launcher applies."""
+    from . import startup
+    from .bridge_client import parse_approved_tempos
+
+    try:
+        config = startup.load_config(None, {})
+    except startup.StartError as exc:
+        return False, f"Cannot load the stored configuration ({exc})"
+    updates: list[str] = []
+    profile = (form.get("profile") or "").strip()
+    if profile:
+        if profile not in _PROFILES:
+            return False, "Profile must be one of: full, read, tempo."
+        config["profile"] = profile
+        updates.append(f"profile={profile}")
+    client = (form.get("client") or "").strip()
+    if client:
+        client_path = Path(client)
+        try:
+            startup.regular_path(client_path)
+        except (ValueError, OSError) as exc:
+            return False, f"Tunnel-client path refused: {exc}"
+        if not client_path.is_file() or client_path.suffix.casefold() != ".exe":
+            return False, "Tunnel-client path must be an existing .exe file."
+        config["client"] = client
+        updates.append("client set")
+    tunnel_id = (form.get("tunnel_id") or "").strip()
+    if tunnel_id:
+        if re.fullmatch(startup._TUNNEL_ID, tunnel_id) is None:
+            return False, "Tunnel ID must be tunnel_ followed by 32 lowercase characters."
+        config["tunnel_id"] = tunnel_id
+        updates.append("tunnel_id set")
+    tempos = (form.get("tempos") or "").strip()
+    if tempos:
+        try:
+            parse_approved_tempos(tempos)
+        except ValueError as exc:
+            return False, f"Approved tempo pair refused: {exc}"
+        config["tempos"] = tempos
+        updates.append(f"tempos={tempos}")
+    midi_port = (form.get("midi_port") or "").strip()
+    if midi_port:
+        if len(midi_port) > 256 or any(ord(ch) < 32 for ch in midi_port):
+            return False, "MIDI port name must be short and printable."
+        config["midi_port"] = midi_port
+        updates.append(f"midi_port={midi_port}")
+    if not updates:
+        return False, "No changes submitted: fill at least one field."
+    startup.save_config(None, config)
+    return True, "Stored tunnel configuration updated: " + ", ".join(updates) + "."
+
+
 _ACTIONS = {
     "tunnel-start": _action_tunnel_start,
     "tunnel-stop": _action_tunnel_stop,
     "doctor": _action_doctor,
+    "profile": _action_profile,
+    "settings": _action_settings,
 }
 
 
@@ -389,7 +485,7 @@ def _action_response(name: str, form: dict[str, str], referer: str | None) -> Re
             _placeholder_html([f"Action '{name}' requires confirm=yes in the POST form body."]),
             (("Allow", "POST"), ("X-Panel-Reason", _header_safe("confirm=yes missing"))))
     try:
-        ok, reason = _ACTIONS[name]()
+        ok, reason = _ACTIONS[name](form)
     except Exception as exc:  # noqa: BLE001 - the panel must survive any action failure
         traceback.print_exc(file=sys.stderr)
         ok, reason = False, f"Action failed: {type(exc).__name__}: {exc}"

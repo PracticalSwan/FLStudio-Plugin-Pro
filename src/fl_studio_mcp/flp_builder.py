@@ -331,6 +331,15 @@ def _encode_pattern_events(
     index = int(pat_spec["index"])
     if isinstance(pat_spec["index"], bool) or not 1 <= index <= 999:
         raise ValueError(f"Pattern index must be 1..999, got {index}")
+    # The offline writer encodes notes, not the native pattern loop length.
+    # Refuse explicit length requests rather than report a successful build
+    # whose actual loop length FL Studio determines from the content.
+    unsupported = sorted(pat_spec.keys() & {"length", "length_bars", "length_beats", "length_steps", "length_ticks"})
+    if unsupported:
+        raise ValueError(
+            f"Pattern {index} loop length fields {', '.join(unsupported)} are not encoded by the offline FLP builder; "
+            "use pattern_set_length after loading a verified disposable project"
+        )
     name = pat_spec.get("name")
     notes_in = pat_spec.get("notes") or []
     ticks_per_bar = ppq * beats_per_bar

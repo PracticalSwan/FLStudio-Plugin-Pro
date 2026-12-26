@@ -434,6 +434,8 @@ def register(tools: ToolRegistrar) -> None:
         round-trip verified `.flp` binary. Use `project_flp_arrange` when only patching clips/
         markers in an existing file. Always preview with `dry_run=True` first, then open the
         generated `.flp` in FL Studio or render offline via `project_render`.
+        Pattern note durations are supported, but explicit pattern-level loop lengths
+        are not encoded; use `pattern_set_length` after loading a verified project.
         """
         from ..flp_builder import build_flp
         return build_flp(

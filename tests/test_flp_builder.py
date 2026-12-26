@@ -14,6 +14,26 @@ from fl_studio_mcp import flp_builder, flp_parser, paths
 from fl_studio_mcp.server import build_app
 
 
+@pytest.mark.parametrize("field", ["length", "length_bars", "length_beats", "length_steps", "length_ticks"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_build_flp_rejects_unencoded_pattern_loop_length(tmp_path, field, dry_run):
+    out = tmp_path / "unsupported-loop.flp"
+    with pytest.raises(ValueError, match="pattern_set_length"):
+        flp_builder.build_flp(out, patterns=[{"index": 1, field: 2}], dry_run=dry_run)
+    assert not out.exists()
+
+
+def test_enrich_flp_refuses_pattern_loop_length_without_touching_source(tmp_path):
+    source = tmp_path / "source.flp"
+    target = tmp_path / "target.flp"
+    flp_builder.build_flp(source, dry_run=False)
+    before = source.read_bytes()
+    with pytest.raises(ValueError, match="pattern_set_length"):
+        flp_builder.build_flp(target, source_path=source, patterns=[{"index": 2, "length": 2}], dry_run=False)
+    assert not target.exists()
+    assert source.read_bytes() == before
+
+
 def test_build_fresh_flp_with_samples_notes_and_sections(tmp_path):
     out = tmp_path / "dark_trap.flp"
     preview = flp_builder.build_flp(
