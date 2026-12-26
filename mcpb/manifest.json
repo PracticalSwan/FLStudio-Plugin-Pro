@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "flmcp",
   "display_name": "fLMCP — FL Studio",
-  "version": "1.0.0+batch12.1",
+  "version": "1.0.0+batch13.1",
   "description": "Control FL Studio 2026 (tested 26.2.1): transport, mixer, piano roll, project memory, versioned FLP edits and preset grafting.",
   "long_description": "Control FL Studio from MCP clients: compose piano-roll parts, mix with checkpoints, render saved projects, and analyze loudness, stereo image and tonal balance. Install the wheel from the same checkout, run `flmcp install` to set up the controller and Piano Roll scripts, then launch `flmcp start` for the dedicated tunnel. Current platform and feature limits: docs/LIMITATIONS.md.",
   "author": {
@@ -59,7 +59,7 @@
     "toolsets": {
       "type": "string",
       "title": "Tool groups",
-      "description": "Comma-separated groups or presets to expose: compact (default: 15 tools, ~7k tokens), all (267 flat tools), core, lean, mix, transport, mixer, channels, piano_roll, ...",
+      "description": "Comma-separated groups or presets to expose: compact (default: 15 tools, ~7k tokens), all (268 flat tools), core, lean, mix, transport, mixer, channels, piano_roll, ...",
       "default": "compact",
       "required": false
     },

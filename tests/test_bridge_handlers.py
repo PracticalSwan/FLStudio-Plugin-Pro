@@ -1114,6 +1114,73 @@ def test_wave2_api_gates(monkeypatch, action, module, attribute):
     assert r["ok"] is False and r["hint"]
 
 
+def test_step_velocity_contour_writes_active_steps_and_verifies(monkeypatch):
+    ch, pat = bridge.channels, bridge.patterns
+    monkeypatch.setattr(ch, "channelCount", lambda use_global: 4)
+    monkeypatch.setattr(pat, "getPatternLength", lambda p: 16 if p == 2 else 0)
+    monkeypatch.setattr(pat, "patternNumber", lambda: 2)
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 96)
+    monkeypatch.setattr(bridge.midi, "pVelocity", 5, raising=False)
+    active = {0: True, 4: True, 8: True, 12: True}
+    monkeypatch.setattr(ch, "getGridBit", lambda i, pos: active.get(pos, False))
+    saved = {}
+
+    def put(index, pattern, step, param, value, use_global):
+        assert (index, pattern, use_global) == (1, 2, True)
+        saved[step] = value
+
+    monkeypatch.setattr(ch, "setStepParameterByIndex", put, raising=False)
+    monkeypatch.setattr(ch, "getCurrentStepParam", lambda i, s, p, g: saved.get(s, -1),
+                        raising=False)
+    velocities = [112, -1, -1, -1, 104, -1, -1, -1, 112, -1, -1, -1, 104, -1, -1, -1]
+    r = bridge._execute("channels.setStepVelocityContour",
+                        {"index": 1, "pattern": 2, "velocities": velocities})
+    assert r["verified"] is True and r["written"] == 4
+    assert saved == {0: 112, 4: 104, 8: 112, 12: 104}
+
+
+def test_step_velocity_contour_rejects_bad_values(monkeypatch):
+    ch, pat = bridge.channels, bridge.patterns
+    monkeypatch.setattr(ch, "channelCount", lambda use_global: 4)
+    monkeypatch.setattr(pat, "getPatternLength", lambda p: 16)
+    monkeypatch.setattr(pat, "patternNumber", lambda: 2)
+    for bad in ({"index": 1, "pattern": 2, "velocities": [128]},
+                {"index": 1, "pattern": 2, "velocities": ["loud"]},
+                {"index": 1, "pattern": 2, "velocities": []},
+                {"index": 1, "pattern": 2, "velocities": [-1] * 17},
+                {"index": 1, "pattern": 2, "velocities": [0.9]},
+                {"index": 1, "pattern": 2}):
+        with pytest.raises(bridge._RejectedBeforeDispatch):
+            bridge._execute("channels.setStepVelocityContour", bad)
+
+
+def test_step_velocity_contour_readback_mismatch_is_unknown(monkeypatch):
+    ch, pat = bridge.channels, bridge.patterns
+    monkeypatch.setattr(ch, "channelCount", lambda use_global: 4)
+    monkeypatch.setattr(pat, "getPatternLength", lambda p: 16 if p == 2 else 0)
+    monkeypatch.setattr(pat, "patternNumber", lambda: 2)
+    monkeypatch.setattr(bridge.general, "getRecPPQ", lambda: 96)
+    monkeypatch.setattr(bridge.midi, "pVelocity", 5, raising=False)
+    monkeypatch.setattr(ch, "getGridBit", lambda i, pos: pos in (0, 4))
+    monkeypatch.setattr(ch, "setStepParameterByIndex", lambda *a: None, raising=False)
+    monkeypatch.setattr(ch, "getCurrentStepParam", lambda i, s, p, g: -1, raising=False)
+    r = bridge._execute("channels.setStepVelocityContour",
+                        {"index": 1, "pattern": 2, "velocities": [112, -1, -1, -1, 104]})
+    assert r["ok"] is False and r["status"] == "unknown"
+    assert r["requested"] == [112, -1, -1, -1, 104]
+
+
+def test_step_velocity_contour_needs_the_native_step_param_apis(monkeypatch):
+    ch, pat = bridge.channels, bridge.patterns
+    monkeypatch.delattr(ch, "setStepParameterByIndex", raising=False)
+    monkeypatch.setattr(ch, "channelCount", lambda use_global: 4)
+    monkeypatch.setattr(pat, "getPatternLength", lambda p: 16)
+    monkeypatch.setattr(pat, "patternNumber", lambda: 2)
+    r = bridge._execute("channels.setStepVelocityContour",
+                        {"index": 1, "pattern": 2, "velocities": [100]})
+    assert r["ok"] is False and r["hint"]
+
+
 def test_step_graph_and_fill_use_global_channel_and_selected_pattern(monkeypatch):
     ch, pat = bridge.channels, bridge.patterns
     monkeypatch.setattr(ch, "channelCount", lambda use_global: 4 if use_global else 0)

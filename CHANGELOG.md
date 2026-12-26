@@ -5,6 +5,22 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Post-qualification corrective round (2026-12-27, build `1.0.0+batch13.1`): the live ChatGPT session exposed
+  that `project_save` cannot resolve a project opened from FL's command line — such projects (double-click
+  included) never enter FL's recent-files list, so after edits drifted the fingerprint the resolver only saw
+  a stale prior-session entry and refused. Save resolution now also consults FL's process command line
+  (`fl_windows.fl_command_line_projects`): the launch-argument `.flp` joins the candidate pool, must exist,
+  and in the extension-less-title branch must still content-match the live fingerprint; post-save
+  verification resolves with the same launch arguments. Fail-closed semantics unchanged (exactly-one-match
+  or refuse; 17 new resolver/reader tests prove the argv witness and the old verdicts). Second finding: the
+  drum emitters wrote flat velocity, so every groove machine-gunned — the authored house pack velocity
+  contour (kick 104 with 112 bar downbeats, clap 108/100, closed hats 84 on 0/8 else 62, open hats 66) now
+  ships in `gen_emit_drum_pattern_step_seq` (default on, `velocity_contour=False` keeps flat) through a new
+  native bridge action `channels.setStepVelocityContour` that writes a whole contour in one pass with
+  per-step readback; exposed as `channel_set_step_velocity_contour` — flat catalog 268 (was 267), compact
+  stays 15. Both fixes live-qualified on the b15 fixture drill: in-place save via argv resolution and via
+  the recent-list path (both `saved`/`verified`/flag 0), contour spot-checks read back 112/104/62/66 on the
+  real grid.
 - Closing audit round (2026-12-27): five read-only auditors swept the full-profile, panel-GUI and
   `fl_skill_read` surface. The panel settings editor now loads the stored config tolerantly and
   validates the merged result with the launcher's rules (the GUI can repair a configuration the

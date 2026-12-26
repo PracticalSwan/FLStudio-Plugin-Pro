@@ -356,6 +356,33 @@ def register(tools: ToolRegistrar) -> None:
         """
         return get_client().call("channels.setStepParam", index=index, step=step, param=param, value=value)
 
+    @tools.write("Set Step Velocity Contour", destructive=True, idempotent=True)
+    def channel_set_step_velocity_contour(
+        index: Annotated[
+            int,
+            Field(strict=True, ge=0, description="0-based global Channel Rack index."),
+        ],
+        velocities: Annotated[
+            list[int],
+            Field(description="Velocity per 16th-note step in the target pattern, aligned from step 0: 0..127 sets that active step's velocity, -1 leaves the step untouched."),
+        ],
+        pattern: Annotated[
+            int | None,
+            Field(description="Optional 1-based pattern index to write into; omit/None for the currently selected pattern."),
+        ] = None,
+    ) -> dict[str, Any]:
+        """Write a whole velocity contour across one channel's sequencer steps in a single verified pass.
+
+        Only active steps are written and every write is read back before the receipt returns,
+        so a groove's accents cost one call instead of one per step (use
+        `channel_set_step_param` for a single step or a hat `repeat` roll). Use after
+        `channel_set_step_sequence` / `gen_emit_drum_pattern_step_seq`; `gen_emit_drum_pattern_step_seq`
+        already applies the style pack's contour when it defines one. Raises on
+        out-of-pattern steps or readback mismatch.
+        """
+        return get_client().call("channels.setStepVelocityContour", index=index,
+                                 velocities=velocities, pattern=pattern)
+
     @tools.write("Fill Sequencer Steps", destructive=True, idempotent=True)
     def channel_fill_steps(
         index: Annotated[

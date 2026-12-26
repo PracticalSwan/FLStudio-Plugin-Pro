@@ -306,6 +306,7 @@ def resolve_live_project_path(
     expected_save_ts: float | None = None,
     max_mtime_skew_sec: float = 15.0,
     live_fingerprint: dict[str, Any] | None = None,
+    launch_args: list[Path] | None = None,
 ) -> dict[str, Any]:
     """The saved `.flp` behind FL's window, only when every signal agrees.
 
@@ -318,6 +319,14 @@ def resolve_live_project_path(
     `error="unsaved_project"` for other unresolved saved-file signals and
     `error="ambiguous_project"` (with `candidates`) when several files still do: this
     never guesses between same-named projects.
+
+    `launch_args` are the `.flp` files FL's process was launched with (read from the
+    command line by `fl_windows.fl_command_line_projects`). A command-line-opened
+    project never enters FL's recent list (observed live 2026-12-27: HKCU kept only a
+    stale prior-session entry), so the argv file is the one trusted witness for that
+    whole launch style - double-click included. It still has to exist on disk, and in
+    the extension-less-title branch it still has to content-match the live fingerprint
+    exactly; nothing else about the guards changes.
     """
     name = parse_fl_window_title(window_title)
     if name is None and _extensionless_title_name(window_title):
@@ -337,25 +346,44 @@ def resolve_live_project_path(
         # writing a file).
         entries = ([(Path(p), frozenset()) for p in recent_paths]
                    if recent_paths is not None else _recent_mru_entries())
-        if not entries:
+        # Candidate pool: bounded recent-file entries plus the files FL's process
+        # was launched with. MRU provenance wins when both hold the same file,
+        # so `from_argv` is only recorded for launch-only candidates.
+        pool: dict[str, tuple[Path, bool]] = {}
+        for candidate_path, _ranks in entries[:12]:
+            try:
+                pool.setdefault(str(candidate_path.expanduser().resolve()).casefold(),
+                                (candidate_path, False))
+            except (OSError, ValueError):
+                continue
+        for candidate_path in launch_args or []:
+            try:
+                resolved_l = Path(candidate_path).expanduser().resolve()
+            except (OSError, ValueError):
+                continue
+            key_l = str(resolved_l).casefold() if _case_insensitive_fs() else str(resolved_l)
+            pool.setdefault(key_l, (resolved_l, True))
+        if not pool:
             return _unsaved("no_saved_project_in_window_title", window_title=window_title)
         if not live_fingerprint:
             # Without the live fingerprint there is no safe way to know WHICH
             # file the extension-less title refers to - MRU rank-0 proved wrong
             # live (a command-line-opened file never enters the MRU). Refuse.
             return _unsaved("no_saved_project_in_window_title", window_title=window_title,
-                            candidate=str(entries[0][0]),
+                            candidate=str(next(iter(pool.values()))[0]),
                             hint="this FL build does not name the file in the title and the "
                                  "live project fingerprint was unavailable; use File > Save as")
-        # Content-exact resolution: parse the bounded MRU candidate set and
-        # keep files whose parsed identity matches the LIVE project. When FL
-        # opened the file from the command line it never entered the MRU
-        # (observed live: rank-0 was a different, older project), so the match
-        # count must be exactly one or we refuse rather than guess.
+        # Content-exact resolution: parse the bounded candidate set (recent-file
+        # entries plus launch arguments) and keep files whose parsed identity
+        # matches the LIVE project. When FL opened the file from the command line
+        # it never entered the MRU (observed live: rank-0 was a different, older
+        # project), so the match count must be exactly one or we refuse rather
+        # than guess.
         from . import flp_parser  # lazy: keeps this module import-light
 
         matches: list[Path] = []
-        for candidate_path, _ranks in entries[:12]:
+        argv_resolved: set[str] = set()
+        for _key, (candidate_path, from_argv) in pool.items():
             try:
                 resolved_c = candidate_path.expanduser().resolve()
                 if not resolved_c.is_file():
@@ -376,22 +404,27 @@ def resolve_live_project_path(
             wanted = {k: live_fingerprint.get(k) for k in candidate_fp}
             if wanted == candidate_fp:
                 matches.append(resolved_c)
+                if from_argv:
+                    argv_resolved.add(str(resolved_c).casefold())
         if len(matches) == 1:
+            resolved = matches[0]
+            argv_only = str(resolved).casefold() in argv_resolved
             return {
                 "ok": True,
-                "path": str(matches[0]),
-                "resolved_via": "mru_content_match",
+                "path": str(resolved),
+                "resolved_via": "launch_argv_content_match" if argv_only else "mru_content_match",
                 "window_title": window_title,
                 "note": "title does not name the file on this FL build; resolved by "
                         "matching the live project fingerprint against the recent-file "
-                        "candidates - the change-flag, receipt and sha-change guards "
+                        "candidates" + (" and the file FL was launched with" if argv_only else "")
+                        + " - the change-flag, receipt and sha-change guards "
                         "of the typed save still apply",
             }
         if not matches:
             return _unsaved("recent_project_missing_on_disk", window_title=window_title,
-                            candidate=str(entries[0][0]),
-                            hint="no recent-file candidate matches the live project "
-                                 "fingerprint; save once in FL Studio (Ctrl+S) so the "
+                            candidate=str(next(iter(pool.values()))[0]),
+                            hint="no recent-file or launch-argument candidate matches the live "
+                                 "project fingerprint; save once in FL Studio (Ctrl+S) so the "
                                  "file lands in FL's recent list, or use File > Save as")
         return {
             "ok": False,
@@ -417,6 +450,57 @@ def resolve_live_project_path(
         cand_name = PureWindowsPath(str(candidate)).name if sys.platform == "win32" else candidate.name
         if _same_name(cand_name, name):
             matches.append((i, candidate, ranks))
+    # A project opened from FL's command line (double-click included) never
+    # enters the recent list (observed live 2026-12-27), so the launch argument
+    # is the one trusted witness for that launch style. It wins over same-named
+    # recent entries: the OS launch record identifies the live document, while a
+    # same-named recent file only shares its name.
+    launch_named: list[tuple[Path, float]] = []
+    seen_launch: set[str] = set()
+    for candidate_path in launch_args or []:
+        try:
+            resolved_l = Path(candidate_path).expanduser().resolve()
+            stat_l = resolved_l.stat()
+            if not resolved_l.is_file():
+                continue
+        except (OSError, ValueError):
+            continue
+        launch_name = PureWindowsPath(str(resolved_l)).name if sys.platform == "win32" else resolved_l.name
+        if not _same_name(launch_name, name):
+            continue
+        key_l = str(resolved_l).casefold() if _case_insensitive_fs() else str(resolved_l)
+        if key_l not in seen_launch:
+            seen_launch.add(key_l)
+            launch_named.append((resolved_l, stat_l.st_mtime))
+    if len(launch_named) > 1:
+        return {
+            "ok": False,
+            "error": "ambiguous_project",
+            "project_name": name,
+            "window_title": window_title,
+            "candidates": [str(p) for p, _mtime in launch_named],
+            "hint": AMBIGUOUS_HINT,
+        }
+    if launch_named:
+        path_l, mtime_l = launch_named[0]
+        if expected_save_ts is not None:
+            want = float(expected_save_ts)
+            if abs(mtime_l - want) > max_mtime_skew_sec:
+                return _unsaved("mtime_skew", project_name=name, candidate=str(path_l),
+                                mtime=mtime_l, expected_save_ts=want,
+                                skew_sec=round(abs(mtime_l - want), 3))
+        return {
+            "ok": True,
+            "path": str(path_l),
+            "project_name": name,
+            "window_title": window_title,
+            "mru_rank": None,
+            "mtime": mtime_l,
+            "resolved_via": "launch_argv_name_match",
+            "note": "the project is not in FL's recent list; resolved from the file FL "
+                    "was launched with - the change-flag, receipt and sha-change guards "
+                    "of the typed save still apply",
+        }
     if not matches:
         return _unsaved("not_in_recent_projects", window_title=window_title, project_name=name)
     title_rank = _title_fl_rank(window_title)

@@ -88,7 +88,7 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   derivations; the sample rate is not stored in the FLP format the builder
   handles, so a render's rate cannot be pinned from the file alone.
   [Image-Line command-line export reference](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/fformats_save_export.htm#commandline_export).
-- `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Use File > Save as in FL Studio to select a new destination. The MIDI `FPT_SaveNew` command creates a new version beside the project, so the bridge rejects Save As before dispatch. [Batch 02 status](BATCH02.md) · [FL Studio File menu](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_file.htm)
+- `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Use File > Save as in FL Studio to select a new destination. The MIDI `FPT_SaveNew` command creates a new version beside the project, so the bridge rejects Save As before dispatch. Projects opened from FL's command line (double-click included) never enter FL's recent-files list (observed live 2026-12-27), so resolution additionally reads FL's process command line and requires the launch-argument file to exist — and, for titles that do not name the file, to content-match the live fingerprint — before saving in place. [Batch 02 status](BATCH02.md) · [FL Studio File menu](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_file.htm)
 - ✅ `project_undo` / `project_redo` via `general.undoUp/Down`.
 - ⚠️ `project_undo_history` — returns `count / position / last / hint`
   (per-index entry names are not exposed by FL).

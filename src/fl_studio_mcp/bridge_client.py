@@ -858,13 +858,18 @@ class BridgeClient:
             identity = record["identity"]
             if heartbeat["identity"] != identity or heartbeat["project_state"] != "ready":
                 raise RPCError("project.save", "Controller/project changed during Save")
+            # Same resolution basis as the dispatch: a project opened from FL's
+            # command line never enters FL's recent list (observed live
+            # 2026-12-27), so post-save verification needs the same launch
+            # arguments the dispatch resolved with. Read once; both passes reuse it.
+            launch_args = fl_windows.fl_command_line_projects(heartbeat["pid"])
             def verify_path():
                 title = fl_windows.fl_main_window_title(expected_pid=heartbeat["pid"])
-                # Same resolution basis as the dispatch: an extension-less
-                # title stays resolvable after the save only with the live
-                # fingerprint (live P1, audit round 2, 2026-12-23).
+                # An extension-less title stays resolvable after the save only
+                # with the live fingerprint (live P1, audit round 2, 2026-12-23).
                 current = (flp_transaction.resolve_live_project_path(
-                    window_title=title, live_fingerprint=live_fingerprint)
+                    window_title=title, live_fingerprint=live_fingerprint,
+                    launch_args=launch_args)
                     if title else {})
                 if current.get("ok") is not True or Path(current["path"]) != path:
                     raise RPCError("project.save", "Saved destination is no longer verified")

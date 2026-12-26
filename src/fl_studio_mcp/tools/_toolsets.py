@@ -53,7 +53,7 @@ PRESETS = {
     "compact": (f"{_COMPACT_TOOLS - len(DISCOVERY_TOOLS)} domain router tools + "
                 f"{len(DISCOVERY_TOOLS)} discovery tools = {_COMPACT_TOOLS} tools "
                 "(~7k tokens, 90% smaller; default)"),
-    "all": "Every supported flat tool group (267 individual typed tools)",
+    "all": "Every supported flat tool group (268 individual typed tools)",
     "unsupported": "Opt in to legacy placeholders for actions the public API cannot perform",
     "mix": "Playback, mixer and plugin controls, live listening, checkpoints and reference mastering",
     "core": "Bridge tools, transport and essential project operations",

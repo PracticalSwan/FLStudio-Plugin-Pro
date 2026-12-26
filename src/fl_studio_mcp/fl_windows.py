@@ -13,6 +13,7 @@ Everything here is best effort and returns empty results on unsupported platform
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -774,6 +775,96 @@ def fl_main_window_title(expected_pid: int | None = None) -> str | None:
     except Exception:
         log.debug("could not read FL's main window title", exc_info=True)
     return None
+
+
+# A bare launch flag ("/x", "-nostartup"): starts with - or / and carries no
+# path separator, so it cannot be the drive-rooted .flp argument we look for.
+_FLAG_TOKEN_RE = re.compile(r"^[-/][^\s\\/]*$")
+
+
+def flp_args_from_commandline(command_line: str) -> list[str]:
+    """Split a raw process command line into argv tokens, or [] when empty.
+
+    Windows parses with `CommandLineToArgvW` (the exact quoting rules Windows
+    used to launch the process); other platforms approximate with shlex."""
+    text = (command_line or "").strip()
+    if not text:
+        return []
+    if sys.platform == "win32":
+        import ctypes
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        # Explicit 64-bit pointer types: the default c_int restype truncates the
+        # returned argv array pointer, and reading through it segfaults.
+        shell32.CommandLineToArgvW.restype = ctypes.POINTER(ctypes.c_wchar_p)
+        shell32.CommandLineToArgvW.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        count = ctypes.c_int()
+        argv_ptr = shell32.CommandLineToArgvW(text, ctypes.byref(count))
+        if not argv_ptr or count.value <= 0:
+            return []
+        try:
+            return [argv_ptr[i] for i in range(count.value)]
+        finally:
+            kernel32.LocalFree(argv_ptr)
+    import shlex
+
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return []
+
+
+def fl_command_line_projects(pid: int) -> list[Path]:
+    """`.flp` paths FL was launched with (double-click / argv), or [] when unknown.
+
+    FL never publishes a command-line-opened project in its recent-files list
+    (observed live 2026-12-27: HKCU kept only a stale prior-session entry while
+    the project was loaded via argv), so `project_save` consults the launch
+    arguments as one more trusted identity signal. Best effort: never raises,
+    returns [] whenever the command line cannot be read or names no existing
+    `.flp` file."""
+    if type(pid) is not int or pid <= 0:
+        return []
+    if sys.platform == "win32":
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                capture_output=True, text=True, timeout=4.0)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return []
+        argv = flp_args_from_commandline(
+            (res.stdout or "").strip() if res.returncode == 0 else "")
+    elif sys.platform == "darwin":
+        try:
+            res = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                                 capture_output=True, text=True, timeout=2.0)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return []
+        argv = flp_args_from_commandline((res.stdout or "").strip())
+    else:
+        return []
+    projects: list[Path] = []
+    seen: set[str] = set()
+    for token in argv[1:]:  # argv[0] is FL itself
+        if _FLAG_TOKEN_RE.match(token) and not token.casefold().endswith(".flp"):
+            continue  # a launch flag, not a path
+        if not token.casefold().endswith(".flp"):
+            continue
+        try:
+            resolved = Path(token).expanduser().resolve()
+            if not resolved.is_file():
+                continue
+        except (OSError, ValueError):
+            continue
+        key = str(resolved).casefold()
+        if key not in seen:
+            seen.add(key)
+            projects.append(resolved)
+    return projects
 
 
 def _fl_file_dialogs(user32) -> list[int]:

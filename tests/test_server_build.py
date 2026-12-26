@@ -25,7 +25,7 @@ def default_toolsets(monkeypatch):
 def test_build_app():
     app = build_app()
     tools = run(app.list_tools)
-    assert len(tools) == 267
+    assert len(tools) == 268
     names = {t.name for t in tools}
     from fl_studio_mcp.tools._toolsets import UNSUPPORTED
     assert names.isdisjoint(UNSUPPORTED)
@@ -92,7 +92,7 @@ def test_mcp_discovery_and_pure_tool():
             assert client.server_info.website_url == "https://github.com/geezoria/FLStudioMCP"
 
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            assert len(tools) == 267
+            assert len(tools) == 268
             assert (tools["fl_session_console"].meta or {}).get("ui") == {
                 "resourceUri": "ui://flmcp/session-console"
             }
@@ -207,7 +207,7 @@ def test_mcp_prompts_list_and_render():
                          "project_memory_get", "project_memory_update"},
          {"channel_all", "gen_emit_bassline", "project_new"}),
         ("unsupported", "", 13, {"project_new", "plugin_set_preset"}, {"project_render"}),
-        ("all,unsupported", "", 276, {"project_new", "project_render"}, set()),
+        ("all,unsupported", "", 277, {"project_new", "project_render"}, set()),
         ("core", "", 49, {"transport_tap_tempo", "transport_step_edit", "project_undo", "project_save", "project_audit_flp", "project_diff_flp",
                           "project_memory_get", "project_memory_update", "project_tx_begin", "project_tx_queue",
                           "project_tx_preview", "project_tx_commit", "project_tx_abort", "project_versions",
@@ -217,7 +217,7 @@ def test_mcp_prompts_list_and_render():
          {"fl_bridge_info", "channel_all", "transport_play"}),
         ("core, patterns", "project_save, pattern_list", 63, {"pattern_create", "transport_play"},
          {"project_save", "pattern_list"}),
-        ("all", "fl_ping, gen_chord_notes", 265, {"channel_all"}, {"fl_ping", "gen_chord_notes"}),
+        ("all", "fl_ping, gen_chord_notes", 266, {"channel_all"}, {"fl_ping", "gen_chord_notes"}),
     ],
 )
 def test_toolset_selection(monkeypatch, selection, disabled, count, present, absent):
@@ -392,7 +392,7 @@ def test_tool_schema_and_description_quality(monkeypatch):
     async def exercise():
         async with Client(build_app()) as client:
             tools = (await client.list_tools()).tools
-            assert len(tools) == 276
+            assert len(tools) == 277
             for tool in tools:
                 doc = tool.description or ""
                 assert len(doc) >= 120, f"{tool.name} description too short ({len(doc)} chars)"

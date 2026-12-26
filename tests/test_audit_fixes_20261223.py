@@ -364,7 +364,7 @@ def test_server_instructions_derive_from_registry(monkeypatch):
     text = build_app()._lowlevel_server.instructions
     assert "fl_samples" in text
     assert "15 tools" in text and "11 domain routers" in text
-    assert "267 capabilities" in text
+    assert "268 capabilities" in text
     assert "14 tools" not in text and "255 capabilities" not in text
 
 
@@ -382,7 +382,7 @@ def test_fl_list_toolsets_strings_derive_from_registry(monkeypatch):
 
     listing = run(exercise)
     assert "11 domain router tools + 4 discovery tools = 15 tools" in listing["presets"]["compact"]
-    assert "267 individual typed tools" in listing["presets"]["all"]
+    assert "268 individual typed tools" in listing["presets"]["all"]
     assert "11 domain routers + 4 discovery tools = 15 tools" in listing["configuration"]
 
 

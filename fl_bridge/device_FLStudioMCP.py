@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch12.1"
+BRIDGE_VERSION = "1.0.0+batch13.1"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -491,7 +491,8 @@ def _mutation_input_error(action, p):
                 return "Expected an explicit integer target index"
     if action in ("channels.getStepParams", "channels.setStepParam", "channels.fillEachNSteps",
                   "channels.getGridBit", "channels.setGridBit", "channels.getStepSequence",
-                  "channels.setStepSequence", "channels.clearStepSequence", "channels.quickQuantize"):
+                  "channels.setStepSequence", "channels.clearStepSequence", "channels.quickQuantize",
+                  "channels.setStepVelocityContour"):
         if type(p.get("index")) is not int or not 0 <= p["index"] <= 2**31 - 1:
             return "Expected a nonnegative integer channel index"
         allowed = {
@@ -504,6 +505,7 @@ def _mutation_input_error(action, p):
             "channels.setStepSequence": {"index", "pattern", "steps"},
             "channels.clearStepSequence": {"index", "pattern"},
             "channels.quickQuantize": {"index"},
+            "channels.setStepVelocityContour": {"index", "pattern", "velocities"},
         }
         if set(p) - allowed[action]:
             return "Unexpected step operation argument"
@@ -524,6 +526,11 @@ def _mutation_input_error(action, p):
             if (not isinstance(steps, list) or not 1 <= len(steps) <= 512
                     or any(type(v) is not int or v not in (0, 1) for v in steps)):
                 return "Expected 1..512 binary integer step values"
+        if action == "channels.setStepVelocityContour":
+            velocities = p.get("velocities")
+            if (not isinstance(velocities, list) or not 1 <= len(velocities) <= 512
+                    or any(type(v) is not int or not -1 <= v <= 127 for v in velocities)):
+                return "Expected 1..512 velocity values, each -1 (skip) or 0..127"
         if action == "channels.setStepParam":
             limits = {"pitch": 127, "velocity": 127, "release": 127, "pan": 127,
                       "mod_x": 127, "mod_y": 127, "fine_pitch": 240, "repeat": 14,
@@ -1593,6 +1600,40 @@ def h_channels_set_step_sequence(p):
 
 def h_channels_clear_step_sequence(p):
     return _write_grid(p, clear=True)
+
+
+def h_channels_set_step_velocity_contour(p):
+    """Write a whole per-step velocity contour in one native pass.
+
+    `velocities` aligns with the pattern's step positions: 0..127 sets that
+    step's velocity, -1 leaves it untouched, and only active steps are ever
+    written. Every write is read back before the single receipt returns, so a
+    whole groove's accents cost one bridge exchange instead of one per step."""
+    if not hasattr(channels, "setStepParameterByIndex") or not hasattr(channels, "getCurrentStepParam"):
+        return _unsupported("Writing step velocity contours", "channels.setStepParameterByIndex")
+    idx, pattern, length = _step_target(p)
+    velocities = p.get("velocities")
+    if (not isinstance(velocities, list) or not 1 <= len(velocities) <= length
+            or any(type(v) is not int or not -1 <= v <= 127 for v in velocities)):
+        raise _RejectedBeforeDispatch("Expected velocity values -1 (skip) or 0..127 per step")
+    param = getattr(midi, _STEP_PARAMS["velocity"])
+    observed: list[int] = []
+    prev = _enter_pattern(pattern)
+    try:
+        for pos, value in enumerate(velocities):
+            if value < 0 or not channels.getGridBit(idx, pos):
+                observed.append(-1)
+                continue
+            channels.setStepParameterByIndex(idx, pattern, pos, param, value, True)
+            observed.append(channels.getCurrentStepParam(idx, pos, param, True))
+    finally:
+        _restore_pattern(prev)
+    if observed != velocities or patterns.patternNumber() != pattern:
+        return {"ok": False, "status": "unknown", "error": "Step velocity contour readback mismatch",
+                "requested": velocities, "observed": observed}
+    return {"index": idx, "pattern": pattern,
+            "written": sum(1 for v in observed if v >= 0),
+            "velocities": observed, "verified": True}
 
 
 def h_channels_quick_quantize(p):
@@ -3850,6 +3891,7 @@ _HANDLERS = {
     "channels.getStepSequence": h_channels_get_step_sequence,
     "channels.setStepSequence": h_channels_set_step_sequence,
     "channels.clearStepSequence": h_channels_clear_step_sequence,
+    "channels.setStepVelocityContour": h_channels_set_step_velocity_contour,
     "channels.quickQuantize": h_channels_quick_quantize,
     # mixer
     "mixer.count": h_mixer_count,

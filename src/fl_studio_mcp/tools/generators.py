@@ -179,6 +179,27 @@ DRUM_PATTERNS: dict[str, dict[int, list[int]]] = {
 }
 
 
+# Authored per-step velocity contours from the drum-programming skill pack
+# (skills/drum-programming-genre/references/*.md), keyed by style. Each rule
+# maps (voice name, absolute step) -> MIDI velocity 0..127; the step-sequencer
+# emitter applies them in one native pass after writing the grids, so grooves
+# never machine-gun at a single flat velocity.
+def _house_step_velocity(voice: str, abs_step: int) -> int:
+    step = abs_step % 16
+    if voice == "kick":
+        return 112 if step == 0 else 104
+    if voice in ("clap", "snare"):
+        return 108 if step == 4 else (100 if step == 12 else 96)
+    if voice == "ophat":
+        return 66
+    if voice == "clhat":
+        return 84 if step in (0, 8) else 62
+    return 96
+
+
+_PACK_VELOCITY_CONTOURS: dict[str, Any] = {"house": _house_step_velocity}
+
+
 # ---------- registration -----------------------------------------------------
 
 def register(tools: ToolRegistrar) -> None:
@@ -522,14 +543,20 @@ def register(tools: ToolRegistrar) -> None:
             int | None,
             Field(description="Optional 1-based pattern index to write into; omit/None to write into the currently selected pattern."),
         ] = None,
+        velocity_contour: Annotated[
+            bool,
+            Field(description="Apply the style pack's authored velocity contour in the same pass (house: kick 104 with 112 bar downbeats, clap 108/100, closed hats 84 on steps 0/8 else 62, open hats 66). Ignored for styles without an authored contour; disable to keep flat velocity."),
+        ] = True,
     ) -> dict[str, Any]:
         """Write a 16-step genre drum groove into FL Studio's Channel Rack step sequencer across multiple drum channels.
 
         Preferred drum writer whenever the MIDI bridge is online and each drum voice has
-        its own Channel Rack sampler (e.g. 808 Kick, Clap, HiHat, Snare); follow up with
-        `channel_set_step_param` to add hi-hat rolls (`repeat`) or velocity accents. Use
-        `gen_emit_drum_pattern_notes` instead for single-channel Piano Roll drum kits (FPC)
-        or offline bridge fallback, and `gen_emit_dnb_groove` for 2-bar DnB breakbeats.
+        its own Channel Rack sampler (e.g. 808 Kick, Clap, HiHat, Snare); the style pack's
+        authored velocity contour (downbeat accents, ghost levels) applies automatically
+        when it defines one, and `channel_set_step_param` stays available for hi-hat
+        rolls (`repeat`) or single-step tweaks. Use `gen_emit_drum_pattern_notes` instead
+        for single-channel Piano Roll drum kits (FPC) or offline bridge fallback, and
+        `gen_emit_dnb_groove` for 2-bar DnB breakbeats.
         """
         if style not in DRUM_PATTERNS:
             raise ValueError(f"unknown drum style: {style}; see gen_list_drum_patterns")
@@ -538,6 +565,8 @@ def register(tools: ToolRegistrar) -> None:
         try:
             bridge = get_client()
             placed = 0
+            contour: dict[str, Any] = {}
+            contour_fn = _PACK_VELOCITY_CONTOURS.get(style) if velocity_contour else None
             for drum_name, channel in channel_map.items():
                 dk = drum_name.lower()
                 if dk not in sym:
@@ -548,7 +577,24 @@ def register(tools: ToolRegistrar) -> None:
                 seq = hits * max(1, repeats)
                 bridge.call("channels.setStepSequence", index=channel, steps=seq, pattern=pattern)
                 placed += sum(seq)
-            return {"placed_hits": placed, "style": style, "repeats": repeats, "via": "midi_bridge"}
+                if contour_fn is not None:
+                    # -1 on inactive steps: the native pass only touches active
+                    # steps and its readback compares against this exact list.
+                    velocities = [contour_fn(dk, pos) if bit else -1
+                                  for pos, bit in enumerate(seq)]
+                    try:
+                        applied = bridge.call("channels.setStepVelocityContour", index=channel,
+                                              velocities=velocities, pattern=pattern)
+                        contour[dk] = {"applied": True, "written": applied.get("written", 0)}
+                    except RPCError as exc:
+                        # The grids are already written and verified; the contour is a
+                        # refinement, so report it honestly instead of failing the write.
+                        contour[dk] = {"applied": False, "error": str(exc)}
+            result: dict[str, Any] = {"placed_hits": placed, "style": style,
+                                      "repeats": repeats, "via": "midi_bridge"}
+            if contour_fn is not None:
+                result["velocity_contour"] = contour
+            return result
         except RPCError as e:
             return {"ok": False, "error": str(e),
                     "hint": "MIDI bridge unavailable. Use gen_emit_drum_pattern_notes instead "

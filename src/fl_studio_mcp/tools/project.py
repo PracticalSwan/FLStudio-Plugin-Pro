@@ -541,7 +541,13 @@ def register(tools: ToolRegistrar) -> None:
             except Exception as exc:  # noqa: BLE001 - refuse rather than guess the file
                 return {"ok": False, "status": "unverified", "error": "Cannot read the live project fingerprint",
                         "detail": f"{type(exc).__name__}: {exc}"}
-        target = flp_transaction.resolve_live_project_path(window_title=title, live_fingerprint=live_fp)
+        # A project opened from FL's command line (double-click included) never
+        # enters FL's recent list (observed live 2026-12-27), so the launch
+        # arguments are passed to the resolver as one more trusted identity
+        # signal; the helper is best effort and returns [] on any failure.
+        launch_args = fl_windows.fl_command_line_projects(pid) if type(pid) is int and pid > 0 else []
+        target = flp_transaction.resolve_live_project_path(
+            window_title=title, live_fingerprint=live_fp, launch_args=launch_args)
         if target.get("ok") is not True:
             return {"ok": False, "status": "unverified", "error": "Cannot establish saved project path",
                     "hint": "Use FL Studio Save As for untitled or ambiguous projects.", "target": target}
@@ -580,7 +586,7 @@ def register(tools: ToolRegistrar) -> None:
                 if not title:
                     break
                 current = flp_transaction.resolve_live_project_path(
-                    window_title=title, live_fingerprint=live_fp)
+                    window_title=title, live_fingerprint=live_fp, launch_args=launch_args)
                 if current.get("ok") is not True or Path(current["path"]) != path:
                     break
                 flag = client.call("project.changedFlag")
