@@ -203,14 +203,17 @@ def _instructions_text(counts: dict[str, int]) -> str:
 
 def build_app(*, http: bool = False) -> MCPServer:
     profile = os.environ.get("FLMCP_REMOTE_PROFILE", "")
-    if profile:
+    if profile and profile != "full":
         from .remote_profile import build_remote_app
 
-        # Streamable HTTP may serve the restricted profile only with HTTP-layer
+        # Streamable HTTP may serve the restricted profiles only with HTTP-layer
         # authentication (OAuth, or the loopback static token configured by main);
         # stdio keeps the bare surface the dedicated tunnel client launches.
         return build_remote_app(profile, http=http,
                                 static_token=_HTTP_BEARER_TOKEN if http else None)
+    # profile == "full" (operator decision 2026-12-26): fall through and serve
+    # the complete local surface, with whatever authentication this transport
+    # enforces; the fail-closed receipt model is transport-independent.
     fl_state_lock = Lock()
     journal = _make_journal()
     # Filled after the MCPServer is constructed so the middleware can consult the
@@ -411,13 +414,13 @@ def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> No
     oauth_configured = bool(_oauth_kwargs())
     if http:
         if not loopback and not os.environ.get("FLMCP_REMOTE_PROFILE"):
-            # The full local surface (all toolsets, journals, session console)
-            # is a local-only surface by design; whatever authenticates it,
-            # a non-loopback bind must select a restricted remote profile.
+            # Without a profile, a non-loopback bind would expose the full
+            # local surface unscoped; remote exposure must opt in explicitly
+            # to full (authenticated) or a restricted profile.
             raise SystemExit(
                 "Refusing to serve the full local tool surface on a non-loopback "
-                "address. Non-loopback exposure serves the restricted remote "
-                "profiles only: set FLMCP_REMOTE_PROFILE=read or =tempo.")
+                "address without a remote profile. Set FLMCP_REMOTE_PROFILE=full "
+                "(authenticated full surface), =read or =tempo (restricted).")
         if not oauth_configured and not token:
             raise SystemExit(
                 "Refusing to start HTTP transport without authentication: set "
@@ -442,6 +445,10 @@ def main(*, http: bool = False, host: str = "127.0.0.1", port: int = 8420) -> No
     # The restricted remote profile (FLMCP_REMOTE_PROFILE) is served over HTTP
     # only through this authenticated path; it never starts unauthenticated
     # because build_remote_app refuses an HTTP surface without OAuth or a token.
+    if os.environ.get("FLMCP_REMOTE_PROFILE") == "full":
+        # Full remote access serves everything, routers included, unless the
+        # operator pinned an explicit toolset selection.
+        os.environ.setdefault("FLMCP_TOOLSETS", "all,compact,unsupported")
     app = build_app(http=http)
     if sys.platform == "darwin":
         from .bridge_client import get_client

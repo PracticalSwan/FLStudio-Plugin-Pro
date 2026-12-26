@@ -281,8 +281,23 @@ def build_remote_app(profile: str, *, http: bool = False,
 
 
 def main() -> None:
-    """Dedicated tunnel entrypoint; never fall back to the full local server."""
-    build_remote_app(os.environ.get("FLMCP_REMOTE_PROFILE", "read")).run()
+    """Dedicated tunnel entrypoint.
+
+    ``full`` (the operator default since 2026-12-26) serves the complete local
+    surface over the tunnel client's stdio — same tools, same fail-closed
+    receipts, no remote-policy exclusions. ``read``/``tempo`` keep serving the
+    reduced restricted apps for operators who prefer them."""
+    profile = os.environ.get("FLMCP_REMOTE_PROFILE", "full")
+    if profile == "full":
+        os.environ.setdefault("FLMCP_TOOLSETS", "all,compact,unsupported")
+        # Durable remote audit trail by default (the launcher-side value does
+        # not survive the stdio server's environment scrub).
+        os.environ.setdefault("FLMCP_JOURNAL_PERSIST", "1")
+        from .server import build_app
+
+        build_app().run()
+        return
+    build_remote_app(profile).run()
 
 
 if __name__ == "__main__":

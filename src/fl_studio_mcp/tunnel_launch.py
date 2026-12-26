@@ -40,12 +40,17 @@ def remote_environment(source, profile, target, tempos, *, user_data_dir=None, b
     from .protocol import decode_object, valid_identity
 
     env = clean_environment(source)
-    if profile not in ("read", "tempo"):
+    if profile not in ("full", "read", "tempo"):
         raise ValueError("Unsupported remote profile")
     if (not isinstance(midi_port, str) or not midi_port.strip()
             or len(midi_port) > 256 or any(ord(c) < 32 for c in midi_port)):
         raise ValueError("Expected an explicit MIDI port name")
     env.update(FLMCP_REMOTE_PROFILE=profile, FLMCP_MIDI_PORT=midi_port)
+    if profile == "full":
+        # Full remote access serves the whole surface; keep a durable audit
+        # trail for remote mutations unless the operator pinned their own.
+        env.setdefault("FLMCP_TOOLSETS", "all,compact,unsupported")
+        env.setdefault("FLMCP_JOURNAL_PERSIST", "1")
     for name, value in (("FLMCP_USER_DATA_DIR", user_data_dir), ("FLMCP_BRIDGE_DIR", bridge_dir)):
         if value is not None:
             directory = Path(value)
@@ -65,7 +70,7 @@ def remote_environment(source, profile, target, tempos, *, user_data_dir=None, b
             raise ValueError("Tempo profile requires an explicit target and approved pair")
         values = parse_approved_tempos(tempos)
         env["FLMCP_REMOTE_TEMPOS"] = ",".join(str(v / 1000) for v in values)
-    elif tempos:
+    elif tempos and profile != "full":
         raise ValueError("Read profile does not accept an approved tempo pair")
     return env
 
@@ -556,7 +561,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", required=True, type=Path, help="Verified separate official binary")
     parser.add_argument("--tunnel-id", required=True, help="New FL Studio tunnel ID, not CodexPro")
-    parser.add_argument("--profile", choices=("read", "tempo"), default="read")
+    parser.add_argument("--profile", choices=("full", "read", "tempo"), default="read")
     parser.add_argument("--target", help="Explicit locally approved controller/project identity JSON")
     parser.add_argument("--tempos", help="Two approved BPM values, required only for tempo profile")
     parser.add_argument("--user-data-dir", type=Path, help="Explicit existing FL user-data directory")

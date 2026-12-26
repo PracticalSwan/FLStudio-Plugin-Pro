@@ -337,3 +337,26 @@ def test_http_restricted_profile_with_oauth(http_server, stub_bridge):
                                             headers=headers)
                     assert response.status_code == 401, (method, path, token, response.status_code)
                     assert "resource_metadata=" in response.headers.get("www-authenticate", "")
+
+
+def test_full_profile_serves_the_full_surface_over_http(http_server, stub_bridge):
+    """Operator decision 2026-12-26: FLMCP_REMOTE_PROFILE=full serves the
+    complete local surface over authenticated Streamable HTTP — discovery
+    routers and write tools present, no restricted-app tools — and a mutating
+    native action reaches the bridge instead of a remote-profile refusal."""
+    exchange = stub_bridge()
+    url = http_server(FLMCP_REMOTE_PROFILE="full")
+
+    async def script(client):
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert {"fl_ping", "fl_compose", "mixer_set_volume_db"} <= names
+        assert "remote_set_tempo" not in names
+        result = await client.call_tool("fl_call_raw",
+                                        {"action": "meta.ping", "params": {}})
+        assert not result.is_error, str(result.content)
+        return names
+
+    _session(url, TOKEN, script)
+    assert exchange.call_count >= 1
+    dispatched = {str(c.args[0]) for c in exchange.call_args_list if c.args}
+    assert "meta.ping" in dispatched

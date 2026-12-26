@@ -62,9 +62,9 @@ def load_config(explicit: Path | None, overrides: dict) -> dict:
     config.update({k: v for k, v in overrides.items() if v is not None})
     if not config.get("tunnel_id"):
         config["tunnel_id"] = discover_tunnel_id()
-    profile = config.get("profile", "read")
-    if profile not in ("read", "tempo"):
-        raise StartError(f"Unsupported profile {profile!r}; expected read or tempo")
+    profile = config.get("profile", "full")
+    if profile not in ("full", "read", "tempo"):
+        raise StartError(f"Unsupported profile {profile!r}; expected full, read or tempo")
     tempos = config.get("tempos")
     if profile == "tempo" and not tempos:
         raise StartError("Profile 'tempo' needs two approved BPM values in the "
@@ -200,7 +200,7 @@ def _client_setup_error() -> StartError:
     return StartError(
         "No tunnel-client executable recorded. Run once with:\n"
         "  flmcp start --client <path to the official tunnel-client.exe> "
-        "[--tunnel-id <id>] [--profile read|tempo --tempos <bpm>,<bpm>]\n"
+        "[--tunnel-id <id>] [--profile full|read|tempo --tempos <bpm>,<bpm>]\n"
         "The path is stored per user in " + str(_CONFIG))
 
 
@@ -229,50 +229,73 @@ def launch(config: dict, live: dict, *, approve: bool) -> int:
     if not client.is_file() or client.suffix.casefold() != ".exe":
         raise StartError(f"Configured tunnel client is not an .exe file: {client}")
     config["client_path"] = client
-    binding = newest_binding(config["tunnel_id"])
-    reuse = binding_is_current(binding, live)
-    rotated = (not reuse and not approve
-               and binding is not None
-               and binding.get("binding") == "operator-mediated"
-               and binding.get("identity") != live["ping"].get("identity")
-               and binding.get("project_fingerprint") == live["fingerprint"])
-    if rotated:
-        # Operator-directed: a pure identity rotation with an unchanged project
-        # re-binds without the manual approval ceremony. The child below still
-        # runs the full consistent-approval capture, so it re-records the
-        # binding from this same live state and refuses if the project moves.
-        print("Identity rotated after an FL restart; the loaded project matches "
-              "the recorded fingerprint (title/counts/ppq) - re-binding automatically",
-              flush=True)
-    elif not reuse and not approve:
-        shown = binding.get("project_fingerprint") if binding else None
-        raise StartError(
-            "The recorded operator binding does not cover the currently loaded "
-            "generation/project (FL restart or project change). Verify the project "
-            "at the FL window, then run again with:\n"
-            "  flmcp start --approve-target\n"
-            f"Live controller identity: {json.dumps(live['ping'].get('identity'))}\n"
-            f"Currently loaded project fingerprint: {json.dumps(live['fingerprint'])}\n"
-            f"Recorded binding fingerprint: {json.dumps(shown)}")
+    full = config.get("profile", "full") == "full"
+    if full and approve:
+        print("--approve-target has no effect under the full profile: no "
+              "operator binding is recorded or required.", flush=True)
+    reuse = rotated = False
+    if full:
+        # Full remote access is local parity by operator decision (2026-12-26):
+        # whatever project is live is controllable, exactly like the local stdio
+        # surface, so the operator-binding ceremony does not apply.
+        pass
+    else:
+        binding = newest_binding(config["tunnel_id"])
+        reuse = binding_is_current(binding, live)
+        rotated = (not reuse and not approve
+                   and binding is not None
+                   and binding.get("binding") == "operator-mediated"
+                   and binding.get("identity") != live["ping"].get("identity")
+                   and binding.get("project_fingerprint") == live["fingerprint"])
+        if rotated:
+            # Operator-directed: a pure identity rotation with an unchanged project
+            # re-binds without the manual approval ceremony. The child below still
+            # runs the full consistent-approval capture, so it re-records the
+            # binding from this same live state and refuses if the project moves.
+            print("Identity rotated after an FL restart; the loaded project matches "
+                  "the recorded fingerprint (title/counts/ppq) - re-binding automatically",
+                  flush=True)
+        elif not reuse and not approve:
+            shown = binding.get("project_fingerprint") if binding else None
+            raise StartError(
+                "The recorded operator binding does not cover the currently loaded "
+                "generation/project (FL restart or project change). Verify the project "
+                "at the FL window, then run again with:\n"
+                "  flmcp start --approve-target\n"
+                f"Live controller identity: {json.dumps(live['ping'].get('identity'))}\n"
+                f"Currently loaded project fingerprint: {json.dumps(live['fingerprint'])}\n"
+                f"Recorded binding fingerprint: {json.dumps(shown)}")
     argv = [
         sys.executable, "-I", "-m", "fl_studio_mcp.tunnel_launch",
         "--client", str(config["client_path"]),
         "--tunnel-id", str(config["tunnel_id"]),
-        "--profile", str(config.get("profile", "read")),
-        "--target", json.dumps(live["ping"]["identity"], separators=(",", ":")),
-        "--operator-approve-target",
+        "--profile", str(config.get("profile", "full")),
     ]
-    if config.get("profile") == "tempo":
-        argv += ["--tempos", str(config["tempos"])]
+    if full:
+        print("Full remote access: the tunnel serves the complete local surface "
+              "for the live project (authenticated transport, fail-closed receipts).",
+              flush=True)
+    else:
+        argv += [
+            "--target", json.dumps(live["ping"]["identity"], separators=(",", ":")),
+            "--operator-approve-target",
+        ]
+        if config.get("profile") == "tempo":
+            argv += ["--tempos", str(config["tempos"])]
     if rotated:
         # The child records an honest binding: inference from the matching
         # fingerprint, not a fresh human vouch.
         argv += ["--auto-rebind"]
     if config.get("midi_port"):
         argv += ["--midi-port", str(config["midi_port"])]
-    print("Starting the dedicated tunnel runtime for", config["tunnel_id"],
-          "(reuse" if reuse else "auto re-bind" if rotated else "fresh operator approval",
-          "of the recorded binding)", flush=True)
+    if full:
+        print("Starting the dedicated tunnel runtime for", config["tunnel_id"],
+              "(full profile: the complete local surface is served for the "
+              "live project; no operator binding required)", flush=True)
+    else:
+        print("Starting the dedicated tunnel runtime for", config["tunnel_id"],
+              "(reuse" if reuse else "auto re-bind" if rotated else "fresh operator approval",
+              "of the recorded binding)", flush=True)
     try:
         return subprocess.run(argv, check=False).returncode
     except OSError as exc:
@@ -412,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
                     "at the FL window.")
     parser.add_argument("--client", help="path to the official tunnel-client.exe (stored)")
     parser.add_argument("--tunnel-id", help="your provisioned tunnel ID (stored/discovered)")
-    parser.add_argument("--profile", choices=("read", "tempo"), help="remote profile (stored)")
+    parser.add_argument("--profile", choices=("full", "read", "tempo"), help="remote profile (stored; full is the default)")
     parser.add_argument("--tempos", help="two approved BPM values for the tempo profile")
     parser.add_argument("--midi-port", help="MIDI wake port name (default fLMCP)")
     parser.add_argument("--config", type=Path, help="alternate config file")

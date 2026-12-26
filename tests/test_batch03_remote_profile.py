@@ -84,7 +84,10 @@ def test_remote_invalid_config_fails_closed(monkeypatch, profile):
         build_app()
 
 
-def test_dedicated_stdio_entrypoint_defaults_to_restricted_read(monkeypatch,tmp_path):
+def test_dedicated_stdio_entrypoint_defaults_to_full(monkeypatch,tmp_path):
+    """Operator decision 2026-12-26: with no profile configured, the dedicated
+    tunnel entrypoint serves the complete local surface (full default), not the
+    reduced read profile."""
     import sys
     from mcp import StdioServerParameters
     monkeypatch.delenv("FLMCP_REMOTE_PROFILE",raising=False)
@@ -92,17 +95,52 @@ def test_dedicated_stdio_entrypoint_defaults_to_restricted_read(monkeypatch,tmp_
     monkeypatch.delenv("FLMCP_REMOTE_OPERATOR_BOUND", raising=False)
     params=StdioServerParameters(command=sys.executable,
         args=["-m","fl_studio_mcp.remote_profile"],
-        env={"FLMCP_TOOLSETS":"all,compact,unsupported","FLMCP_BRIDGE_DIR":str(tmp_path/"absent"),
+        env={"FLMCP_BRIDGE_DIR":str(tmp_path/"absent"),
              "FLMCP_TIMEOUT":"0.2","PYTHONUTF8":"1"})
     async def exercise():
-        async with Client(params,read_timeout_seconds=15) as app:
-            assert {t.name for t in (await app.list_tools()).tools}=={
-                "remote_health","remote_project_metadata","remote_transport_status"}
-            assert not (await app.list_resources()).resources
-            assert not (await app.list_prompts()).prompts
-            assert (await app.call_tool("remote_set_tempo",{"bpm":127,"expected_bpm":126})).is_error
-            result=await app.call_tool("remote_health",{})
-            assert result.is_error and str(tmp_path) not in str(result.content)
+        async with Client(params,read_timeout_seconds=20) as app:
+            names={t.name for t in (await app.list_tools()).tools}
+            # Full local surface: discovery routers and write tools are present.
+            assert "fl_ping" in names and "fl_compose" in names
+            assert any(n.startswith(("piano_roll_","mixer_","gen_")) for n in names)
+            assert "remote_set_tempo" not in names  # restricted-app tool is not served
+            # And the restricted refusal class is gone: a read tool that the
+            # read profile serves under a different name works normally here.
+            assert (await app.call_tool("fl_ping",{})).is_error is False
+    run(exercise)
+
+
+def test_full_profile_lifts_the_remote_policy_exclusions(monkeypatch,tmp_path):
+    """Fail-to-pass for the lifted restriction: through the full-profile app, a
+    Piano-roll reservation must reach the bridge client instead of dying with
+    "Piano Roll excluded from remote profile"."""
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE","full")
+    monkeypatch.setenv("FLMCP_TOOLSETS","all")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR",str(tmp_path/"absent"))
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR",str(tmp_path/"absent"))
+    async def exercise():
+        async with Client(build_app()) as app:
+            # A mutating native action: the restricted profiles refuse it with
+            # "Native action excluded from remote profile"; under full the call
+            # passes the policy gate and fails downstream on the (absent) bridge.
+            result=await app.call_tool("fl_call_raw",{"action":"mixer.setVolume",
+                                                      "params":{"track":1,"volume":0.7}})
+            text=str(result.content)
+            assert "excluded from remote profile" not in text, text
+            assert "bridge unavailable" in text, text
+    run(exercise)
+
+
+def test_read_profile_still_excludes_native_writes(monkeypatch,tmp_path):
+    """Control for the lifted restriction: the read profile keeps refusing."""
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE","read")
+    monkeypatch.setenv("FLMCP_TOOLSETS","all,compact,unsupported")
+    monkeypatch.setenv("FLMCP_BRIDGE_DIR",str(tmp_path/"absent"))
+    async def exercise():
+        async with Client(build_app()) as app:
+            result=await app.call_tool("fl_call_raw",{"action":"mixer.setVolume",
+                                                      "params":{"track":1,"volume":0.7}})
+            assert "excluded from remote profile" in str(result.content)
     run(exercise)
 
 

@@ -67,7 +67,9 @@ class TestLaunchAutoRebind:
             return Completed()
 
         monkeypatch.setattr(startup.subprocess, "run", fake_run)
-        config = {"client": str(exe), "tunnel_id": "tunnel_" + "a" * 32}
+        # profile "read": these tests exercise the restricted-profile binding gate
+        # (the full default skips it by design).
+        config = {"client": str(exe), "tunnel_id": "tunnel_" + "a" * 32, "profile": "read"}
         return seen, config
 
     def test_identity_rotation_with_equal_fingerprint_rebinds(self, tmp_path, monkeypatch,
@@ -89,6 +91,22 @@ class TestLaunchAutoRebind:
             startup.launch(config, live_state(identity=NEW_IDENTITY, fingerprint=drifted),
                            approve=False)
         assert "argv" not in seen  # the refusal happens before any child spawn
+
+    def test_full_profile_skips_the_binding_gate_and_spawn_args(self, tmp_path, monkeypatch,
+                                                               capsys):
+        """Operator decision 2026-12-26: the full default serves local parity —
+        no binding ceremony, and the child argv carries no target/approval."""
+        seen, config = self._prepare(monkeypatch, tmp_path)
+        del config["profile"]  # the full default
+        drifted = dict(FINGERPRINT, pattern_count=3)
+        rc = startup.launch(config, live_state(identity=NEW_IDENTITY, fingerprint=drifted),
+                            approve=False)
+        assert rc == 0
+        argv = seen["argv"]
+        assert "--operator-approve-target" not in argv and "--target" not in argv
+        assert "--profile" in argv and argv[argv.index("--profile") + 1] == "full"
+        out = capsys.readouterr().out
+        assert "Full remote access" in out and "no operator binding required" in out
 
 
 class TestLiveBridgeState:
@@ -248,6 +266,9 @@ class TestMain:
                                                fingerprint=dict(FINGERPRINT, pattern_count=3)))
         exe = tmp_path / "tunnel-client.exe"
         exe.write_bytes(b"MZ")
-        assert startup.main(["--client", str(exe), "--tunnel-id", "tunnel_" + "a" * 32]) == 2
+        # profile read: this test exercises the restricted-profile drift refusal
+        # (the full default skips the binding gate by design).
+        assert startup.main(["--client", str(exe), "--tunnel-id", "tunnel_" + "a" * 32,
+                             "--profile", "read"]) == 2
         err = capsys.readouterr().err
         assert "--approve-target" in err and "999:1:2" in err
