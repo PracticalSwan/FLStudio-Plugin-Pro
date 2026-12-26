@@ -158,7 +158,9 @@ def _with_note(page_html: str, note: str) -> str:
 
 
 def _header_safe(reason: str) -> str:
-    return _HEADER_UNSAFE.sub(" ", reason)[:400]
+    # BaseHTTPRequestHandler encodes header values as Latin-1; the escaped
+    # UTF-8 page retains the full localized reason.
+    return _HEADER_UNSAFE.sub(" ", reason)[:400].encode("latin-1", "replace").decode("latin-1")
 
 
 # ---------------------------------------------------------------------------
@@ -422,6 +424,25 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def _dispatch(self, producer) -> None:
+        # Loopback fence: accept only the exact bound Host (kills DNS-rebinding
+        # reads), and POSTs only without a foreign Origin header (browsers send
+        # Origin on form/fetch POSTs; non-browser local clients omit it). The
+        # surface stays unauthenticated by design; this keeps cross-site and
+        # rebinding requests from reaching the handlers.
+        expected = f"127.0.0.1:{self.server.server_address[1]}"
+        origin = self.headers.get("Origin")
+        if self.headers.get("Host") != expected:
+            self._drain_body()
+            self._send(_text_resp(421, _placeholder_html(
+                ["Request does not match the loopback panel address."])))
+            return
+        if self.command == "POST" and origin is not None and origin != f"http://{expected}":
+            # Consume an unread POST body first: closing with unread data
+            # sends RST and aborts the client before it sees the response.
+            self._drain_body()
+            self._send(_text_resp(403, _placeholder_html(
+                ["Cross-site panel POSTs are refused."])))
+            return
         try:
             resp = producer()
         except Exception:  # noqa: BLE001 - a handler bug must not drop the connection
@@ -429,6 +450,18 @@ class PanelHandler(BaseHTTPRequestHandler):
             resp = _text_resp(500, _placeholder_html(
                 ["The panel hit an unexpected error; details are on its console."]))
         self._send(resp)
+
+    def _drain_body(self) -> None:
+        try:
+            remaining = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            remaining = 0
+        remaining = min(max(remaining, 0), _MAX_BODY_BYTES)
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
 
     def _read_form(self) -> tuple[dict[str, str], str | None]:
         raw_length = self.headers.get("Content-Length")

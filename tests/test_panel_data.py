@@ -530,3 +530,19 @@ def test_not_applied_receipt_chip_is_resolved_muted():
 
     label, tone = panel_data._receipt_chip({"status": "not_applied"})
     assert label == "Not applied" and tone == panel_data._MUTED
+
+
+def test_not_applied_receipt_activity_row_is_resolved_and_muted():
+    # The activity table rows (not just the overview chip) must present a
+    # not_applied receipt as resolved evidence in the muted tone, with the
+    # operation and request id still attributable.
+    from fl_studio_mcp import panel_data
+
+    rows = panel_data._receipt_rows({
+        "status": "not_applied", "action": "pianoroll.callback", "request_id": "4182",
+    })
+    assert len(rows) == 1
+    row = rows[0]
+    assert "not applied" in row
+    assert '<span class="status muted"' in row
+    assert "pianoroll.callback" in row and "4182" in row

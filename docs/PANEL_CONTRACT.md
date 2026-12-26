@@ -6,7 +6,10 @@ bound to `127.0.0.1` on an ephemeral port, system browser opened via
 `webbrowser.open`. No pywebview dependency; no background service — the panel
 lives while the command runs, Ctrl+C shuts it down. Read-only pages; the only
 consequential buttons (tunnel start/stop, doctor) map to the same code paths
-the CLI exposes and require a confirm parameter.
+the CLI exposes and require a confirm parameter. The deliberate exception is
+tunnel start: it never launches anything — it performs precondition reads only
+and always answers 409 with the specific missing-operator-step reason (the CLI
+`flmcp start` remains the only launch path).
 
 ## Modules
 
@@ -34,20 +37,23 @@ the CLI exposes and require a confirm parameter.
   `project_status`, `project_status_class`, `project_title`, `project_channels`,
   `project_patterns`, `project_mixer`, `operation_status`, `operation_status_class`,
   `operation_name`, `operation_request_id`, `operation_receipt_note`,
-  `refreshed_at`.
+  `refreshed_at`, `sample_note` (sample-attachment hint line).
 - connections: `stdio_clients` (list of {name, config_path, status,
   status_class}), `tunnel_status`, `tunnel_status_class`, `tunnel_state_note`,
   `tunnel_id`, `tunnel_profile`, `credential_state`, `supervisor_note`,
-  `recovery_log_path`, `can_start`, `can_stop` ("1"/"" gating button disabled).
+  `recovery_log_path`, `can_start`, `can_stop` ("1"/"" gating button disabled),
+  `sample_note` (sample-attachment hint line).
 - capabilities: `capability_rows` (list of {family, capability, qualification,
   qualification_class, restriction, dependencies, limitations}) — sourced from
   the recorded inventory (LIMITATIONS/CAPABILITIES), the same rows as the
-  design sample.
+  design sample; `sample_note` (sample-attachment hint line).
 - activity: `activity_rows` (list of {time, operation, result, result_class,
-  client, duration}), `unresolved` (list of {request_id, action, note}) or empty.
+  client, duration}), `unresolved` (list of {request_id, action, note}) or empty,
+  `sample_note` (sample-attachment hint line).
 - settings: `paths` (list of {label, value, status, status_class, note}),
   `midi_rows`, `audio_deps` (list of {name, status, status_class, note}),
-  `startup_prefs`, `diagnostics_status`, `version`, `doctor_report_path`.
+  `startup_prefs`, `diagnostics_status`, `version`, `doctor_report_path`,
+  `sample_note` (sample-attachment hint line).
 
 ## Safety
 
@@ -58,6 +64,10 @@ the CLI exposes and require a confirm parameter.
   "Protected credential stored" text from panel_data, never the value.
 - Escape every injected value HTML-safely (the escaper is part of the
   template renderer; never `.format` raw HTML).
+- Action responses carry the complete escaped UTF-8 reason in the page.
+  `X-Panel-Reason` is a bounded Latin-1 summary with control characters
+  removed; unsupported characters are replaced only in the header so a
+  localized diagnostic cannot interrupt the HTTP response.
 
 ## CLI
 

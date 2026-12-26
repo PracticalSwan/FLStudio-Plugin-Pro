@@ -103,6 +103,8 @@ Desktop.ini
 .claude/
 .cursor/
 .codeium/
+.codex/
+.mimosa/
 .aider*
 
 # --- Runtime artifacts produced by the bridge ----------------------------

@@ -345,3 +345,76 @@ def test_existing_popup_is_not_dismissed_by_read(monkeypatch, tmp_path):
     result = fl_windows.run_piano_roll_script("ComposeWithLLM", tmp_path)
     assert not result["ok"]
     assert not any(e[0] in ("keys", "message") for e in events)
+
+
+def test_post_keys_paces_every_key_with_a_settle_gap(monkeypatch):
+    # The real key poster: each VK posts WM_KEYDOWN then WM_KEYUP in order and
+    # gets its own 0.06 s settle gap. FL's custom menu merges back-to-back key
+    # events, so unpaced presses land fewer rows than posted (the P1 drift bug).
+    events = []
+
+    class User32:
+        def PostMessageW(self, hwnd, msg, wp, _lp):
+            events.append(("message", hwnd, msg, wp))
+            return True
+
+    monkeypatch.setattr(fl_windows.time, "sleep", lambda delay: events.append(("sleep", delay)))
+    fl_windows._post_keys(User32(), 40, [fl_windows.VK_UP, fl_windows.VK_UP, fl_windows.VK_RETURN])
+    assert events == [
+        ("message", 40, fl_windows.WM_KEYDOWN, fl_windows.VK_UP),
+        ("message", 40, fl_windows.WM_KEYUP, fl_windows.VK_UP),
+        ("sleep", 0.06),
+        ("message", 40, fl_windows.WM_KEYDOWN, fl_windows.VK_UP),
+        ("message", 40, fl_windows.WM_KEYUP, fl_windows.VK_UP),
+        ("sleep", 0.06),
+        ("message", 40, fl_windows.WM_KEYDOWN, fl_windows.VK_RETURN),
+        ("message", 40, fl_windows.WM_KEYUP, fl_windows.VK_RETURN),
+        ("sleep", 0.06),
+    ]
+
+
+def test_wait_menus_closed_is_true_without_popups(monkeypatch):
+    monkeypatch.setattr(fl_windows.sys, "platform", "win32")
+    monkeypatch.setattr(fl_windows, "_user32", lambda: object())
+    monkeypatch.setattr(fl_windows, "_windows",
+                        lambda *_: [(10, fl_windows.MAIN_FORM_CLASS, "FL", 7)])
+    polls = []
+    monkeypatch.setattr(fl_windows, "_popup_menus", lambda *_: polls.append(1) or set())
+    sleeps = []
+    monkeypatch.setattr(fl_windows.time, "sleep", lambda delay: sleeps.append(delay))
+    assert fl_windows.wait_menus_closed() is True
+    assert len(polls) == 1 and sleeps == []  # answered immediately, no settle waits
+
+
+def test_wait_menus_closed_gives_up_within_the_timeout(monkeypatch):
+    # A menu that never closes must not wait forever: polls stay bounded by
+    # the caller's timeout (fake clock advances 0.5 s per read, no real time).
+    monkeypatch.setattr(fl_windows.sys, "platform", "win32")
+    monkeypatch.setattr(fl_windows, "_user32", lambda: object())
+    monkeypatch.setattr(fl_windows, "_windows",
+                        lambda *_: [(10, fl_windows.MAIN_FORM_CLASS, "FL", 7)])
+    monkeypatch.setattr(fl_windows.time, "sleep", lambda _delay: None)
+    clock = {"t": 0.0}
+
+    def monotonic():
+        clock["t"] += 0.5
+        return clock["t"]
+
+    polls = []
+    monkeypatch.setattr(fl_windows.time, "monotonic", monotonic)
+    monkeypatch.setattr(fl_windows, "_popup_menus", lambda *_: polls.append(clock["t"]) or {40})
+    assert fl_windows.wait_menus_closed(timeout=2.0) is False
+    assert polls and max(polls) - min(polls) <= 2.0
+    assert len(polls) <= 5
+
+
+def test_wait_menus_closed_returns_true_when_menus_close_mid_wait(monkeypatch):
+    monkeypatch.setattr(fl_windows.sys, "platform", "win32")
+    monkeypatch.setattr(fl_windows, "_user32", lambda: object())
+    monkeypatch.setattr(fl_windows, "_windows",
+                        lambda *_: [(10, fl_windows.MAIN_FORM_CLASS, "FL", 7)])
+    monkeypatch.setattr(fl_windows.time, "sleep", lambda _delay: None)
+    states = [{40}, set()]  # open on the first poll, gone on the second
+    monkeypatch.setattr(fl_windows, "_popup_menus", lambda *_: states.pop(0))
+    assert fl_windows.wait_menus_closed() is True
+    assert states == []

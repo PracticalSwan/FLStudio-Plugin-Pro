@@ -577,6 +577,7 @@ _ACTIVITY_RESULT = {
     "acknowledged": ("Unresolved", _WARN),
     "reconciled": ("ok", _OK),
     "operator_acknowledged": ("ok", _OK),
+    "not_applied": ("not applied", _MUTED),
     "failed": ("failed", _ERR),
     "rejected": ("failed", _ERR),
     "abandoned": ("abandoned", _MUTED),

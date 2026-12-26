@@ -80,9 +80,12 @@ _UNRESOLVED_STATES = ("unknown", "partial")
 _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
 _PIANO_ROLL_ACTION = "pianoroll.callback"
 # Piano Roll reservation kinds (bounded: action names only, never parameters).
+# "multi" marks a multi-action stage (e.g. clear + add_notes): recovery must
+# never treat it as a single clear, so an empty readback cannot reconcile a
+# partially applied stage.
 _PIANO_ROLL_KINDS = frozenset({
     "add_notes", "import_notes", "add_chord", "clear", "delete_notes", "edit_notes",
-    "quantize", "transpose", "humanize", "duplicate", "set_timeline_selection",
+    "quantize", "transpose", "humanize", "duplicate", "set_timeline_selection", "multi",
 })
 _OPERATION_STATES = ("pending", "dispatched", "acknowledged", "failed", "rejected", "reconciled",
                      "operator_acknowledged", "abandoned", "not_applied", *_UNRESOLVED_STATES)
@@ -1020,6 +1023,19 @@ class BridgeClient:
             if (digest == pre["digest"]
                     and exported.get("ppq") == pre.get("ppq")
                     and exported.get("quarters_per_bar") == pre.get("quarters_per_bar")):
+                # Stability re-export: a callback stalled mid-flight could have
+                # landed between the reservation and the first export. The
+                # score must still read as untouched a beat later, or the
+                # "never applied" proof is not safe to record.
+                time.sleep(0.8)
+                settled = export_piano_roll_state()
+                settled_digest = piano_roll_state_digest(settled) if settled else None
+                if (settled_digest != digest
+                        or settled.get("ppq") != exported.get("ppq")
+                        or settled.get("quarters_per_bar") != exported.get("quarters_per_bar")):
+                    raise RPCError("recovery",
+                                   "Readback is not stable; a late Piano Roll callback may "
+                                   "still be in flight; use local operator recovery")
                 return "not_applied", {"readback_source": "piano_roll_export",
                                        "readback_state_digest": digest,
                                        "readback_note_count": exported["noteCount"]}
@@ -1027,6 +1043,13 @@ class BridgeClient:
                            "The score changed since the reservation and the intended "
                            "postcondition is not provable from readback; use local operator recovery")
         if record.get("kind") == "clear" and exported.get("noteCount") == 0:
+            # Same stability requirement for the no-pre-state clear carve-out.
+            time.sleep(0.8)
+            settled = export_piano_roll_state()
+            if not settled or settled.get("noteCount") != 0:
+                raise RPCError("recovery",
+                               "Readback is not stable; a late Piano Roll callback may "
+                               "still be in flight; use local operator recovery")
             return "reconciled", {"readback_source": "piano_roll_export",
                                   "readback_state_digest": digest,
                                   "readback_note_count": 0}

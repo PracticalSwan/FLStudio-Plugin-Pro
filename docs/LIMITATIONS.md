@@ -161,8 +161,12 @@ The corrected host accepts controller native validation revisions 1–3 for affe
 
 - Requests are single-use and expire within 15 seconds. Failed triggers and
   missing or malformed receipts empty the pending queue and return an unknown
-  outcome; inspect the original score before retrying. An already-running
-  script may still finish. Unbound legacy staging is disabled.
+  outcome; inspect the original score before retrying. For recovery, the
+  automatic first path is `flmcp recover --verify-readback REQUEST_ID` (late
+  receipt → reconciled; export matching the captured pre-state digest →
+  `not_applied`; ambiguous → stays blocked), with `--acknowledge-inspected` as
+  the explicitly reviewed fallback. An already-running script may still
+  finish. Unbound legacy staging is disabled.
 - The Piano Roll Score API does not expose an authoritative project/channel/
   pattern identifier. For explicit targets in a controller-backed MCP workflow,
   verify controller generation and selected channel/pattern before and after
@@ -251,7 +255,7 @@ Loop-mode requests require explicit song or pattern. When native callback readba
 
 ### Stop and recovery boundary for restricted remote stdio
 
-The remote profile exposes no playback, stop, Record, capture, Save, Undo, arbitrary RPC or recovery. If an interrupted operation leaves a local project playing or recording, first identify the original FL instance and project. Use the local FL transport Stop control, independently verify playback and recording activity, and disarm Record only after confirming its current armed state. Inspect actual native state and file persistence as applicable. Preserve the unresolved receipt; only then use local flmcp recover --acknowledge-inspected REQUEST_ID for the same generation, or the existing explicitly reviewed changed-target abandonment procedure. A disposition is not evidence of successful execution. Never replay the previous toggle or mutation blindly. Remote playback/recording remains unavailable.
+The remote profile exposes no playback, stop, Record, capture, Save, Undo, arbitrary RPC or recovery. If an interrupted operation leaves a local project playing or recording, first identify the original FL instance and project. Use the local FL transport Stop control, independently verify playback and recording activity, and disarm Record only after confirming its current armed state. Inspect actual native state and file persistence as applicable. Preserve the unresolved receipt; for Piano-roll receipts the automatic first path is local flmcp recover --verify-readback REQUEST_ID (late receipt → reconciled; export matching the captured pre-state digest → not_applied; ambiguous → stays blocked), with local flmcp recover --acknowledge-inspected REQUEST_ID for the same generation remaining the explicitly reviewed fallback, or the existing explicitly reviewed changed-target abandonment procedure. A disposition is not evidence of successful execution. Never replay the previous toggle or mutation blindly. Remote playback/recording remains unavailable.
 
 See [restricted remote preflight](BATCH03.md). Windows is the initial qualified environment; the dedicated remote entrypoint is not yet qualified on macOS.
 

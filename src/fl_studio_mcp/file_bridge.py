@@ -38,6 +38,9 @@ def _path(name: str) -> Path:
 
 SCRIPT_NAME = "ComposeWithLLM"
 MUTATION_PROTOCOL = 2
+# Same bound as protocol.MAX_COMMAND_BYTES: JSON exchanged with the FL side
+# beyond this size is corrupt or hostile, never parsed.
+_MAX_STATE_BYTES = 16 * 1024 * 1024
 _PENDING_HINT = "Inspect the original Piano Roll and clear the request queue before retrying."
 _LOCKED_QUEUE = ContextVar("piano_roll_locked_queue", default=None)
 _TARGET_ACTIONS = {
@@ -58,9 +61,15 @@ def is_installed() -> bool:
 
 
 def _read_json(path: Path) -> Any | None:
+    # Bound the read like protocol.decode_object does for bridge files: a
+    # corrupt or runaway-FL-script file beyond the cap is treated as absent
+    # instead of being fully parsed on every poll (wait_for_state re-reads
+    # the state file every <=50 ms inside bounded waits).
     if not path.exists():
         return None
     try:
+        if path.stat().st_size > _MAX_STATE_BYTES:
+            return None
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return None
@@ -463,11 +472,16 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
                 except OSError:
                     log.debug("could not remove the pre-capture queue marker", exc_info=True)
         # The pre-capture's own menu needs to be fully gone before the
-        # mutation's trigger opens its own, or the trigger refuses.
-        from . import fl_windows as _flw
-
-        _flw.wait_menus_closed(2.0)
-        kind = actions[0]["action"]
+        # mutation's trigger opens its own, or the trigger refuses. A menu
+        # that never closes is not fatal here: the trigger re-checks and
+        # refuses fail-closed; log it so the recurring cost stays visible.
+        if not fl_windows.wait_menus_closed(2.0):
+            log.warning("Piano Roll menu still open after the pre-capture settle wait")
+        # Multi-action stages (e.g. clear + add_notes) must not inherit the
+        # first action's kind: receipt recovery keys off this marker, and a
+        # "clear" label on a clear+add reservation would let an empty readback
+        # reconcile a partial native outcome (the add never proven applied).
+        kind = actions[0]["action"] if len(actions) == 1 else "multi"
         try:
             reservation = client.reserve_piano_roll(identity, target, pre=pre_state, kind=kind)
         except (OSError, RPCError) as exc:

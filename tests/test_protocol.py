@@ -633,6 +633,52 @@ def test_verify_readback_cli_flag_drives_the_automatic_path(idle):
     assert result["status"] == "unknown" and result["target"] == {"channel": 0, "pattern": 1}
 
 
+def test_verify_readback_cli_resolves_not_applied_from_matching_readback(idle, monkeypatch):
+    """The positive automatic path: a Piano Roll record whose pre-state digest
+    matches the fresh native readback resolves "not_applied" through
+    `recover --verify-readback` (exit 0), with the stability re-export proving
+    no callback is still in flight."""
+    import copy
+
+    from fl_studio_mcp import cli, file_bridge
+
+    state = {"ppq": 96, "noteCount": 1, "notes": [
+        {"midi": 60, "time_quarters": 0.0, "duration_quarters": 0.25, "velocity": 0.8}]}
+    export_calls = []
+
+    def fresh_export(*_args, **_kwargs):
+        export_calls.append(True)
+        return copy.deepcopy(state)
+
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state", fresh_export)
+    monkeypatch.setitem(idle._HANDLERS, "transport.status",
+                        lambda _: {"is_playing": False, "is_recording": False})
+    monkeypatch.setitem(idle._HANDLERS, "project.metadata",
+                        lambda _: {"selected_channel": 0, "selected_pattern": 1})
+    client = BridgeClient()
+    record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": idle._identity(),
+              "action": "pianoroll.callback", "batch_count": -1,
+              "target": {"channel": 0, "pattern": 1},
+              "pre_state": {"digest": file_bridge.piano_roll_state_digest(state),
+                            "note_count": 1, "ppq": 96, "quarters_per_bar": None}}
+    client._persist_operation(record, "unknown", time.monotonic() + 1)
+    assert cli.main(["recover", "--verify-readback", "100"]) == 0
+    result = client.recovery_status()
+    assert result["status"] == "not_applied"
+    assert result["readback_source"] == "piano_roll_export"
+    assert len(export_calls) == 2  # first readback plus the stability re-export
+
+
+def test_verify_readback_rejects_combined_operator_flags(idle):
+    """--verify-readback and --acknowledge-inspected are two different
+    dispositions for one request: the parser must refuse their combination."""
+    from fl_studio_mcp import cli
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["recover", "--verify-readback", "100", "--acknowledge-inspected", "100"])
+    assert excinfo.value.code == 2
+
+
 def test_interrupted_recovery_acknowledgement_remains_unresolved(idle, monkeypatch):
     client = BridgeClient()
     record = {"protocol": protocol.PROTOCOL, "request_id": "100", "identity": idle._identity(),

@@ -381,11 +381,70 @@ def test_doctor_nonzero_exit_still_reports(monkeypatch, server):
     assert "exit code 1" in headers.get("X-Panel-Reason", "")
 
 
+def test_action_localized_reason_preserves_http_response(monkeypatch, server, fake_panel_data):
+    from html import escape
+
+    reason = "Café: ไม่พร้อม 中文 <details>\r\n" + "x" * 430
+    calls = []
+
+    def fake_action():
+        calls.append(True)
+        return False, reason
+
+    monkeypatch.setitem(panel._ACTIONS, "doctor", fake_action)
+    status, headers, body = http_post(base_url(server), "/action/doctor", {"confirm": "yes"})
+    assert status == 409
+    header = headers["X-Panel-Reason"]
+    assert header.startswith("Café:")
+    assert len(header) == 400
+    assert "\r" not in header and "\n" not in header
+    assert header.encode("latin-1")
+    assert escape(reason, quote=True) in body
+    assert calls == [True]
+    status_again, _, _ = http_post(base_url(server), "/action/doctor", {"confirm": "no"})
+    assert status_again == 409
+    assert calls == [True]
+
+
 def test_action_rerenders_referer_page(monkeypatch, server):
     monkeypatch.setattr(cli, "cmd_doctor", lambda namespace: 0)
     status, _, body = http_post(base_url(server), "/action/doctor", {"confirm": "yes"})
     status_again, _, _ = http_get(base_url(server), "/settings.html")
     assert status == 200 and status_again == 200
+    assert "<!DOCTYPE html>" in body
+
+
+# ---------------------------------------------------------------------------
+# Loopback fence (Host / Origin)
+# ---------------------------------------------------------------------------
+
+def test_panel_refuses_foreign_host(server):
+    request = urllib.request.Request(base_url(server) + "/overview.html",
+                                     headers={"Host": "rebound.example"})
+    status, _, body = _send(request)
+    assert status == 421
+    assert "loopback" in body
+
+
+def test_panel_refuses_cross_site_post(server, fake_panel_data):
+    url = base_url(server)
+    data = urllib.parse.urlencode({"confirm": "yes"}).encode("utf-8")
+    request = urllib.request.Request(url + "/action/doctor", data=data, method="POST",
+                                     headers={"Origin": "http://rebound.example"})
+    status, _, body = _send(request)
+    assert status == 403
+    assert "Cross-site" in body
+
+
+def test_panel_accepts_matching_origin(monkeypatch, server):
+    monkeypatch.setattr(cli, "cmd_doctor", lambda namespace: 0)
+    port = server.server_address[1]
+    data = urllib.parse.urlencode({"confirm": "yes"}).encode("utf-8")
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/action/doctor",
+                                     data=data, method="POST",
+                                     headers={"Origin": f"http://127.0.0.1:{port}"})
+    status, _, body = _send(request)
+    assert status == 200
     assert "<!DOCTYPE html>" in body
 
 

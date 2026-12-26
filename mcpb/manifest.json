@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "flmcp",
   "display_name": "fLMCP — FL Studio",
-  "version": "1.0.0+batch02.4",
+  "version": "1.0.0+batch12.1",
   "description": "Control FL Studio 2024–2026: transport, mixer, piano roll, project memory, versioned FLP edits and preset grafting.",
   "long_description": "Local Batch 02 development manifest for FL Studio Plugin Pro. This build requires the wheel produced from the same checkout. Install that wheel in a local environment, use its flmcp install command to install the matching controller and Piano Roll scripts, and configure native clients to launch its flmcp serve command over stdio. The Batch 02 qualification notes describe current platform and feature limits.",
   "author": {

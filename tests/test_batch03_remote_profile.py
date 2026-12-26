@@ -115,7 +115,7 @@ def _fake_exchange_factory(identity, metadata=METADATA):
     def fake(action, payload):
         if action == "meta.ping":
             return {"protocol": 3, "id": 1, "identity": identity, "ok": True,
-                    "result": {"bridge_version": "1.0.0+batch02.4", "protocol": 3,
+                    "result": {"bridge_version": "1.0.0+batch12.1", "protocol": 3,
                                "identity": identity, "project_state": "ready",
                                "project_binding_verified": False}}
         if action == "project.metadata":

@@ -39,7 +39,7 @@ def _script_dir():
 REQUEST = os.path.join(_script_dir(), "fLMCP_request.json")
 STATE = os.path.join(_script_dir(), "fLMCP_state.json")
 MUTATION_PROTOCOL = 2
-PIANO_ROLL_BUILD = "1.0.0+batch02.4"
+PIANO_ROLL_BUILD = "1.0.0+batch12.1"
 
 
 def _time_signature():

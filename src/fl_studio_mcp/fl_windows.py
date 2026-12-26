@@ -42,7 +42,6 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
 MAC_FL_BUNDLE_ID = "com.image-line.flstudio"
-MAC_FL_BUNDLE_ID = "com.image-line.flstudio"
 MAC_ACCESSIBILITY_SETTINGS_URL = (
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 )
@@ -321,8 +320,10 @@ def _click(user32, hwnd: int) -> None:
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     x, y = (rect.right - rect.left) // 2, (rect.bottom - rect.top) // 2
     lparam = ((y & 0xFFFF) << 16) | (x & 0xFFFF)
-    user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
-    user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam)
+    if not user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam):
+        raise OSError("Could not post the record-prompt button press")
+    if not user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lparam):
+        raise OSError("Could not post the record-prompt button release")
 
 
 def answer_record_prompt(choice: int = NOTES_AND_AUTOMATION, wait: float = 1.0) -> str | None:
@@ -587,9 +588,10 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
 
     Returns {"ok": True, "steps": n} once Enter was posted on the script's menu
     item, or {"ok": False, "reason": ...}. It doesn't wait for the script to run.
-    Navigation: ``steps_override`` wins, then the measured per-session
-    calibration (``cached_script_offset``), then the derived alphabetical
-    count — see the P1 drift note in docs/LIMITATIONS.md.
+    Navigation: the derived alphabetical row count (``script_steps_from_end``),
+    overridable with ``steps_override`` for diagnostics; each posted press is
+    paced in ``_post_keys`` because FL's menu merges unpaced key events —
+    see the P1 drift note in docs/LIMITATIONS.md.
     """
     if sys.platform == "darwin":
         if expected_pid is not None:

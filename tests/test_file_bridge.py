@@ -1294,6 +1294,416 @@ def test_piano_roll_clear_receipt_reconciles_without_pre_state(native_piano_roll
     assert resolved["readback_note_count"] == 0
 
 
+def test_read_json_refuses_oversized_files(monkeypatch, tmp_path):
+    """A bridge file beyond the state cap is treated as absent, never parsed
+    (wait_for_state polls the state file every <=50 ms inside bounded waits)."""
+    monkeypatch.setattr(file_bridge, "_MAX_STATE_BYTES", 64)
+    small = tmp_path / "small.json"
+    small.write_text('{"ok": true}', encoding="utf-8")
+    assert file_bridge._read_json(small) == {"ok": True}
+    big = tmp_path / "big.json"
+    big.write_text('{"ok": "' + "x" * 200 + '"}', encoding="utf-8")
+    assert file_bridge._read_json(big) is None
+
+
+def test_multi_action_reservation_never_reconciles_as_clear(native_piano_roll, monkeypatch):
+    """Contract for the audit-hardened kind marker: an unmerged multi-action
+    stage (a clear-first pair whose second action is not add_notes bypasses
+    the import_notes merge) whose pre-state capture failed must not inherit
+    the first action's kind — an empty readback would otherwise reconcile it
+    as a successful clear while the second action was never proven applied.
+    The "multi" marker forces the pinned operator-gated refusal."""
+    import pytest
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    deliver = False
+    real_export = file_bridge.export_piano_roll_state
+    export_calls = {"n": 0}
+
+    def flaky_export(*args, **kwargs):
+        # First call is the staging pre-capture: it fails (no digest captured).
+        export_calls["n"] += 1
+        if export_calls["n"] == 1:
+            return None
+        return real_export(*args, **kwargs)
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        if deliver:
+            script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state", flaky_export)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    lost = file_bridge.stage_and_run(
+        [{"action": "clear"}, {"action": "transpose", "semitones": 2}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    receipt = client.recovery_status()
+    assert receipt["kind"] == "multi"
+    assert "pre_state" not in receipt
+    native.score.notes.clear()  # only the clear landed before the callback was lost
+    with pytest.raises(RPCError, match="No automatic readback for this request"):
+        client.acknowledge_recovery(lost["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+    record = client.acknowledge_recovery(lost["request_id"],
+                                         operator_disposition="operator_acknowledged")
+    assert record["status"] == "operator_acknowledged"
+
+
+_MIDI_NOTE = {"midi": 60, "time_quarters": 1.0, "duration_quarters": 0.25, "velocity": 0.8}
+
+
+def _digest_export(notes, ppq=96):
+    return {"ppq": ppq, "noteCount": len(notes), "notes": notes}
+
+
+@pytest.mark.parametrize("state", [
+    {},  # missing noteCount entirely
+    {"noteCount": "1", "notes": []},
+    {"noteCount": 1, "notes": []},  # count disagrees with the notes list
+    {"noteCount": 0, "notes": [dict(_MIDI_NOTE)]},
+    {"noteCount": 0, "notes": [], "ppq": 0},
+    {"noteCount": 0, "notes": [], "ppq": -1},
+    {"noteCount": 0, "notes": [], "ppq": 32768},
+    {"noteCount": 0, "notes": [], "ppq": "96"},
+    {"noteCount": 1, "notes": ["not-a-note"], "ppq": 96},
+])
+def test_piano_roll_state_digest_refuses_invalid_exports(state):
+    """A malformed export must hash to None so it can never masquerade as a
+    matching pre-state digest during receipt recovery."""
+    assert file_bridge.piano_roll_state_digest(state) is None
+
+
+@pytest.mark.parametrize("time_quarters", [10**500, float("inf"), float("nan"), -1])
+def test_piano_roll_state_digest_refuses_out_of_range_note_times(time_quarters):
+    assert file_bridge.piano_roll_state_digest(
+        _digest_export([{**_MIDI_NOTE, "time_quarters": time_quarters}])) is None
+
+
+@pytest.mark.parametrize(("ppq", "duration_quarters"), [(96, 0.007), (97, 1 / 3), (128, 1 / 3)])
+def test_piano_roll_state_digest_refuses_non_integral_ticks(ppq, duration_quarters):
+    # 1/3 of a beat is only integral at the PPQs FL actually uses; at any other
+    # resolution the tick reconstruction must refuse instead of rounding.
+    note = {**_MIDI_NOTE, "time_quarters": 0, "duration_quarters": duration_quarters}
+    assert file_bridge.piano_roll_state_digest(_digest_export([note], ppq=ppq)) is None
+
+
+@pytest.mark.parametrize("state", [
+    _digest_export([{**_MIDI_NOTE, "duration_quarters": 0}]),  # zero-length note
+    _digest_export([{**_MIDI_NOTE, "time_quarters": (2**31 - 1) / 96, "duration_quarters": 1 / 96}]),
+])
+def test_piano_roll_state_digest_refuses_unrepresentable_note_spans(state):
+    assert file_bridge.piano_roll_state_digest(state) is None
+
+
+@pytest.mark.parametrize("midi", [-1, 128, "60", True])
+def test_piano_roll_state_digest_refuses_invalid_midi(midi):
+    assert file_bridge.piano_roll_state_digest(
+        _digest_export([{**_MIDI_NOTE, "midi": midi}])) is None
+
+
+def test_piano_roll_state_digest_refuses_nonfinite_note_fields():
+    # json.dumps(allow_nan=False) inside the row encoder must turn a NaN note
+    # field into a None digest, not a crash or a lossy hash.
+    note = {**_MIDI_NOTE, "velocity": float("nan")}
+    assert file_bridge.piano_roll_state_digest(_digest_export([note])) is None
+
+
+def test_piano_roll_state_digest_is_canonical_across_order_and_selection():
+    """The digest sorts rows and drops the editor-only ``selected`` flag: the
+    same score must hash identically however the script enumerated it."""
+    note_a = dict(_MIDI_NOTE)
+    note_b = {"midi": 62, "time_quarters": 1.0, "duration_quarters": 0.5,
+              "velocity": 0.5, "pan": -0.25, "color": 3}
+    digest = file_bridge.piano_roll_state_digest
+    assert digest(_digest_export([note_a, note_b])) == digest(_digest_export([note_b, note_a]))
+    assert digest(_digest_export([{**note_a, "selected": True}, note_b])) == \
+        digest(_digest_export([note_a, note_b]))
+
+
+def test_piano_roll_state_digest_distinguishes_note_content():
+    note_a = dict(_MIDI_NOTE)
+    note_b = {"midi": 62, "time_quarters": 1.0, "duration_quarters": 0.5, "velocity": 0.5}
+    digest = file_bridge.piano_roll_state_digest
+    assert digest(_digest_export([{**note_a, "velocity": 0.9}, note_b])) != \
+        digest(_digest_export([note_a, note_b]))
+
+
+def test_piano_roll_state_digest_of_an_empty_score_is_stable():
+    """An empty score is a valid pre-state (clear reservations depend on it):
+    its digest must be a stable value, never None."""
+    digest = file_bridge.piano_roll_state_digest
+    empty = digest(_digest_export([]))
+    assert empty == digest({"ppq": 96, "noteCount": 0, "notes": []})
+    assert isinstance(empty, str) and len(empty) == 64
+
+
+def test_late_receipt_with_a_foreign_target_is_not_reconciled_from_the_state_file(
+        native_piano_roll, monkeypatch):
+    """Step 1 of receipt verification trusts a late receipt only when its
+    recorded target matches the reservation: a fully valid receipt claiming a
+    different pattern must fall through to the export readback and resolve
+    there ("not_applied"), never as a reconciled piano_roll_state readback."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        return {"ok": True}  # bound run: callback lost
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    lost = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    record = client.recovery_status()
+    receipt = {"request_id": lost["request_id"], "target": {"channel": 0, "pattern": 2},
+               "identity": record["identity"], "pid": os.getpid(),
+               "noteCount": 2, "notes": [
+                   {"midi": 55, "time_quarters": 1.0, "duration_quarters": 0.25,
+                    "time_bars": 0.25, "duration_bars": 0.0625},
+                   {"midi": 60, "time_quarters": 0.0, "duration_quarters": 0.25,
+                    "time_bars": 0.0, "duration_bars": 0.0625}],
+               "errors": [], "action_count": 1, "completed_actions": 1, "applied_count": 1,
+               "ppq": 96, "quarters_per_bar": 4}
+    assert file_bridge._valid_receipt(receipt, lost["request_id"])
+    file_bridge.STATE_FILE.write_text(json.dumps(receipt), encoding="utf-8")
+    resolved = client.acknowledge_recovery(lost["request_id"])
+    assert resolved["status"] == "not_applied"
+    assert resolved["readback_source"] == "piano_roll_export"
+    assert resolved["readback_state_digest"] == resolved["pre_state"]["digest"]
+    assert resolved["readback_note_count"] == 1
+    assert [n.number for n in native.score.notes] == [55]
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({"action_count": 2, "completed_actions": 1, "applied_count": 1,
+      "errors": [{"index": 1, "action": "transpose", "error": "second action failed"}]}, "partial"),
+    ({"rejected_before_execution": True, "action_count": 2, "completed_actions": 0,
+      "applied_count": 0,
+      "errors": [{"index": 0, "action": "clear", "error": "refused before mutating"}]}, "rejected"),
+])
+def test_late_receipt_partial_and_rejected_dispositions(
+        native_piano_roll, monkeypatch, changes, expected):
+    """A late receipt with per-action errors still resolves automatically:
+    completed < total reads as "partial" and a pre-execution refusal as
+    "rejected", both straight from the receipt - no export round-trip may run."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        return {"ok": True}  # bound run: callback lost
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    lost = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    record = client.recovery_status()
+    receipt = {"request_id": lost["request_id"], "target": record["target"],
+               "identity": record["identity"], "pid": os.getpid(),
+               "noteCount": 2, "notes": [
+                   {"midi": 55, "time_quarters": 1.0, "duration_quarters": 0.25,
+                    "time_bars": 0.25, "duration_bars": 0.0625},
+                   {"midi": 60, "time_quarters": 0.0, "duration_quarters": 0.25,
+                    "time_bars": 0.0, "duration_bars": 0.0625}],
+               "errors": [], "action_count": 1, "completed_actions": 1, "applied_count": 1,
+               "ppq": 96, "quarters_per_bar": 4}
+    receipt.update(changes)
+    assert file_bridge._valid_receipt(receipt, lost["request_id"])
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("a valid late receipt resolves without an export")))
+    file_bridge.STATE_FILE.write_text(json.dumps(receipt), encoding="utf-8")
+    resolved = client.acknowledge_recovery(lost["request_id"])
+    assert resolved["status"] == expected
+    assert resolved["readback_source"] == "piano_roll_state"
+    assert resolved["readback_note_count"] == 2
+
+
+def test_selection_mismatch_during_recovery_stays_unknown(native_piano_roll, monkeypatch):
+    """A Piano Roll target that moved since the reservation cannot be verified
+    from readback: the probe refuses with a specific reason and the receipt
+    stays operator-gated ("unknown")."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        return {"ok": True}  # bound run: callback lost
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+
+    def moved_selection(action, *_args):
+        result = dict(_PROBES[action])
+        if action == "project.metadata":
+            result["selected_pattern"] = 2  # the user clicked another pattern
+        return {"ok": True, "result": result}
+
+    monkeypatch.setattr(client, "_wait_for_response", moved_selection)
+    lost = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    with pytest.raises(RPCError, match="Selection no longer matches"):
+        client.acknowledge_recovery(lost["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+
+
+def test_clear_recovery_refuses_when_the_readback_export_fails(native_piano_roll, monkeypatch):
+    """The no-pre-state clear carve-out needs an actual export: when the
+    unbound export round-trip fails, the clear stays unknown instead of being
+    guessed from a missing readback."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    identity = client._require_heartbeat("t", 0)["identity"]
+    record = client.reserve_piano_roll(identity, {"channel": 0, "pattern": 1}, kind="clear")
+    client.finish_piano_roll(record, "unknown")
+    native.score.notes.clear()  # the clear landed before the callback was lost
+
+    def trigger(*_, publish=None, **kwargs):
+        return {"ok": False, "reason": "export unavailable"}  # no state, nothing applied
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    with pytest.raises(RPCError, match="Readback export failed"):
+        client.acknowledge_recovery(record["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+
+
+def test_unstable_readback_refuses_the_not_applied_proof(native_piano_roll, monkeypatch):
+    """A callback stalled mid-flight could land between the two recovery
+    exports: if the score is not still untouched a beat later, the "never
+    applied" proof is refused and the receipt stays operator-gated."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    deliver = False
+    real_export = file_bridge.export_piano_roll_state
+    export_calls = {"n": 0}
+
+    def shifting_export(*args, **kwargs):
+        export_calls["n"] += 1
+        state = real_export(*args, **kwargs)
+        if export_calls["n"] == 3:
+            state = copy.deepcopy(state)
+            state["notes"][0]["velocity"] = 0.9  # the stalled callback just landed
+        return state
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        if deliver:
+            script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state", shifting_export)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    lost = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    with pytest.raises(RPCError, match="not stable"):
+        client.acknowledge_recovery(lost["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+    assert export_calls["n"] == 3  # staging pre-capture, recovery readback, stability re-export
+
+
+def test_redispatch_leaves_no_pending_queue_residue(native_piano_roll, monkeypatch):
+    """Queue lifecycle across a lost-callback recovery: the neutralized lease
+    and the consumed redispatch must never leave a pending request queued in
+    the Piano Roll folder."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    deliver = False
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        if deliver:
+            script["apply"]()
+        return {"ok": True}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    _idle_probes(monkeypatch, client)
+    actions = [{"action": "add_notes",
+                "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}]
+    lost = file_bridge.stage_and_run(actions, channel=0, pattern=1, wait_sec=0.05)
+    assert not lost["ok"] and lost["status"] == "unknown"
+    assert file_bridge._read_json(file_bridge.REQUEST_FILE) == []
+    assert client.acknowledge_recovery(lost["request_id"])["status"] == "not_applied"
+    deliver = True
+    again = file_bridge.stage_and_run(actions, channel=0, pattern=1, wait_sec=3.0)
+    assert again["ok"] and again["status"] == "completed"
+    # The consumed lease never lingers as a pending request in the tmp PR_DIR.
+    assert file_bridge._read_json(file_bridge.REQUEST_FILE) == []
+    assert not file_bridge._has_pending_request(file_bridge.REQUEST_FILE)
+
+
+def test_reservation_drops_malformed_pre_state_and_kind(native_piano_roll, monkeypatch):
+    """A malformed pre-state capture or an unknown kind must not poison the
+    reservation: the record carries neither key, so automatic recovery refuses
+    to guess while the operator disposition stays available."""
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    client = get_client()
+    identity = client._require_heartbeat("t", 0)["identity"]
+    record = client.reserve_piano_roll(identity, {"channel": 0, "pattern": 1},
+                                       pre={"digest": 5, "note_count": "x"}, kind="bogus")
+    assert "kind" not in record and "pre_state" not in record
+    assert record["target"] == {"channel": 0, "pattern": 1}
+    client.finish_piano_roll(record, "unknown")
+    _idle_probes(monkeypatch, client)
+    with pytest.raises(RPCError, match="No automatic readback for this request"):
+        client.acknowledge_recovery(record["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+    record = client.acknowledge_recovery(record["request_id"],
+                                         operator_disposition="operator_acknowledged")
+    assert record["status"] == "operator_acknowledged"
+
+
 def test_piano_roll_ambiguous_readback_stays_blocked_with_reason(native_piano_roll, monkeypatch):
     """A changed score is unresolvable from readback: stay blocked, leave the
     operator dispositions available, and refuse automatic resolution."""
