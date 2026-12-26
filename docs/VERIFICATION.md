@@ -1,6 +1,6 @@
 # Verification and acceptance protocol
 
-Batch 01 representative qualification is recorded in [BASELINE.md](BASELINE.md). Batch 02 corrective qualification is in progress. This document defines required evidence; it does not certify untested behavior.
+Batch 01 representative qualification is recorded in [BASELINE.md](BASELINE.md). Batches 01-12 are closed; the release-qualification candidate (1.0.0+batch12.1, commit 1306afe, 2026-12-26) passed the full offline gate set (suite, ruff, TOOLS.md, stdio 15 truthful tools, flbench 50/50 strict, wheel + clean-install stdio) and a live same-generation recovery drill plus a from-clean-start house production on disposable fixtures. Known public skips: macOS is not live-qualified; the Codex Desktop adversarial pass remains deferred. This document defines required evidence; it does not certify untested behavior.
 
 ## Evidence and gate status
 For every required capability or batch check, record revision, FL Studio version/edition/API, OS/client/bridge version, fixture identity, action/input, expected result, observed result, artifact or log location, verdict and limitations. Use PASS, FAIL, BLOCKED, NOT RUN or NOT APPLICABLE with rationale. Never count simulated or static tests as live DAW success. Verify actual output and run relevant earlier regressions. Required skipped or blocked cases prevent batch advancement. No promise of absence of every defect; gate means no known material defects within verified scope.

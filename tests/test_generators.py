@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from fl_studio_mcp.tools.generators import (
-    CHORDS, COMMON_PROGRESSIONS, DRUM_PATTERNS, SCALES,
-    _chord_midi, _parse_root,
+    CHORDS, CLAP, CLHAT, COMMON_PROGRESSIONS, DRUM_PATTERNS, KICK, OPHAT,
+    SCALES, SNARE, _chord_midi, _parse_root,
 )
 
 
@@ -62,3 +62,19 @@ def test_drum_patterns_are_16_steps():
         for drum, hits in grid.items():
             assert len(hits) == 16, f"{name}/{drum} has {len(hits)} steps"
             assert all(h in (0, 1) for h in hits), f"{name}/{drum} has non-bit value"
+
+
+def test_house_style_matches_the_reference_pack():
+    """Fail-to-pass for the Batch-13 live production finding: the built-in
+    house style used to put open hats on odd 16ths (the reference pack's
+    own "garage, not house" trap), carried the offbeat 8ths on the closed
+    hat, and had no clap. It must match
+    skills/drum-programming-genre/references/house.md exactly."""
+    grid = DRUM_PATTERNS["house"]
+    on = lambda voice: [i for i, hit in enumerate(grid[voice]) if hit]
+    assert on(KICK) == [0, 4, 8, 12]
+    assert on(CLAP) == [4, 12]
+    assert on(OPHAT) == [2, 6, 10, 14]
+    assert all(step % 2 == 0 for step in on(OPHAT)), "odd-16th open hats are garage, not house"
+    assert on(CLHAT) == [s for s in range(16) if s not in (2, 6, 10, 14)]
+    assert not grid.get(SNARE)  # the clap carries beats 2 and 4 in house

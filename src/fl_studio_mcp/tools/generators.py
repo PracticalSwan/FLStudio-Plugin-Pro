@@ -155,10 +155,15 @@ DRUM_PATTERNS: dict[str, dict[int, list[int]]] = {
         CLHAT: [0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0],
     },
     "house": {
+        # Matches the authored house reference pack
+        # (skills/drum-programming-genre/references/house.md): four-on-floor
+        # kick, clap on beats 2 and 4, open hats on the offbeat 8ths
+        # {2,6,10,14} — NOT on 16th offbeats, which the pack flags as garage —
+        # and closed hats on every remaining 16th.
         KICK:  [1,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0],
-        SNARE: [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0],
-        CLHAT: [0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0],
-        OPHAT: [0,0,0,0, 0,0,0,1, 0,0,0,0, 0,0,0,1],
+        CLAP:  [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0],
+        CLHAT: [1,1,0,1, 1,1,0,1, 1,1,0,1, 1,1,0,1],
+        OPHAT: [0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0],
     },
     "amen_break": {
         KICK:  [1,0,0,0, 0,0,1,0, 0,0,1,0, 0,0,0,0],

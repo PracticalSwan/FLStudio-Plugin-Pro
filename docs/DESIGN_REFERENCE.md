@@ -7,11 +7,13 @@ estimated from screenshots). Adaptation decisions are marked **[adaptation]**.
 
 ## License and attribution
 
-- Figma Community files are generally published under CC BY 4.0 (adaptation and
-  commercial use permitted with attribution); the specific file's creator and
-  publication license were not verifiable at extraction time. Attribute this
-  file as the visual-language reference in any distribution that carries the
-  panel's UI. **[adaptation]** Do not copy the reference's customer-management
+- Creator identified 2026-12-26: **Majid Valizadeh (@majidvz)** — Figma Community
+  file https://www.figma.com/community/file/1372994776309654608 . Community
+  files are generally published under CC BY 4.0 (adaptation and commercial use
+  permitted with attribution); the per-file license string is client-rendered
+  and remains unconfirmed — confirm from the file page before any distribution
+  that carries the panel's UI, and attribute this file as the visual-language
+  reference regardless. **[adaptation]** Do not copy the reference's customer-management
   content, branding, illustrations or account system.
 - Typeface: the reference uses **Neue Montreal** (Pangram Pangram — free-to-try
   does not grant embedding/redistribution rights). **[adaptation]** Use

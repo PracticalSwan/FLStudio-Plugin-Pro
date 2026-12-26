@@ -1,7 +1,10 @@
 /* FL Studio Plugin Pro — control panel design (Batch 11 design-of-record).
-   Tokens extracted from the Admin Panel Dashboard reference (see
-   docs/DESIGN_REFERENCE.md); compact desktop adaptations marked in the docs.
-   Static design artifact: no framework, viewable directly in a browser. */
+   Visual-language reference: "Admin Panel Dashboard" Figma Community file by
+   Majid Valizadeh (@majidvz), https://www.figma.com/community/file/1372994776309654608
+   (license per that file's page; only non-copyrightable design tokens were
+   used — no content, branding or illustrations were copied). Compact desktop
+   adaptations are described in the project docs (docs/DESIGN_REFERENCE.md,
+   not shipped in the wheel). Static design artifact: no framework. */
 
 :root {
   /* colors (reference tokens) */

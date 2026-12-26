@@ -157,7 +157,15 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   press (60 ms) and the menu settle is awaited before the mutation trigger;
   measured live: 3/3 lease consumptions at the derived row paced, unpredictable
   misses unpaced. Evidence: `evidence/round3/deadlock_resolution_20261225.jsonl`
-  (private).
+  (private). Residual risk: a wrong-row launch can still happen (a factory
+  tool dialog may open between drills) — never retry a failed trigger blind;
+  close any factory dialog and let the fail-closed refusal gate handle it.
+- ⚠ **Tracked-write receipt lag (observed 2026-12-26):** through the MCP-server
+  path, the first write after a rapid burst of writes can return an in-result
+  `unknown` status with no FL-side log line and no native change (the wake/consume
+  window was missed). The write did not apply: inspect native state, then resolve
+  with `flmcp recover --acknowledge-inspected REQUEST_ID`. Fail-closed as always;
+  do not assume the mutation landed.
 
 - Requests are single-use and expire within 15 seconds. Failed triggers and
   missing or malformed receipts empty the pending queue and return an unknown

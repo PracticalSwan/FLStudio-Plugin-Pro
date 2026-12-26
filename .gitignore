@@ -6,6 +6,8 @@
 /.codegraph/
 /evidence/
 
+/uv.lock
+
 # Credentials and local configuration
 .env
 .env.*
