@@ -340,8 +340,10 @@ def test_tunnel_start_spawns_detached_never_the_interactive_launch(windows, monk
     output) — never startup.launch, never an interactive child."""
     import subprocess
 
-    if not panel._windows():
-        pytest.skip("flmcp start/stop is Windows-qualified")
+    if not hasattr(subprocess, "DETACHED_PROCESS"):
+        # The windows fixture fakes os.name; the detached-spawn flags only
+        # exist on Windows, which is the only qualified start/stop platform.
+        pytest.skip("detached-spawn flags are Windows-only")
 
     config_path = tmp_path / "start-config.json"
     monkeypatch.setattr(startup, "_CONFIG", config_path)
@@ -584,6 +586,9 @@ def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, s
     """Pre-validation names the missing piece; with everything recorded the
     supervisor spawns detached (creationflags, log file, --profile full)."""
     import subprocess
+
+    if not hasattr(subprocess, "DETACHED_PROCESS"):
+        pytest.skip("detached-spawn flags are Windows-only")
     from fl_studio_mcp import tunnel_launch
 
     _stored_config(monkeypatch, tmp_path)
