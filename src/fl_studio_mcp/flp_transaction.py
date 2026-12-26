@@ -352,7 +352,11 @@ def resolve_live_project_path(
         pool: dict[str, tuple[Path, bool]] = {}
         for candidate_path, _ranks in entries[:12]:
             try:
-                pool.setdefault(str(candidate_path.expanduser().resolve()).casefold(),
+                # The exact resolved string keys the pool on every platform:
+                # resolve() canonicalizes to the true on-disk case, so the same
+                # file arriving via both sources dedupes, while case-variant
+                # files on case-sensitive filesystems stay distinct.
+                pool.setdefault(str(candidate_path.expanduser().resolve()),
                                 (candidate_path, False))
             except (OSError, ValueError):
                 continue
@@ -361,8 +365,7 @@ def resolve_live_project_path(
                 resolved_l = Path(candidate_path).expanduser().resolve()
             except (OSError, ValueError):
                 continue
-            key_l = str(resolved_l).casefold() if _case_insensitive_fs() else str(resolved_l)
-            pool.setdefault(key_l, (resolved_l, True))
+            pool.setdefault(str(resolved_l), (resolved_l, True))
         if not pool:
             return _unsaved("no_saved_project_in_window_title", window_title=window_title)
         if not live_fingerprint:
@@ -405,10 +408,10 @@ def resolve_live_project_path(
             if wanted == candidate_fp:
                 matches.append(resolved_c)
                 if from_argv:
-                    argv_resolved.add(str(resolved_c).casefold())
+                    argv_resolved.add(str(resolved_c))
         if len(matches) == 1:
             resolved = matches[0]
-            argv_only = str(resolved).casefold() in argv_resolved
+            argv_only = str(resolved) in argv_resolved
             return {
                 "ok": True,
                 "path": str(resolved),
