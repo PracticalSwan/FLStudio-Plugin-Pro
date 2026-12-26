@@ -340,6 +340,9 @@ def test_tunnel_start_spawns_detached_never_the_interactive_launch(windows, monk
     output) — never startup.launch, never an interactive child."""
     import subprocess
 
+    if not panel._windows():
+        pytest.skip("flmcp start/stop is Windows-qualified")
+
     config_path = tmp_path / "start-config.json"
     monkeypatch.setattr(startup, "_CONFIG", config_path)
     monkeypatch.setattr(startup, "load_config",
