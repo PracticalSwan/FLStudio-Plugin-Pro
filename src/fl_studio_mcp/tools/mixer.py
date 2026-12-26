@@ -29,32 +29,46 @@ PEAK_SAMPLE_INTERVAL = 0.05
 METER_SETTLE = 0.3  # after a start, the meters still hold the last level heard
 
 
-def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int, str], int, bool]:
-    """Sample mixer.peaks for `seconds`, holding each track's loudest linear peak."""
+def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int, str], int, bool, bool]:
+    """Sample mixer.peaks for `seconds`, holding each track's loudest linear peak.
+
+    Returns `interrupted` when playback stopped externally during the window
+    (operator interaction, device close): the held peaks then cover only the
+    played portion, and the caller must report that instead of presenting a
+    full-phrase measurement."""
     seconds = min(120.0, max(1.0, float(seconds)))
     client = get_client()
     started = False
     if play and not client.call("transport.status").get("is_playing"):
         client.call("transport.start")
         started = True
+    expect_playing = started or bool(client.call("transport.status").get("is_playing"))
     held: dict[int, float] = {}
     names: dict[int, str] = {}
     samples = 0
+    interrupted = False
     begin = time.monotonic()
+    last_status = begin
     try:
         while time.monotonic() - begin < seconds:
             result = client.call("mixer.peaks", include_silent=False)
-            if not started or time.monotonic() - begin >= METER_SETTLE:
+            now = time.monotonic()
+            if not started or now - begin >= METER_SETTLE:
                 samples += 1
                 for t in result.get("tracks", []):
                     level = max(float(t.get("left") or 0), float(t.get("right") or 0))
                     held[t["track"]] = max(held.get(t["track"], 0.0), level)
                     names[t["track"]] = t.get("name")
+            if expect_playing and now - last_status >= 1.0:
+                last_status = now
+                if not client.call("transport.status").get("is_playing"):
+                    interrupted = True  # playback died mid-window; silence proves nothing more
+                    break
             time.sleep(PEAK_SAMPLE_INTERVAL)
     finally:
         if started:
             client.call("transport.stop")
-    return held, names, samples, started
+    return held, names, samples, started, interrupted
 
 
 @contextmanager
@@ -1415,11 +1429,19 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         starts/stops playback and restores original playhead, loop mode, and Playlist selection.
         """
         with _section(start_bar, end_bar) as (section, was_playing):
-            held, names, samples, started = _watch_peaks(seconds, play or was_playing)
+            held, names, samples, started, interrupted = _watch_peaks(seconds, play or was_playing)
         tracks = [{"track": t, "name": names.get(t), "peak": round(v, 4),
                    "peak_db": mix_doctor.to_db(v), "clipping": v >= mix_doctor.CLIP}
                   for t, v in sorted(held.items(), key=lambda kv: -kv[1])]
-        return {"seconds": seconds, "section": section, "samples": samples, "started_playback": started, "tracks": tracks}
+        result: dict[str, Any] = {"seconds": seconds, "section": section, "samples": samples,
+                                  "started_playback": started, "transport_interrupted": interrupted,
+                                  "tracks": tracks}
+        if interrupted:
+            result["hint"] = ("playback stopped externally during the measurement window "
+                              "(operator interaction or device close): peaks cover only the "
+                              "played portion - keep FL Studio untouched and re-run for a "
+                              "full-phrase reading")
+        return result
 
     @tools.write("Diagnose Mix", idempotent=False)
     def mixer_diagnose(
@@ -1447,11 +1469,17 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         """
         held = None
         section = {}
+        interrupted = False
         if listen_seconds > 0 or start_bar is not None or end_bar is not None:
             with _section(start_bar, end_bar) as (section, _):
-                held, _names, _samples, _started = _watch_peaks(listen_seconds or 8.0, True)
+                held, _names, _samples, _started, interrupted = _watch_peaks(listen_seconds or 8.0, True)
         snapshot = get_client().call("mixer.snapshot")
         result = mix_doctor.diagnose(snapshot, held)
+        if interrupted:
+            result["transport_interrupted"] = True
+            result["hint"] = ("playback stopped externally during the listening window: "
+                              "level evidence covers only the played portion - keep FL "
+                              "Studio untouched and re-run for a full diagnosis")
         if describe_toolsets is not None:
             availability = describe_toolsets()
             enabled = availability["groups"]["mixer"]["enabled_tools"]
@@ -1716,7 +1744,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         """
         def measure():
             with _section(start_bar, end_bar):
-                held, _, _, _ = _watch_peaks(listen_seconds, True)
+                held, _, _, _, _ = _watch_peaks(listen_seconds, True)
             return held
 
         tracks = get_client().call("mixer.snapshot")["tracks"]
@@ -1806,12 +1834,15 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                         raise ValueError("Stop recording before measuring peaks")
                     if not status.get("is_playing"):
                         cleanup.callback(client.call, "transport.setPosition", unit="ticks", position=status["position_ticks"])
-                held, _names, samples, _started = _watch_peaks(measure_seconds or 8.0, True)
+                held, _names, samples, _started, watch_interrupted = _watch_peaks(measure_seconds or 8.0, True)
             peak = held.get(track, 0)
             measured = mix_doctor.to_db(peak) if math.isfinite(peak) else None
             response.update({"section": section, "samples": samples, "measured_peak_db": measured,
                              "measurement": "track-output peak estimate from the FL mixer meter",
                              "threshold": None})
+            if watch_interrupted:
+                response["transport_interrupted"] = True
+                response["measurement"] += " (playback stopped externally mid-window; partial evidence)"
             if measured is None:
                 return {**response, "ok": False, "plan": None, "error": "No signal measured on this track"}
             values, _, threshold = fx_intents.settings(intent, amount, freq_hz, measured)
@@ -2130,7 +2161,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         source_peak_db: float | None = None
         if measure_seconds > 0 or start_bar is not None or end_bar is not None:
             with _section(start_bar, end_bar):
-                held, _, _, _ = _watch_peaks(measure_seconds or 4.0, True)
+                held, _, _, _, _ = _watch_peaks(measure_seconds or 4.0, True)
             peak = held.get(source_track, 0.0)
             source_peak_db = mix_doctor.to_db(peak) if peak > 0 else None
         plan = mix_macros.plan_sidechain(

@@ -234,8 +234,9 @@ def test_watch_peaks_holds_the_max_and_stops_what_it_started(monkeypatch):
     clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    held, names, samples, started = mixer_tools._watch_peaks(1.0, True)
+    held, names, samples, started, interrupted = mixer_tools._watch_peaks(1.0, True)
     assert started is True and samples > 0
+    assert interrupted is True  # the fake never reports playing after the start
     assert client.calls[:2] == ["transport.status", "transport.start"]
     assert client.calls[-1] == "transport.stop"
     assert held[2] == 0.3 and abs(held[0] - 0.1 * client.n) < 1e-9
@@ -249,7 +250,8 @@ def test_watch_peaks_leaves_running_playback_alone(monkeypatch):
     clock = iter([0.0] + [0.5 * i for i in range(1, 100)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    _held, _names, _samples, started = mixer_tools._watch_peaks(1.0, True)
+    _held, _names, _samples, started, interrupted = mixer_tools._watch_peaks(1.0, True)
+    assert interrupted is False
     assert started is False
     assert "transport.start" not in client.calls and "transport.stop" not in client.calls
 
@@ -399,7 +401,7 @@ def test_gain_stage_dry_run_then_apply_remeasures_master(monkeypatch):
             return {"track": p["track"], "expected_db": p["db"]}
         return {"volume_db": -6 if p["track"] == 0 else -12}
     samples = iter([{0: .5, 1: 1}, {0: .5, 1: 1}, {0: 1}, {0: .5}])
-    monkeypatch.setattr(mixer_tools, "_watch_peaks", lambda *_: (next(samples), {}, 2, True))
+    monkeypatch.setattr(mixer_tools, "_watch_peaks", lambda *_: (next(samples), {}, 2, True, False))
     monkeypatch.setattr(mixer_tools, "get_client", lambda: SimpleNamespace(call=call))
     monkeypatch.setattr(mixer_tools.mix_session, "save", lambda *_, **__: events.append("save"))
     fn = _tool("mixer_gain_stage")
@@ -427,3 +429,31 @@ def test_mutating_mixer_tools_are_not_read_only(monkeypatch):
 
     monkeypatch.setenv("FLMCP_TOOLSETS", "all")
     run(exercise)
+
+
+def test_watch_peaks_reports_external_stop(monkeypatch):
+    """If playback dies mid-window (operator interaction, device close), the
+    watch must say so instead of presenting a partial capture as a full
+    phrase - the b15 ChatGPT round measured next to operator interference."""
+    client = PeakClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    _held, _names, samples, started, interrupted = mixer_tools._watch_peaks(2.0, True)
+    assert started is True and interrupted is True and samples > 0
+    assert client.calls[-1] == "transport.stop"
+    assert client.calls.count("transport.status") >= 2  # entry probe + periodic check
+
+
+def test_watch_peaks_completes_when_playback_persists(monkeypatch):
+    client = PeakClient(playing=True)
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.05 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    _held, _names, samples, _started, interrupted = mixer_tools._watch_peaks(1.0, True)
+    assert interrupted is False and samples > 0

@@ -5,6 +5,15 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Playback-window honesty (2026-12-27, operator report "user interference stops the transport"):
+  the live action journal proved the only transport stops during the ChatGPT session were the
+  peak-measurement windows' own designed play/stop, and a controlled interference drill
+  (minimize/restore, in-window clicks and wheel while playing on FL 26.2.1 + `1FL Studio ASIO`)
+  stopped nothing. The real gap was silence: `_watch_peaks` never checked whether playback was
+  still alive, so an external stop mid-window silently under-measured. All three watchers
+  (`mixer_peak_watch`, `mixer_diagnose`, level-aware `mixer_apply_intent`) now poll the transport
+  status during the window and report `transport_interrupted` with a re-run hint when playback
+  died externally.
 - Post-qualification corrective round (2026-12-27, build `1.0.0+batch13.1`): the live ChatGPT session exposed
   that `project_save` cannot resolve a project opened from FL's command line — such projects (double-click
   included) never enter FL's recent-files list, so after edits drifted the fingerprint the resolver only saw

@@ -89,6 +89,15 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   handles, so a render's rate cannot be pinned from the file alone.
   [Image-Line command-line export reference](https://www.image-line.com/fl-studio-learning-content/fl-studio-online-manual/html/fformats_save_export.htm#commandline_export).
 - `project_save` verifies an unambiguous existing project, changed-file hash and cleared dirty flag. Use File > Save as in FL Studio to select a new destination. The MIDI `FPT_SaveNew` command creates a new version beside the project, so the bridge rejects Save As before dispatch. Projects opened from FL's command line (double-click included) never enter FL's recent-files list (observed live 2026-12-27), so resolution additionally reads FL's process command line and requires the launch-argument file to exist — and, for titles that do not name the file, to content-match the live fingerprint — before saving in place. [Batch 02 status](BATCH02.md) · [FL Studio File menu](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/menu_file.htm)
+- Playback-verification windows (`mixer_peak_watch`, `mixer_diagnose`, level-aware
+  `mixer_apply_intent`) start playback, hold peak meters for the requested seconds, and stop
+  playback again when the window ends — an operator watching FL sees the transport stop even
+  though nothing reacted to their input (live-checked 2026-12-27: minimize/restore, window
+  clicks and wheel scrolling while playing do NOT stop transport on FL 26.2.1 with
+  `1FL Studio ASIO`; the action journal showed the only stops were the windows' own). Keep FL
+  untouched during a window for a full-phrase reading; if playback is stopped externally
+  mid-window, the result now reports `transport_interrupted` and covers only the played
+  portion — re-run for complete evidence.
 - ✅ `project_undo` / `project_redo` via `general.undoUp/Down`.
 - ⚠️ `project_undo_history` — returns `count / position / last / hint`
   (per-index entry names are not exposed by FL).
