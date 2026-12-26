@@ -50,8 +50,8 @@ _REMIX_DRUM_GRIDS: dict[str, dict[int, list[int]]] = {
         38: [4, 12],
         42: [0, 2, 4, 6, 8, 10, 12, 14],
     },
-    "house": {
-        36: [0, 4, 8, 12],
+    "house": {  # deliberate simplification: one hat voice, not the authored
+        36: [0, 4, 8, 12],  # reference pack (see generators.DRUM_PATTERNS)
         39: [4, 12],
         42: [2, 6, 10, 14],
     },

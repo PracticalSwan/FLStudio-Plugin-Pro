@@ -1019,6 +1019,17 @@ class BridgeClient:
         digest = piano_roll_state_digest(exported)
         if digest is None:
             raise RPCError("recovery", "Readback export was invalid; refusing to resolve the receipt")
+        def _late_receipt() -> bool:
+            # Transposed-stall check: a callback that lands AFTER the stability
+            # proof voids the "never applied" proof exactly like one landing
+            # before it. Re-running recovery resolves deterministically from
+            # the receipt itself (step 1 above).
+            final = read_state()
+            return bool(_valid_receipt(final, record["request_id"])
+                        and final.get("target") == record.get("target")
+                        and final.get("identity") == record["identity"]
+                        and type(final.get("pid")) is int)
+
         if isinstance(pre, dict):
             if (digest == pre["digest"]
                     and exported.get("ppq") == pre.get("ppq")
@@ -1036,6 +1047,12 @@ class BridgeClient:
                     raise RPCError("recovery",
                                    "Readback is not stable; a late Piano Roll callback may "
                                    "still be in flight; use local operator recovery")
+                if _late_receipt():
+                    raise RPCError("recovery",
+                                   "The Piano Roll callback landed during recovery (a "
+                                   "late receipt appeared): the write is applied, so the "
+                                   "not-applied proof is void; re-run `flmcp recover "
+                                   "--verify-readback` to reconcile from the receipt")
                 return "not_applied", {"readback_source": "piano_roll_export",
                                        "readback_state_digest": digest,
                                        "readback_note_count": exported["noteCount"]}
@@ -1050,6 +1067,11 @@ class BridgeClient:
                 raise RPCError("recovery",
                                "Readback is not stable; a late Piano Roll callback may "
                                "still be in flight; use local operator recovery")
+            if _late_receipt():
+                raise RPCError("recovery",
+                               "The Piano Roll callback landed during recovery (a late "
+                               "receipt appeared); re-run `flmcp recover "
+                               "--verify-readback` to reconcile from the receipt")
             return "reconciled", {"readback_source": "piano_roll_export",
                                   "readback_state_digest": digest,
                                   "readback_note_count": 0}

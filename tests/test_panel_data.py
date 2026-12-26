@@ -552,3 +552,59 @@ def test_not_applied_receipt_activity_row_is_resolved_and_muted():
     assert "not applied" in row
     assert '<span class="status muted"' in row
     assert "pianoroll.callback" in row and "4182" in row
+
+
+# ---------------------------------------------------------------------------
+# Audit round 2026-12-27: fallback coverage, OS seam, template count pin
+# ---------------------------------------------------------------------------
+
+def test_collect_under_broken_providers_still_supplies_every_template_key(isolated, monkeypatch):
+    """Fail-to-pass for the _fallback dicts: with every provider broken, the
+    offline page must still carry every template key (missing keys silently
+    render blank, hiding truth the design promises)."""
+    from fl_studio_mcp import panel
+
+    monkeypatch.setattr(bridge_client, "BridgeClient",
+                        make_bridge(error="simulated down", fail_receipt=True))
+    monkeypatch.setattr(fl_render, "fl_instance_count", boom)
+    monkeypatch.setattr(startup, "load_config", boom)
+    monkeypatch.setattr(startup, "_process_image_name", boom)
+    monkeypatch.setattr(cli, "known_clients", boom)
+    monkeypatch.setattr(cli, "fl_midi_inputs", boom)
+    import fl_studio_mcp.midi_wake as midi_wake
+    monkeypatch.setattr(midi_wake, "midi_output_names", boom)
+    closed_bridge(monkeypatch)
+
+    for page in ("overview", "connections", "capabilities", "activity", "settings"):
+        template = (panel.TEMPLATES_DIR / f"{page}.html").read_text(encoding="utf-8")
+        keys = set(panel._PLACEHOLDER.findall(template))
+        missing = keys - set(panel_data.collect(page))
+        assert not missing, (page, sorted(missing))
+
+
+def test_can_start_keys_on_the_os_not_the_test_host(isolated, monkeypatch):
+    """The Start button's enabled state is decided by os.name at collect time;
+    pin it on any host by patching the flag both ways."""
+    closed_bridge(monkeypatch)
+    monkeypatch.setattr(os, "name", "nt")
+    assert panel_data.collect("connections")["can_start"] == "1"
+    monkeypatch.setattr(os, "name", "posix")
+    assert panel_data.collect("connections")["can_start"] == ""
+
+
+def test_capabilities_template_states_the_live_flat_count(isolated, monkeypatch):
+    """Fail-to-pass for the free-floating '26N flat actions' prose in the
+    capabilities template: it must match the live registry (266 shipped stale
+    once already)."""
+    from anyio import run
+
+    from fl_studio_mcp import panel
+    from fl_studio_mcp.server import build_app
+
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+    total = len(run(build_app().list_tools))
+    template = (panel.TEMPLATES_DIR / "capabilities.html").read_text(encoding="utf-8")
+    import re as _re
+
+    stated = {int(n) for n in _re.findall(r"(\d+) flat actions", template)}
+    assert stated == {total}, (stated, total)

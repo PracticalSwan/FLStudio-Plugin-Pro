@@ -5,7 +5,7 @@ Verified per-client setup for FL Studio Plugin Pro. Every value below is a place
 Server entry points used here:
 
 - Local stdio: `python -m fl_studio_mcp serve` from an installed package (console alias `flmcp`).
-- Restricted remote read/tempo profiles over Streamable HTTP: `flmcp serve-http`.
+- Remote profiles over Streamable HTTP (`full` default since 2026-12-26; `read`/`tempo` restricted opt-ins): `flmcp serve-http`.
 - ChatGPT: the dedicated official Secure MCP Tunnel launcher (below).
 
 Prerequisites for every client: FL Studio running with the fLMCP Bridge controller script enabled, the package installed in a project virtual environment, and the client running as the same OS user as FL Studio.

@@ -144,6 +144,16 @@ def _tunnel_state() -> dict:
     state["tunnel_id"] = tunnel_id
     state["profile"] = str(config.get("profile") or "read")
 
+    if tunnel_id:
+        import re
+
+        if re.fullmatch(startup._TUNNEL_ID, tunnel_id) is None:
+            # A hand-edited or corrupt config must not steer reads outside the
+            # runs root; the mutating paths (launch/stop/credential) validate
+            # this already, this read-only consumer must too.
+            state["tunnel_id"] = ""
+            tunnel_id = ""
+            state["config_note"] = "stored tunnel id is invalid; fix it in Settings or flmcp start"
     root = startup._RUNS / tunnel_id if tunnel_id else None
     if root is None or not root.is_dir():
         note = "no dedicated tunnel run directory (flmcp start has not been used)"

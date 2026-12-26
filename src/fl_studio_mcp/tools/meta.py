@@ -408,15 +408,22 @@ def register(
 
         base = (Path(__file__).resolve().parents[1] / "skills").resolve()
         if not name:
-            names = sorted(item.name for item in base.iterdir()
-                           if (item / "SKILL.md").is_file()) if base.is_dir() else []
+            try:
+                names = sorted(item.name for item in base.iterdir()
+                               if (item / "SKILL.md").is_file()) if base.is_dir() else []
+            except OSError as exc:
+                raise ToolError(f"Cannot list skills: {exc}") from None
             return {"skills": names}
         if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) is None:
             raise ToolError("Skill name must be lowercase letters, digits and hyphens")
         target = (base / name / "SKILL.md").resolve()
         if not target.is_relative_to(base) or not target.is_file():
             raise ToolError(f"Unknown skill {name!r}; call this tool with no argument to list skills")
-        text = target.read_text(encoding="utf-8", errors="replace")[:65536]
+        try:
+            with target.open("rb") as fh:
+                text = fh.read(65536).decode("utf-8", errors="replace")  # byte-bounded
+        except OSError as exc:
+            raise ToolError(f"Cannot read skill {name!r}: {exc}") from None
         return {"name": name, "path": str(target), "text": text}
 
     @tools.read("List fLMCP Toolsets")

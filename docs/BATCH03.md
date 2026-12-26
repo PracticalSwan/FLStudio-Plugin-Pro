@@ -4,7 +4,7 @@
 
 ## Initial capability policy
 
-- Dedicated entrypoint: matching installed Python environment, module fl_studio_mcp.remote_profile. Never use generic full serve as the tunnel target.
+- Dedicated entrypoint: matching installed Python environment, module fl_studio_mcp.remote_profile. Never use generic full serve as the tunnel target. (Superseded 2026-12-26: profile `full` is the tunnel default and by operator decision IS the full serve — same authenticated transport and fail-closed receipts; the restricted `read`/`tempo` opt-ins below are unchanged.)
 - FLMCP_REMOTE_PROFILE=read (default): remote_health, remote_project_metadata, remote_transport_status only. Without FLMCP_REMOTE_TARGET, only health can return live data; the others refuse until a local operator selects the exact controller/project generation.
 - Locally configured FLMCP_REMOTE_TARGET is a strict JSON controller/project identity copied from an independently verified local bridge session on a disposable project. Restart/reload changes generation; no automatic adoption of a different project.
 - Optional FLMCP_REMOTE_PROFILE=tempo requires the explicit target and FLMCP_REMOTE_TEMPOS (two distinct numeric values). Initial proposed test pair 126,127. Adds remote_set_tempo(bpm, expected_bpm, expected_revision). Read remote_transport_status immediately before each newly authorized mutation and copy mutation_revision verbatim. The action is allowed only within the pair, on idle transport, with a generation-bound durable mutation revision, native compare-and-set and independent readback. The tool is non-idempotent. Never refresh the revision to retry an uncertain mutation.

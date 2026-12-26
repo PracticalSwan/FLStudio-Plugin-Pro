@@ -1739,3 +1739,107 @@ def test_piano_roll_ambiguous_readback_stays_blocked_with_reason(native_piano_ro
     record = client.acknowledge_recovery(lost["request_id"],
                                          operator_disposition="operator_acknowledged")
     assert record["status"] == "operator_acknowledged"
+
+
+def test_late_receipt_after_stability_voids_the_not_applied_proof(native_piano_roll, monkeypatch):
+    """Fail-to-pass (audit F1): a callback stalled long enough to land AFTER
+    the stability re-export used to be recorded as not_applied even though the
+    write applied — the next mutation would then duplicate the notes. The
+    recovery must re-check for the original receipt after the stability proof
+    and refuse; re-running resolves from the receipt itself."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    real_export = file_bridge.export_piano_roll_state
+    export_calls = {"n": 0}
+
+    def exporting_and_sneaking(*args, **kwargs):
+        export_calls["n"] += 1
+        state = real_export(*args, **kwargs)
+        if export_calls["n"] == 3:
+            # The stalled callback finally lands: it writes its own receipt
+            # for the ORIGINAL request id while the stability proof is passing.
+            receipt = {
+                "request_id": lost["request_id"],
+                "identity": identity,
+                "pid": 4242,
+                "target": {"channel": 0, "pattern": 1},
+                "action_count": 1,
+                "completed_actions": 1,
+                "applied_count": 1,
+                "noteCount": 1,
+                "notes": [{"midi": 60, "time_quarters": 0.0, "time_bars": 0.0,
+                           "duration_quarters": 0.25, "duration_bars": 0.0625}],
+                "errors": [],
+                "ppq": 96,
+            }
+            with open(file_bridge._path("STATE_FILE"), "w", encoding="utf-8") as fh:
+                json.dump(receipt, fh)
+        return state
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()
+            return {"ok": True}
+        publish()
+        return {"ok": True}
+
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state", exporting_and_sneaking)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    monkeypatch.setattr("fl_studio_mcp.bridge_client.time.sleep", lambda _s: None)
+    _idle_probes(monkeypatch, client)
+    identity = client._require_heartbeat("t", 0)["identity"]
+    lost = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time_bars": 0.0, "duration_bars": 0.25}]}],
+        channel=0, pattern=1, wait_sec=0.05)
+    assert lost["status"] == "unknown"
+    with pytest.raises(RPCError, match="late receipt appeared"):
+        client.acknowledge_recovery(lost["request_id"])
+    assert client.recovery_status()["status"] == "unknown"  # stays blocking, not not_applied
+    assert export_calls["n"] == 3
+
+
+def test_clear_carve_out_refuses_unstable_empty_readback(native_piano_roll, monkeypatch):
+    """The no-pre-state clear carve-out has the same stability requirement as
+    the pre-state path: if the re-export no longer reads empty, a stalled
+    callback may still be in flight and the reconcile is refused."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.bridge_client import RPCError, get_client
+
+    native, script = native_piano_roll
+    client = get_client()
+    real_export = file_bridge.export_piano_roll_state
+    export_calls = {"n": 0}
+
+    def shifting_export(*args, **kwargs):
+        export_calls["n"] += 1
+        state = real_export(*args, **kwargs)
+        if export_calls["n"] == 2:
+            # The clear flow exports twice (no pre-state capture): the second
+            # one is the stability re-export, and the stalled write lands there.
+            state = copy.deepcopy(state)
+            state["notes"] = [{"midi": 60, "time_quarters": 0.0, "time_bars": 0.0,
+                               "duration_quarters": 0.25, "duration_bars": 0.0625}]
+            state["noteCount"] = 1
+        return state
+
+    def trigger(*_, publish=None, **kwargs):
+        if publish is None:
+            script["apply"]()  # exports run for real and produce state
+        return {"ok": True}  # the staged clear itself never applies through the queue
+
+    monkeypatch.setattr(file_bridge, "export_piano_roll_state", shifting_export)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    monkeypatch.setattr("fl_studio_mcp.bridge_client.time.sleep", lambda _s: None)
+    _idle_probes(monkeypatch, client)
+    identity = client._require_heartbeat("t", 0)["identity"]
+    record = client.reserve_piano_roll(identity, {"channel": 0, "pattern": 1}, kind="clear")
+    client.finish_piano_roll(record, "unknown")
+    native.score.notes.clear()  # the clear landed before the callback was lost
+
+    with pytest.raises(RPCError, match="not stable"):
+        client.acknowledge_recovery(record["request_id"])
+    assert client.recovery_status()["status"] == "unknown"
+    assert export_calls["n"] == 2  # readback + stability re-export (no pre-capture for clear)

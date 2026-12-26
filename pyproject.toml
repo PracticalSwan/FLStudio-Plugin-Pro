@@ -13,7 +13,6 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Operating System :: Microsoft :: Windows",
-    "Operating System :: MacOS",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -30,7 +29,8 @@ dependencies = [
 # Heavy, optional dependencies. The core MCP server (transport, mixer, channels,
 # plugins, patterns, piano roll, generators) runs WITHOUT any of these — they are
 # imported lazily, only when a voice-to-MIDI or audio-analysis tool is actually
-# called. Install with:  pip install "flmcp-studio[audio]"
+# called. Install from this checkout:  uv pip install -e ".[audio]"
+# (the PyPI name `flmcp-studio` belongs to an unrelated upstream package).
 [project.optional-dependencies]
 audio = [
     "numpy>=1.23",
@@ -88,7 +88,7 @@ Changelog = "https://github.com/PracticalSwan/FLStudio-Plugin-Pro/blob/main/CHAN
 
 [project.scripts]
 flmcp = "fl_studio_mcp.cli:main"
-flmcp-studio = "fl_studio_mcp.cli:main"  # so `uvx flmcp-studio` finds a command
+flmcp-studio = "fl_studio_mcp.cli:main"  # console alias for `uvx --from <this checkout> flmcp-studio`; the bare PyPI name is an unrelated upstream package
 fl-studio-mcp = "fl_studio_mcp.cli:main"  # legacy alias
 
 [build-system]

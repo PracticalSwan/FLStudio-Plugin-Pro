@@ -101,6 +101,8 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "panel_templates"
 VARIANTS_DIR = TEMPLATES_DIR / "variants"
 
 _MAX_BODY_BYTES = 65536
+_MAX_DRAIN_BYTES = 1024 * 1024  # bodies this small are drained fully: the 413
+                                # is then reliably delivered, keep-alive intact
 _MAX_TEMPLATE_BYTES = 1 << 20
 _MAX_STATIC_BYTES = 4 << 20
 
@@ -325,7 +327,7 @@ def _action_tunnel_stop(form: dict[str, str]) -> tuple[bool, str]:
     from . import startup
 
     try:
-        code = startup.stop(startup.load_config(None, {}))
+        code = startup.stop(startup.load_config(None, {}, launch=False))
     except startup.StartError as exc:
         return False, f"flmcp stop refused: {exc}"
     if code == 0:
@@ -356,7 +358,7 @@ def _action_tunnel_start(form: dict[str, str]) -> tuple[bool, str]:
                        "tunnel-client.exe>` once in a terminal).")
     try:
         credential = stored_key_path(str(config.get("tunnel_id") or ""))
-    except ValueError:
+    except (ValueError, KeyError):
         return False, ("No valid tunnel identity recorded. Set it in Settings "
                        "below (or run `flmcp start --tunnel-id <id>` once in a "
                        "terminal).")
@@ -365,6 +367,10 @@ def _action_tunnel_start(form: dict[str, str]) -> tuple[bool, str]:
                        "needs a local masked prompt. Run `flmcp start` once in a "
                        "terminal to enroll it, then start from the panel.")
     profile = str(config.get("profile", "full"))
+    if profile == "tempo" and not str(config.get("tempos") or "").strip():
+        return False, ("The stored profile is 'tempo' but no approved tempo pair is "
+                       "recorded. Set it in Settings below (two approved BPM values) "
+                       "or switch the profile to full/read.")
     log_path = startup._CONFIG.parent / "panel-start.log"
     command = [sys.executable, "-m", "fl_studio_mcp.cli", "start", "--profile", profile]
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -376,7 +382,9 @@ def _action_tunnel_start(form: dict[str, str]) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"Tunnel launch failed to spawn: {type(exc).__name__}: {exc}"
     return True, (f"Tunnel launch detached (profile {profile}); output appends to "
-                  f"{log_path}. Status refreshes from the run directories.")
+                  f"{log_path}. Status refreshes from the run directories; if a "
+                  f"runtime is already up or FL Studio is closed, the supervisor "
+                  f"records the exact refusal in that log.")
 
 
 def _action_doctor(form: dict[str, str]) -> tuple[bool, str]:
@@ -393,6 +401,41 @@ def _action_doctor(form: dict[str, str]) -> tuple[bool, str]:
 _PROFILES = ("full", "read", "tempo")
 
 
+def _load_stored_config() -> tuple[dict, str | None]:
+    """Read the stored start config tolerantly. The GUI must be able to repair
+    a configuration the launcher refuses (tempo without tempos, a moved client
+    .exe), so fall back to the raw stored JSON when `load_config` refuses and
+    let the caller validate the merged result before saving."""
+    import json
+
+    from . import startup
+
+    try:
+        config = startup.load_config(None, {})
+        if isinstance(config, dict):
+            return config, None
+    except startup.StartError:
+        pass
+    try:
+        raw = json.loads(startup._CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return {}, f"stored configuration is unreadable; fix or delete {startup._CONFIG}"
+    if not isinstance(raw, dict):
+        return {}, "stored configuration is not a JSON object"
+    return raw, None
+
+
+def _validate_merged_config(config: dict) -> str | None:
+    """Launcher rules on the merged result, applied before saving."""
+    profile = str(config.get("profile", "full"))
+    if profile not in _PROFILES:
+        return f"Merged profile is invalid ({profile!r}); expected full, read or tempo."
+    if profile == "tempo" and not str(config.get("tempos") or "").strip():
+        return ("Profile 'tempo' needs two approved BPM values: fill the tempos "
+                "field, or switch the profile to full/read first.")
+    return None
+
+
 def _action_profile(form: dict[str, str]) -> tuple[bool, str]:
     """Store the remote profile used by the next `flmcp start`."""
     value = (form.get("value") or "").strip()
@@ -400,10 +443,9 @@ def _action_profile(form: dict[str, str]) -> tuple[bool, str]:
         return False, "Profile must be one of: full, read, tempo."
     from . import startup
 
-    try:
-        config = startup.load_config(None, {})
-    except startup.StartError as exc:
-        return False, f"Cannot load the stored configuration ({exc})"
+    config, note = _load_stored_config()
+    if note:
+        return False, f"Cannot load the stored configuration ({note})"
     config["profile"] = value
     startup.save_config(None, config)
     note = (" — it needs two approved BPM values in Settings before starting"
@@ -418,10 +460,9 @@ def _action_settings(form: dict[str, str]) -> tuple[bool, str]:
     from . import startup
     from .bridge_client import parse_approved_tempos
 
-    try:
-        config = startup.load_config(None, {})
-    except startup.StartError as exc:
-        return False, f"Cannot load the stored configuration ({exc})"
+    config, load_note = _load_stored_config()
+    if load_note:
+        return False, f"Cannot load the stored configuration ({load_note})"
     updates: list[str] = []
     profile = (form.get("profile") or "").strip()
     if profile:
@@ -438,7 +479,7 @@ def _action_settings(form: dict[str, str]) -> tuple[bool, str]:
             return False, f"Tunnel-client path refused: {exc}"
         if not client_path.is_file() or client_path.suffix.casefold() != ".exe":
             return False, "Tunnel-client path must be an existing .exe file."
-        config["client"] = client
+        config["client"] = str(client_path.resolve())
         updates.append("client set")
     tunnel_id = (form.get("tunnel_id") or "").strip()
     if tunnel_id:
@@ -462,6 +503,9 @@ def _action_settings(form: dict[str, str]) -> tuple[bool, str]:
         updates.append(f"midi_port={midi_port}")
     if not updates:
         return False, "No changes submitted: fill at least one field."
+    merged_error = _validate_merged_config(config)
+    if merged_error:
+        return False, merged_error
     startup.save_config(None, config)
     return True, "Stored tunnel configuration updated: " + ", ".join(updates) + "."
 
@@ -548,16 +592,24 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._send(resp)
 
     def _drain_body(self) -> None:
+        # Consume the declared request body so a keep-alive close cannot send
+        # RST before the client reads the response. Bodies up to
+        # _MAX_DRAIN_BYTES are drained fully (the response then stays
+        # keep-alive); anything larger, a short socket, or an unparseable
+        # length marks the connection for an explicit clean close.
         try:
-            remaining = int(self.headers.get("Content-Length") or 0)
+            declared = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            remaining = 0
-        remaining = min(max(remaining, 0), _MAX_BODY_BYTES)
+            self._unread_body = True
+            return
+        remaining = min(max(declared, 0), _MAX_DRAIN_BYTES)
         while remaining > 0:
             chunk = self.rfile.read(min(remaining, 65536))
             if not chunk:
                 break
             remaining -= len(chunk)
+        if remaining > 0 or declared > _MAX_DRAIN_BYTES:
+            self._unread_body = True
 
     def _read_form(self) -> tuple[dict[str, str], str | None]:
         raw_length = self.headers.get("Content-Length")
@@ -565,15 +617,25 @@ class PanelHandler(BaseHTTPRequestHandler):
             length = int(raw_length) if raw_length is not None else 0
         except ValueError:
             length = 0
+            self._unread_body = True  # body present but unreadable: close, don't RST
         if length < 0:
             length = 0
         if length > _MAX_BODY_BYTES:
+            if length <= _MAX_DRAIN_BYTES:
+                self._drain_body()  # small overshoot: drain, then keep the connection
+            else:
+                self._unread_body = True  # absurd size: best-effort clean close
             return {}, "too-large"
         body = self.rfile.read(length) if length else b""
         parsed = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
         return {key: values[0] for key, values in parsed.items() if values}, None
 
     def _send(self, resp: Resp) -> None:
+        if getattr(self, "_unread_body", False):
+            self._unread_body = False
+            self.close_connection = True
+            resp = Resp(resp.status, resp.content_type, resp.body,
+                        list(resp.headers) + [("Connection", "close")])
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.content_type)
         self.send_header("Content-Length", str(len(resp.body)))

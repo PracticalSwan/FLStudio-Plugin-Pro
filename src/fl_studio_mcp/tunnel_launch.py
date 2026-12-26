@@ -448,7 +448,7 @@ def record_operator_approval(env, metadata):
     env["FLMCP_REMOTE_OPERATOR_BOUND"] = "1"
     env["FLMCP_REMOTE_OPERATOR_FINGERPRINT"] = json.dumps(state, sort_keys=True, separators=(",", ":"))
     print("Operator approval binds project "
-          f"'{state['title']}' (channels={state['channel_count']}, patterns={state['pattern_count']}, "
+          f"{json.dumps(state['title'])} (channels={state['channel_count']}, patterns={state['pattern_count']}, "
           f"mixer tracks={state['mixer_tracks']}, PPQ={state['ppq']}); verify this is the "
           "project you just checked at the FL window", flush=True)
     return state

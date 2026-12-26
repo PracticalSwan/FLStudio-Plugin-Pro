@@ -6,6 +6,11 @@
     flmcp doctor          check every link of the chain and say what to fix
     flmcp config          print config snippets for MCP clients
     flmcp uninstall       remove the FL Studio scripts (and client entries)
+
+    Additional verbs (see their --help): serve, serve-http (Streamable HTTP;
+    remote profiles via FLMCP_REMOTE_PROFILE: full default, read/tempo
+    restricted), start/stop (dedicated tunnel lifecycle), panel (loopback
+    control panel), approve-remote-target, recover.
 """
 
 from __future__ import annotations
@@ -576,8 +581,11 @@ def _doctor_tunnel() -> None:
     except Exception as exc:  # noqa: BLE001 - doctor reports, never raises
         _info(f"tunnel config unreadable ({exc}); run `flmcp start` once to set it up")
         return
-    tunnel_id = config.get("tunnel_id")
-    root = startup._RUNS / str(tunnel_id or "")
+    tunnel_id = str(config.get("tunnel_id") or "")
+    if tunnel_id and re.fullmatch(startup._TUNNEL_ID, tunnel_id) is None:
+        _info(f"stored tunnel id is invalid ({tunnel_id!r}); run `flmcp start` to fix it")
+        return
+    root = startup._RUNS / tunnel_id
     if not tunnel_id or not root.is_dir():
         _info("no dedicated tunnel run directory (flmcp start has not been used)")
         return
@@ -932,7 +940,7 @@ def main(argv: list[str] | None = None) -> int | None:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "serve-http":
         parser = argparse.ArgumentParser(prog="flmcp serve-http",
-                                         description="Run the MCP server over Streamable HTTP on loopback.")
+                                         description="Run the MCP server over Streamable HTTP (loopback by default; remote profiles via FLMCP_REMOTE_PROFILE: full is the default, read/tempo are restricted opt-ins; authentication required).")
         parser.add_argument("--host", default="127.0.0.1")
         parser.add_argument("--port", type=int, default=8420)
         args = parser.parse_args(argv[1:])

@@ -4,7 +4,7 @@ Source: upstream 1.0.0 `088ba4bc4806913b0ffe06336ffc6e112af697f8`; registry refr
 
 | Registry group | Flat actions | Requirement mapping | Execution/support class |
 | --- | ---: | --- | --- |
-| meta | 13 | R16, R19 | Native bridge, discovery, offline journal, conditional recovery |
+| meta | 14 | R16, R19 | Native bridge, discovery, offline journal, conditional recovery |
 | transport | 17 | R02 | Native; version/driver dependent |
 | patterns | 16 | R04 | Native; FL 2026 additions conditional |
 | channels | 26 | R03, R07 | Native; plugin and version conditional |

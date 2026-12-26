@@ -272,3 +272,21 @@ class TestMain:
                              "--profile", "read"]) == 2
         err = capsys.readouterr().err
         assert "--approve-target" in err and "999:1:2" in err
+
+def test_load_config_resolves_the_client_path_absolute(tmp_path, monkeypatch):
+    """Fail-to-pass: a relative stored client path validated against one CWD
+    used to resolve to a different file when flmcp start ran elsewhere."""
+    import json as _json
+
+    exe = tmp_path / "tunnel-client.exe"
+    exe.write_bytes(b"MZ")
+    config_path = tmp_path / "start-config.json"
+    config_path.write_text(_json.dumps({"client": "tunnel-client.exe",
+                                        "tunnel_id": "tunnel_" + "a" * 32}),
+                           encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    config = startup.load_config(config_path, {})
+    from pathlib import Path as _Path
+
+    assert _Path(config["client_path"]).is_absolute()
+    assert _Path(config["client_path"]) == exe.resolve()

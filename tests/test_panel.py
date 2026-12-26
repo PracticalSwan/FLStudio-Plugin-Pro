@@ -217,10 +217,13 @@ def test_styles_css_falls_back_to_design_copy(monkeypatch, server, tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_variant_pages_served_verbatim(server):
-    for name in STATE_VARIANTS:
+    present = [name for name in STATE_VARIANTS
+               if (panel.VARIANTS_DIR / f"{name}.html").is_file()]
+    # The old `continue` made this test pass vacuously if variants vanished.
+    assert len(present) == len(STATE_VARIANTS), (
+        f"variant files missing: {sorted(set(STATE_VARIANTS) - set(present))}")
+    for name in present:
         path = panel.VARIANTS_DIR / f"{name}.html"
-        if not path.is_file():
-            continue  # tolerate the parallel template workstream's partial state
         expected = path.read_bytes()
         status, _, body = http_get(base_url(server), f"/{name}.html")
         assert status == 200, name
@@ -284,7 +287,8 @@ def test_tunnel_stop_success_rerenders_page(windows, monkeypatch, server):
         calls["config"] = config
         return 0
 
-    monkeypatch.setattr(startup, "load_config", lambda explicit, overrides: {"tunnel_id": "x"})
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides, **kwargs: {"tunnel_id": "x"})
     monkeypatch.setattr(startup, "stop", fake_stop)
     status, headers, body = http_post(base_url(server), "/action/tunnel-stop",
                                       {"confirm": "yes"})
@@ -295,7 +299,8 @@ def test_tunnel_stop_success_rerenders_page(windows, monkeypatch, server):
 
 
 def test_tunnel_stop_starterror_is_409(windows, monkeypatch, server):
-    monkeypatch.setattr(startup, "load_config", lambda explicit, overrides: {})
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides, **kwargs: {})
     monkeypatch.setattr(startup, "stop",
                         lambda config: (_ for _ in ()).throw(startup.StartError("no run dir")))
     status, headers, body = http_post(base_url(server), "/action/tunnel-stop",
@@ -613,8 +618,7 @@ def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, s
 
     def fake_popen(command, **kwargs):
         captured["argv"] = list(command)
-        captured["flags"] = kwargs.get("creationflags")
-        captured["log"] = kwargs.get("stdout")
+        captured["kwargs"] = dict(kwargs)
         return real_popen(["cmd", "/c", "exit", "0"],
                           creationflags=kwargs.get("creationflags"),
                           stdin=subprocess.DEVNULL,
@@ -624,6 +628,235 @@ def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, s
     status, _, _ = http_post(base_url(server), "/action/tunnel-start",
                              {"confirm": "yes"})
     assert status == 200
-    assert "--profile" in captured["argv"] and "full" in captured["argv"]
-    assert captured["flags"] & subprocess.DETACHED_PROCESS
-    assert captured["log"] is not None
+    # Exact argv pin: a stray extra flag (e.g. an accidental --approve-target
+    # under the full profile) must fail here, not pass as a membership check.
+    import sys as _sys
+
+    assert captured["argv"] == [_sys.executable, "-m", "fl_studio_mcp.cli",
+                                "start", "--profile", "full"]
+    kw = captured["kwargs"]
+    assert kw["creationflags"] & subprocess.DETACHED_PROCESS
+    assert kw["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert kw["stdin"] is subprocess.DEVNULL
+    assert kw["stderr"] is subprocess.STDOUT
+    assert kw["close_fds"] is True
+    assert "panel-start.log" in str(kw["stdout"])
+
+
+# ---------------------------------------------------------------------------
+# Audit round 2026-12-27: GUI repair, stop tolerance, pre-validation, plumbing
+# ---------------------------------------------------------------------------
+
+def test_tunnel_stop_works_when_config_is_not_launchable(windows, monkeypatch, server):
+    """Fail-to-pass: stopping must not require the config to still be
+    launchable. With profile=tempo-but-no-tempos (panel-creatable via the
+    profile switcher) or a moved client .exe, load_config used to raise and a
+    live tunnel became un-stoppable from the GUI and the CLI alike."""
+    calls = {}
+
+    def tolerant_load(explicit, overrides, *, launch=True):
+        if launch:
+            raise startup.StartError("Profile 'tempo' needs two approved BPM values")
+        return {"tunnel_id": "x"}
+
+    def fake_stop(config):
+        calls["config"] = config
+        return 0
+
+    monkeypatch.setattr(startup, "load_config", tolerant_load)
+    monkeypatch.setattr(startup, "stop", fake_stop)
+    status, headers, _ = http_post(base_url(server), "/action/tunnel-stop",
+                                   {"confirm": "yes"})
+    assert status == 200
+    assert calls["config"] == {"tunnel_id": "x"}
+    assert "Tunnel stop completed" in headers.get("X-Panel-Reason", "")
+
+
+def test_tunnel_start_refuses_tempo_profile_without_tempos(windows, monkeypatch,
+                                                           server, tmp_path):
+    """Fail-to-pass: pre-validation must name the missing tempo pair instead of
+    answering 200 and letting the detached child die in panel-start.log."""
+    from fl_studio_mcp import tunnel_launch
+
+    _stored_config(monkeypatch, tmp_path)
+    exe = tmp_path / "tunnel-client.exe"
+    exe.write_bytes(b"MZ")
+    credential = tmp_path / "stored.dpapi"
+    credential.write_bytes(b"blob")
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides, **kwargs: {
+                            "client": str(exe), "tunnel_id": "tunnel_" + "a" * 32,
+                            "profile": "tempo"})
+    monkeypatch.setattr(tunnel_launch, "stored_key_path", lambda tunnel_id: credential)
+    status, headers, _ = http_post(base_url(server), "/action/tunnel-start",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "BPM" in headers.get("X-Panel-Reason", "")
+
+
+def test_tunnel_start_spawn_failure_is_reported(windows, monkeypatch, server, tmp_path):
+    """The only tunnel-start outcome with no coverage: a refused Popen must be
+    a 409 naming the failure, and the log file must already exist."""
+    import subprocess
+
+    if not hasattr(subprocess, "DETACHED_PROCESS"):
+        pytest.skip("detached-spawn flags are Windows-only")
+    from fl_studio_mcp import tunnel_launch
+
+    _stored_config(monkeypatch, tmp_path)
+    exe = tmp_path / "tunnel-client.exe"
+    exe.write_bytes(b"MZ")
+    credential = tmp_path / "stored.dpapi"
+    credential.write_bytes(b"blob")
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides, **kwargs: {
+                            "client": str(exe), "tunnel_id": "tunnel_" + "a" * 32,
+                            "profile": "full"})
+    monkeypatch.setattr(tunnel_launch, "stored_key_path", lambda tunnel_id: credential)
+
+    def refusing_popen(*args, **kwargs):
+        raise OSError(13, "denied")
+
+    monkeypatch.setattr(subprocess, "Popen", refusing_popen)
+    status, headers, _ = http_post(base_url(server), "/action/tunnel-start",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "failed to spawn" in headers.get("X-Panel-Reason", "")
+    assert (startup._CONFIG.parent / "panel-start.log").exists()
+
+
+def test_settings_editor_repairs_a_launcher_refused_config(monkeypatch, tmp_path, server):
+    """Fail-to-pass (audit HIGH): the GUI must be able to repair a config the
+    launcher refuses. Storing tempo-without-tempos via the profile switcher
+    used to dead-end the Settings editor, which called load_config first and
+    inherited the refusal."""
+    import json as _json
+
+    config_path = _stored_config(monkeypatch, tmp_path)
+    config_path.write_text(_json.dumps({"profile": "tempo"}), encoding="utf-8")
+    status, _, body = http_post(base_url(server), "/action/settings",
+                                {"confirm": "yes", "tempos": "126,127"})
+    assert status == 200, body
+    stored = _json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored == {"profile": "tempo", "tempos": "126,127"}
+
+
+def test_settings_refuses_merged_tempo_without_tempos(monkeypatch, tmp_path, server):
+    """Blank-means-keep must not let the editor save an unloadable combo: the
+    merged result is validated with the launcher's rules before saving."""
+    import json as _json
+
+    config_path = _stored_config(monkeypatch, tmp_path)
+    config_path.write_text(_json.dumps({"client": "kept.exe"}), encoding="utf-8")
+    status, headers, _ = http_post(base_url(server), "/action/settings",
+                                   {"confirm": "yes", "profile": "tempo"})
+    assert status == 409
+    assert "BPM" in headers.get("X-Panel-Reason", "")
+    stored = _json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored == {"client": "kept.exe"}  # the refused combo was not stored
+
+
+def test_settings_action_blank_fields_keep_stored_values(monkeypatch, tmp_path, server):
+    import json as _json
+
+    config_path = _stored_config(monkeypatch, tmp_path)
+    exe = tmp_path / "tunnel-client.exe"
+    exe.write_bytes(b"MZ")
+    status, _, _ = http_post(base_url(server), "/action/settings",
+                             {"confirm": "yes", "client": str(exe),
+                              "tempos": "126,127"})
+    assert status == 200
+    status, _, _ = http_post(base_url(server), "/action/settings",
+                             {"confirm": "yes", "midi_port": "fLMCP MIDI Out"})
+    assert status == 200
+    stored = _json.loads(config_path.read_text(encoding="utf-8"))
+    assert stored["client"] == str(exe.resolve())
+    assert stored["tempos"] == "126,127"
+    assert stored["midi_port"] == "fLMCP MIDI Out"
+    assert "profile" not in stored  # blank fields never invent values
+
+
+def test_settings_action_with_no_fields_is_refused_and_stores_nothing(monkeypatch,
+                                                                      tmp_path, server):
+    config_path = _stored_config(monkeypatch, tmp_path)
+    config_path.write_text("{}", encoding="utf-8")
+    before = config_path.read_bytes()
+    status, headers, _ = http_post(base_url(server), "/action/settings",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "No changes submitted" in headers.get("X-Panel-Reason", "")
+    assert config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("fields", [
+    {"tunnel_id": "TUNNEL_" + "A" * 32},      # uppercase refused (case-sensitivity)
+    {"midi_port": "f\x00LMCP"},               # control characters refused
+    {"tempos": "126"},                        # not a pair
+    {"client": "missing-dir/tunnel-client.exe"},  # non-usable path
+])
+def test_settings_refusals_are_atomic(monkeypatch, tmp_path, server, fields):
+    """Every refusal must leave the stored config byte-identical: a
+    save-before-validate regression would otherwise store garbage invisibly."""
+    import json as _json
+
+    config_path = _stored_config(monkeypatch, tmp_path)
+    config_path.write_text(_json.dumps({"tunnel_id": "tunnel_" + "a" * 32}),
+                           encoding="utf-8")
+    before = config_path.read_bytes()
+    status, _, _ = http_post(base_url(server), "/action/settings",
+                             {"confirm": "yes", **fields})
+    assert status == 409
+    assert config_path.read_bytes() == before
+
+
+def test_oversized_post_gets_413_and_keeps_the_connection_usable(server):
+    """Fail-to-pass: the too-large path used to respond without reading the
+    body, so an HTTP/1.1 close sent RST and the client never saw the 413.
+    Bodies slightly over the cap are now drained, the 413 is delivered, and
+    the connection stays usable."""
+    import http.client
+
+    port = server.server_address[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    body = b"a=" + b"x" * 70000
+    conn.request("POST", "/action/doctor", body=body,
+                 headers={"Content-Type": "application/x-www-form-urlencoded",
+                          "Host": f"127.0.0.1:{port}",
+                          "Content-Length": str(len(body))})
+    response = conn.getresponse()
+    assert response.status == 413
+    assert response.getheader("Connection") is None  # drained: keep-alive preserved
+    response.read()
+    conn.request("GET", "/overview.html", headers={"Host": f"127.0.0.1:{port}"})
+    followup = conn.getresponse()
+    assert followup.status == 200  # same connection, fully drained framing
+    followup.read()
+    conn.close()
+
+
+def test_action_exception_is_contained(monkeypatch, server):
+    """A handler bug becomes a bounded 409 and the panel keeps serving."""
+    def boom(form):
+        raise RuntimeError("simulated handler bug")
+
+    monkeypatch.setitem(panel._ACTIONS, "doctor", boom)
+    status, headers, _ = http_post(base_url(server), "/action/doctor",
+                                   {"confirm": "yes"})
+    assert status == 409
+    assert "Action failed" in headers.get("X-Panel-Reason", "")
+    followup, _, _ = http_get(base_url(server), "/overview.html")
+    assert followup == 200
+
+
+def test_template_form_fields_match_action_handlers():
+    """Fail-to-pass for form-name drift: the tests hand-craft POST bodies, so
+    renaming an input in a template used to break the real GUI silently."""
+    import re as _re
+
+    def input_names(page):
+        html = (panel.TEMPLATES_DIR / page).read_text(encoding="utf-8")
+        return set(_re.findall(r'<(?:input|select|textarea)[^>]*?name="([a-z_]+)"', html))
+
+    assert input_names("settings.html") - {"confirm"} == {
+        "profile", "client", "tunnel_id", "tempos", "midi_port"}
+    assert input_names("connections.html") - {"confirm"} == {"value"}

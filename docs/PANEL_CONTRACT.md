@@ -12,6 +12,13 @@ start/stop and doctor on Connections (Start/Stop disabled unless
 the stored profile, and the tunnel-configuration editor on Settings.
 
 Tunnel start manages the tunnel like the CLI (operator decision 2026-12-27).
+
+Trust model: the panel is a local surface with no user login, by contract. Any
+local process or local user can reconfigure it and start the tunnel with an
+arbitrary existing `.exe` — exactly as `flmcp start --client` can. The Host
+fence (421) and Origin fence (403) block browser-based cross-site and
+DNS-rebinding clients; `confirm=yes` guards interactive accidents only, it is
+not authentication.
 It pre-validates the recorded configuration and credential, naming the exact
 missing step — the tunnel-client executable, the tunnel ID, or the stored
 runtime credential (credential enrollment still needs a one-time interactive

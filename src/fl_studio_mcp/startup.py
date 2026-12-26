@@ -43,9 +43,14 @@ class StartError(RuntimeError):
     """A startup precondition failed; the message is shown to the user as-is."""
 
 
-def load_config(explicit: Path | None, overrides: dict) -> dict:
+def load_config(explicit: Path | None, overrides: dict, *, launch: bool = True) -> dict:
     """Per-user config with strict validation; missing file falls back to the
-    newest recorded run for tunnel_id, but `client` must come from the user."""
+    newest recorded run for tunnel_id, but `client` must come from the user.
+
+    With ``launch=False`` only the JSON/keys/tunnel identity are validated:
+    stopping a running tunnel must not require its config to still be
+    launchable (a drifted profile/client would otherwise make the tunnel
+    un-stoppable); the launcher-only checks below stay in ``launch=True``."""
     path = explicit or _CONFIG
     config: dict = {}
     if path.is_file():
@@ -62,6 +67,8 @@ def load_config(explicit: Path | None, overrides: dict) -> dict:
     config.update({k: v for k, v in overrides.items() if v is not None})
     if not config.get("tunnel_id"):
         config["tunnel_id"] = discover_tunnel_id()
+    if not launch:
+        return config
     profile = config.get("profile", "full")
     if profile not in ("full", "read", "tempo"):
         raise StartError(f"Unsupported profile {profile!r}; expected full, read or tempo")
@@ -80,7 +87,7 @@ def load_config(explicit: Path | None, overrides: dict) -> dict:
         raise StartError(f"Configured tunnel client is not usable: {exc}") from None
     if not client.is_file() or client.suffix.casefold() != ".exe":
         raise StartError(f"Configured tunnel client is not an .exe file: {client}")
-    config["client_path"] = client
+    config["client_path"] = client.resolve()
     return config
 
 
@@ -449,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
     overrides = {"client": args.client, "tunnel_id": args.tunnel_id,
                  "profile": args.profile, "tempos": args.tempos, "midi_port": args.midi_port}
     try:
-        config = load_config(args.config, overrides)
+        config = load_config(args.config, overrides, launch=not args.stop)
         if args.stop:
             return stop(config)
         if any(v is not None for v in overrides.values()):

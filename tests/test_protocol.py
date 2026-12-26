@@ -1424,3 +1424,52 @@ def test_pre_dispatch_argument_error_is_rejected_not_blocking(controller):
     # Non-blocking is the client-side classifier's treatment of "rejected"
     # (pinned by the receipt-classifier tests); the controller's part is the
     # honest rejected status itself.
+
+
+def test_full_profile_dispatches_mutations_through_the_native_harness(idle, monkeypatch):
+    """Fail-to-pass (test-gap P2): the full tunnel profile must prove more than
+    the absence of a refusal string — a mutating flat-tool dispatch must reach
+    the native handler through the real file transport, with one restricted
+    profile control line."""
+    from anyio import run
+    from mcp.client import Client
+
+    from fl_studio_mcp import remote_profile
+    from fl_studio_mcp.server import build_app
+    from fl_studio_mcp.tools import transport as transport_tools
+
+    monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "full")
+    # remote_profile.main setdefaults this for the full profile; build_app()
+    # alone defaults to the compact surface.
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all,compact,unsupported")
+    monkeypatch.delenv("FLMCP_REMOTE_TARGET", raising=False)
+    monkeypatch.delenv("FLMCP_REMOTE_TEMPOS", raising=False)
+    monkeypatch.delenv("FLMCP_DISABLE_ACTIONS", raising=False)
+    native = {"bpm": 126000, "writes": []}
+    monkeypatch.setattr(idle.mixer, "getCurrentTempo", lambda: native["bpm"])
+    monkeypatch.setattr(idle.transport, "isPlaying", lambda: 0)
+    monkeypatch.setattr(idle.transport, "isRecording", lambda: 0)
+
+    def set_tempo(_event, value, _flags):
+        native["bpm"] = value
+        native["writes"].append(value)
+
+    monkeypatch.setattr(idle.general, "processRECEvent", set_tempo)
+    local = BridgeClient()
+    monkeypatch.setattr(remote_profile, "get_client", lambda: local)
+    monkeypatch.setattr(transport_tools, "get_client", lambda: local)
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            r = await client.call_tool("transport_set_tempo", {"bpm": 127})
+            assert not r.is_error, "the full profile must dispatch local-surface writes"
+            assert native["writes"] == [127000], \
+                "the mutation never reached the native handler"
+        # Restricted control: the same write is not even on the read surface.
+        monkeypatch.setenv("FLMCP_REMOTE_PROFILE", "read")
+        async with Client(build_app()) as client:
+            r = await client.call_tool("transport_set_tempo", {"bpm": 128})
+            assert r.is_error
+        assert native["writes"] == [127000]
+
+    run(exercise)
