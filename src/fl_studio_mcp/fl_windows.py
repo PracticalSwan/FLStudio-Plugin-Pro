@@ -42,6 +42,7 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 MK_LBUTTON = 0x0001
 MAC_FL_BUNDLE_ID = "com.image-line.flstudio"
+MAC_FL_BUNDLE_ID = "com.image-line.flstudio"
 MAC_ACCESSIBILITY_SETTINGS_URL = (
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 )
@@ -471,12 +472,17 @@ def _rect(user32, hwnd: int) -> tuple[int, int, int, int]:
     return rect.left, rect.top, rect.right, rect.bottom
 
 
-def _post_keys(user32, hwnd: int, keys) -> None:
+def _post_keys(user32, hwnd: int, keys, pacing: float = 0.06) -> None:
+    # Each press needs a settle gap: FL's custom menu merges back-to-back
+    # posted key events, so unpaced Up-presses land fewer rows than posted
+    # (the P1 drift root cause - measured 3/3 consumptions at the derived
+    # row once paced, and unpredictable misses unpaced).
     for vk in keys:
         if not user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x00000001):
             raise OSError("Could not post Piano Roll menu key down")
         if not user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC0000001):
             raise OSError("Could not post Piano Roll menu key up")
+        time.sleep(pacing)
 
 
 def _popup_menus(user32, pids) -> set[int]:
@@ -555,16 +561,35 @@ end run
     return {"ok": True, "trigger": trigger}
 
 
+def wait_menus_closed(timeout: float = 2.0) -> bool:
+    """Wait until FL's popup menus have fully closed (an item activation keeps
+    the menu alive briefly after its Enter/click lands)."""
+    user32 = _user32()
+    if user32 is None:
+        return True
+    pids = {pid for _, cls, _, pid in _windows(user32) if cls == MAIN_FORM_CLASS}
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _popup_menus(user32, pids):
+            return True
+        time.sleep(0.05)
+    return not _popup_menus(user32, pids)
+
+
 def supports_bound_piano_roll_trigger() -> bool:
     return sys.platform == "win32" and _user32() is not None
 
 
 def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
-                          *, expected_pid: int | None = None, publish=None) -> dict:
+                          *, expected_pid: int | None = None, publish=None,
+                          steps_override: int | None = None) -> dict:
     """Run a piano-roll script from the open piano roll's Tools menu.
 
     Returns {"ok": True, "steps": n} once Enter was posted on the script's menu
     item, or {"ok": False, "reason": ...}. It doesn't wait for the script to run.
+    Navigation: ``steps_override`` wins, then the measured per-session
+    calibration (``cached_script_offset``), then the derived alphabetical
+    count — see the P1 drift note in docs/LIMITATIONS.md.
     """
     if sys.platform == "darwin":
         if expected_pid is not None:
@@ -603,7 +628,7 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
         names = piano_roll_scripts(*folders)
         if sum(name.casefold() == script.casefold() for name in names) > 1:
             return {"ok": False, "ambiguous": True, "reason": f"Multiple menu entries named {script}"}
-        steps = script_steps_from_end(script, names)
+        steps = int(steps_override) if steps_override is not None else script_steps_from_end(script, names)
         if steps is None:
             return {"ok": False, "reason": f"{script}.pyscript is not in {folders}"}
 
@@ -655,9 +680,11 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
 
         if not same_menu_and_form():
             return {"ok": False, "reason": "Piano Roll process or window changed before navigation"}
-        # FL's custom popup processes posted navigation asynchronously.
-        # Separate navigation from activation and allow the selected row to settle.
-        # A posted key is not proof of execution; the callback receipt remains required.
+        # FL's custom popup processes posted navigation asynchronously and
+        # merges unpaced key events; _post_keys paces each press. Separate
+        # navigation from activation and allow the selected row to settle.
+        # A posted key is not proof of execution; the callback receipt remains
+        # required.
         _post_keys(user32, menu, [VK_UP] * steps)
         time.sleep(0.25)
         if not same_menu_and_form():

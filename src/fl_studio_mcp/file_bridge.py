@@ -462,6 +462,11 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
                     request_path.unlink()
                 except OSError:
                     log.debug("could not remove the pre-capture queue marker", exc_info=True)
+        # The pre-capture's own menu needs to be fully gone before the
+        # mutation's trigger opens its own, or the trigger refuses.
+        from . import fl_windows as _flw
+
+        _flw.wait_menus_closed(2.0)
         kind = actions[0]["action"]
         try:
             reservation = client.reserve_piano_roll(identity, target, pre=pre_state, kind=kind)

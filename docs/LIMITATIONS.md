@@ -149,20 +149,16 @@ The corrected host accepts controller native validation revisions 1–3 for affe
   touch the mouse or keyboard. A piano roll must be visible; tools given a
   `channel` open it. Windows uses the targeted Tools menu only; it no longer
   sends a global hotkey as a fallback. Duplicate script names are ambiguous.
-- ⚠️ **P1 open (found 2026-12-25): the Tools-menu row offset has drifted.** FL's
-  menu now lists native Piano-roll tools (Arpeggiator, Chopper, Quantizer,
-  Articulator, chord generator, Riff Machine) *below* the script block, so the
-  computed Up-press count from the menu end lands on native tool rows instead
-  of `ComposeWithLLM`; the highlighted start row also shifts between menu
-  opens, and type-ahead/Home navigation and MSAA item reads are not honored.
-  Measured on this build: the script row sat 15 Up-presses from the menu end
-  in one pass and was not reachable at any fixed offset in the next. Effects:
-  every Piano-roll script tool (compose, quantize, humanize, read) fails with
-  an `unknown` receipt until the trigger is fixed; step-sequencer/generator
-  grid tools and all controller actions are unaffected. A lost-callback
-  receipt now resolves automatically when readback works (see the recovery
-  protocol below) and stays blocked fail-closed when it does not. Evidence:
-  `evidence/round3/deadlock_resolution_20261225.jsonl` (private).
+- ✅ **P1 fixed (2026-12-26): the Tools-menu drift was unpaced key posting.** FL's
+  custom two-column Tools menu (native tools left, scripts right) merges
+  back-to-back posted key events, so the unpaced Up-press sequence landed fewer
+  rows than posted and Piano-roll script tools hit wrong menu rows (unknown
+  receipts, occasionally wrong factory scripts). `_post_keys` now paces every
+  press (60 ms) and the menu settle is awaited before the mutation trigger;
+  measured live: 3/3 lease consumptions at the derived row paced, unpredictable
+  misses unpaced. Evidence: `evidence/round3/deadlock_resolution_20261225.jsonl`
+  (private).
+
 - Requests are single-use and expire within 15 seconds. Failed triggers and
   missing or malformed receipts empty the pending queue and return an unknown
   outcome; inspect the original score before retrying. An already-running
