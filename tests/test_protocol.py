@@ -1473,3 +1473,44 @@ def test_full_profile_dispatches_mutations_through_the_native_harness(idle, monk
         assert native["writes"] == [127000]
 
     run(exercise)
+
+
+def test_busy_dialog_error_finalizes_navigation_receipt_non_blocking(idle, monkeypatch):
+    """b17 incident 2026-12-27: FL answering "Operation unsafe" for ui.openPianoRoll
+    left an unresolvable receipt that blocked every later write, including
+    transport stop, for a remote session. Window navigation cannot touch score
+    state, so its definitive native error must finalize non-blocking "failed"."""
+    monkeypatch.setattr(idle.channels, "channelCount", lambda _global: 3)
+    monkeypatch.setattr(idle.patterns, "patternMax", lambda: 20)
+    monkeypatch.setattr(idle.channels, "getRecEventId", lambda ch, _g: 1048576)
+    monkeypatch.setattr(idle.patterns, "jumpToPattern", lambda _pat: None)
+    monkeypatch.setattr(idle.channels, "selectOneChannel", lambda _ch, _g: None)
+    monkeypatch.setattr(idle.midi, "REC_Chan_PianoRoll", 16384, raising=False)
+    monkeypatch.setattr(idle.midi, "EE_PR", 1, raising=False)
+
+    def raise_busy(_event, _mode):
+        raise RuntimeError("Operation unsafe at current time "
+                           "(FL is busy, e.g. a dialog is open or a plugin is loading. Retry shortly.)")
+
+    monkeypatch.setattr(idle.ui, "openEventEditor", raise_busy)
+    client = BridgeClient()
+    with pytest.raises(RPCError, match="Window navigation failed"):
+        client.call("ui.openPianoRoll", channel=1, pattern=1)
+    receipt = client.recovery_status()
+    assert receipt["status"] == "failed", receipt
+    assert client.call("test.echo", value="after") == {"value": "after"}
+
+
+def test_generic_native_error_stays_blocking_and_names_reconcile_paths(idle, monkeypatch):
+    monkeypatch.setitem(idle._HANDLERS, "test.fail",
+                        lambda _params: (_ for _ in ()).throw(RuntimeError("boom")))
+    client = BridgeClient()
+    with pytest.raises(RPCError, match="request .* execution status unknown"):
+        client.call("test.fail")
+    receipt = client.recovery_status()
+    assert receipt["status"] == "unknown" and receipt["action"] == "test.fail"
+    with pytest.raises(RPCError, match=receipt["request_id"]) as blocked:
+        client.call("test.echo", value=1)
+    message = str(blocked.value)
+    assert "Unresolved mutation request" in message
+    assert "fl_reconnect(acknowledge_request_id=" in message and "flmcp recover" in message

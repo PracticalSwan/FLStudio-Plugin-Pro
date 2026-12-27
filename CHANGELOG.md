@@ -5,6 +5,21 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Stray-dialog wedge hardening (2026-12-27, build `1.0.0+batch13.2`): the live ChatGPT session wedged when a
+  Piano Roll Tools-menu trigger landed its Enter on "limiter / transposer" instead of ComposeWithLLM (one
+  dropped/merged navigation key). The tool form stayed open, FL refused every edit with "Operation unsafe at
+  current time", and the generic `ui.openPianoRoll` receipt went unresolvable — blocking all later writes,
+  transport stop included, for a remote session with no CLI recovery. Layered fixes: the trigger now refuses
+  to click while a non-workspace FL form is visible (`open_tool_forms`), detects a wrong-item activation
+  after posting Enter (closes only windows that appeared with our own activation, then reports the miss with
+  the dialog caption), and the device rejects Piano Roll selection/staging pre-dispatch while a popup menu
+  or a "Piano roll - " tool dialog is focused, so the receipt settles as a clean rejection. Window-navigation
+  actions (`ui.openPianoRoll`, `ui.showWindow`, `ui.scrollToChannel`) finalize a definitive native error as
+  non-blocking `failed` instead of write-class `unknown` — they cannot touch score/mixer/transport state and
+  callers re-verify selection. Blocking notices and `fl_ping` now name the exact reconcile paths
+  (`fl_reconnect(acknowledge_request_id=…)` for automatic tempo/Piano Roll verification, `flmcp recover`
+  locally), and lost Piano Roll callbacks carry the hint in their result. FL's terse "Operation unsafe"
+  errors name the offending dialog when one is visible.
 - Playback-window honesty (2026-12-27, operator report "user interference stops the transport"):
   the live action journal proved the only transport stops during the ChatGPT session were the
   peak-measurement windows' own designed play/stop, and a controlled interference drill

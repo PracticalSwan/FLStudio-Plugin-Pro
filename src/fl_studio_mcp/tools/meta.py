@@ -37,6 +37,14 @@ def _midi_status() -> dict:
     if callable(read_recovery):
         recovery = read_recovery()
         if isinstance(recovery, dict) and recovery.get("status") != "none":
+            if recovery.get("status") in ("pending", "unknown", "partial"):
+                # Writes are blocked until this receipt is reconciled; name the
+                # automatic path so a remote session can act on it directly.
+                rid = recovery.get("request_id")
+                recovery = {**recovery, "reconcile_hint": (
+                    "Writes are blocked until this receipt is reconciled: run fl_reconnect("
+                    f"acknowledge_request_id='{rid}') (automatic for tempo and Piano Roll "
+                    "receipts) or flmcp recover locally.")}
             status["mutation_receipt"] = recovery
     bridge_version = info.get("bridge_version")
     if bridge_version and bridge_version != __version__:

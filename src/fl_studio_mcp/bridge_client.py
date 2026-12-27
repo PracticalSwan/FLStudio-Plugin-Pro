@@ -78,6 +78,14 @@ _NATIVE_VALIDATION_ACTIONS = frozenset({
 })
 _UNRESOLVED_STATES = ("unknown", "partial")
 _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
+# Window-navigation actions whose handlers cannot touch score, mixer or
+# transport state: when FL itself answers with a definitive error ("Operation
+# unsafe" while a dialog is up), the receipt finalizes as non-blocking
+# "failed" instead of the write-class "unknown" that requires manual
+# reconciliation (b17 incident 2026-12-27: one stuck ui.openPianoRoll receipt
+# blocked every later write, including transport stop, for a remote session
+# that has no CLI recovery). Callers re-verify selection after every open.
+_UI_NAVIGATION_ACTIONS = frozenset({"ui.openPianoRoll", "ui.showWindow", "ui.scrollToChannel"})
 _PIANO_ROLL_ACTION = "pianoroll.callback"
 # Piano Roll reservation kinds (bounded: action names only, never parameters).
 # "multi" marks a multi-action stage (e.g. clear + add_notes): recovery must
@@ -235,6 +243,16 @@ def _explain(error: str) -> str:
         names = ", ".join(f"'{title}'" for title in dialogs)
         return f"{error} (FL is showing a dialog: {names}. Answer or close it in FL, then retry.)"
     return f"{error} (FL is busy, e.g. a dialog is open or a plugin is loading. Retry shortly.)"
+
+
+def _blocking_receipt_error(recovery: dict) -> str:
+    """The fail-closed notice for a stuck mutation receipt, with its reconcile paths."""
+    rid = recovery.get("request_id", "?")
+    action = recovery.get("action", "?")
+    return ("Unresolved mutation request " + rid
+            + f" ({action}); reconcile before another edit: run fl_reconnect("
+            + f"acknowledge_request_id='{rid}') (automatic for tempo and Piano Roll receipts)"
+            + " or flmcp recover locally")
 
 
 def _bounded_duration(value: Any, maximum: float) -> bool:
@@ -774,7 +792,7 @@ class BridgeClient:
         with self._operation_lock(_PIANO_ROLL_ACTION, deadline):
             previous = self._prepare_recovery(deadline)
             if previous["status"] in _BLOCKING_STATES:
-                raise RPCError(_PIANO_ROLL_ACTION, "Unresolved mutation request " + previous["request_id"])
+                raise RPCError(_PIANO_ROLL_ACTION, _blocking_receipt_error(previous))
             heartbeat = self._require_heartbeat(_PIANO_ROLL_ACTION, deadline)
             if heartbeat["identity"] != identity or heartbeat["project_state"] != "ready":
                 raise RPCError(_PIANO_ROLL_ACTION, "Controller/project changed before score dispatch")
@@ -1182,8 +1200,7 @@ class BridgeClient:
                 actions = [item["action"] for item in payload["batch"]] if "batch" in payload else [action]
                 tracked = any(name not in _RECOVERY_READS for name in actions)
                 if tracked and recovery["status"] in _BLOCKING_STATES:
-                    raise RPCError(action, "Unresolved mutation request " + recovery["request_id"]
-                                   + "; reconcile with independent readback before another edit")
+                    raise RPCError(action, _blocking_receipt_error(recovery))
                 heartbeat = self._require_heartbeat(action, deadline)
                 if time.monotonic() >= deadline:
                     raise TimeoutError("timed out before dispatch")
@@ -1249,6 +1266,11 @@ class BridgeClient:
                         if tracked and response.get("status") == "rejected":
                             self._persist_operation(record, "rejected", deadline)
                             raise RPCError(action, _explain(response["error"]), status="rejected")
+                        if tracked and action in _UI_NAVIGATION_ACTIONS:
+                            self._persist_operation(record, "failed", deadline)
+                            raise RPCError(action, _explain(response["error"])
+                                           + " Window navigation failed without touching score state;"
+                                           + " close any FL dialog or menu, then retry.")
                         raise RPCError(action, _explain(response["error"]))
 
                     if "batch" in payload:
@@ -1309,7 +1331,7 @@ class BridgeClient:
                                 self._persist_operation(record, "reconciled", deadline)
                                 response["result"] = {"ok": True, "mode": desired, "verified": True}
                 except (OSError, RPCError) as exc:
-                    if tracked and record.get("status") == "rejected":
+                    if tracked and record.get("status") in ("rejected", "failed"):
                         raise
                     # Replacing an unread command prevents late execution, but
                     # cannot cancel a handler that already started.

@@ -609,6 +609,13 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
             f"No state received from {SCRIPT_NAME} within {wait_sec:g} s. The queue was emptied. "
             f"Check the piano roll before retrying. Menu: {run.get('reason') or 'opened'}."
         )
+    if outcome == "unknown" and reservation is not None:
+        # The receipt stays blocking until reconciled; a remote session has no
+        # CLI, so name the automatic path (b17 incident 2026-12-27).
+        result["reconcile_hint"] = (
+            "Writes are blocked until this receipt is reconciled: run fl_reconnect("
+            f"acknowledge_request_id='{request_id}') — it proves the edit applied or "
+            "reports not_applied automatically.")
     if open_status is not None:
         result["open_status"] = open_status
     return result

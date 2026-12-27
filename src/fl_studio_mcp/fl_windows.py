@@ -299,6 +299,30 @@ def _fl_dialogs(user32) -> list[tuple[int, str]]:
             if cls == DIALOG_CLASS and pid in fl_pids]
 
 
+def open_tool_forms(user32=None) -> list[tuple[int, str]]:
+    """(hwnd, title) of visible FL windows outside the normal workspace set.
+
+    FL's tool dialogs are VCL forms (e.g. the Piano Roll limiter/transposer,
+    caption "Piano roll - limiter / transposer"), not message boxes, so the
+    TMsgForm scan misses them — and while one is up every FL edit raises
+    "Operation unsafe at current time".
+    """
+    if user32 is None:
+        user32 = _user32()
+    if user32 is None:
+        return []
+    try:
+        windows = _windows(user32)
+    except Exception:
+        log.debug("could not list FL tool forms", exc_info=True)
+        return []
+    fl_pids = {pid for _, cls, _, pid in windows if cls == MAIN_FORM_CLASS}
+    return [(hwnd, title) for hwnd, cls, title, pid in windows
+            if pid in fl_pids and title   # captionless frames are never dialogs
+            and cls not in WORKSPACE_FORM_CLASSES
+            and cls != DIALOG_CLASS]   # message boxes are _fl_dialogs' domain
+
+
 def open_dialogs() -> list[str]:
     """Titles of the modal dialogs FL Studio is showing right now."""
     if sys.platform == "darwin":
@@ -307,7 +331,8 @@ def open_dialogs() -> list[str]:
     if user32 is None:
         return []
     try:
-        return [title for _, title in _fl_dialogs(user32)]
+        return ([title for _, title in _fl_dialogs(user32)]
+                + [title for _, title in open_tool_forms(user32)])
     except Exception:
         log.debug("could not list FL dialogs", exc_info=True)
         return []
@@ -391,6 +416,17 @@ PIANO_ROLL_FORM_CLASS = "TEventEditForm"
 PIANO_ROLL_TITLE = "Piano roll"
 CAPTION_CLASS = "TNewCaption"
 POPUP_MENU_CLASS = "TQuickPopupMenuWindow"
+# Visible FL-pid windows outside this set are stray tool/form dialogs: they
+# make FL refuse every edit ("Operation unsafe at current time") and must not
+# receive posted keys. Measured live FL 26.2.1 2026-12-27 (b17 incident: a
+# "Piano roll - limiter / transposer" form wedged a whole remote session).
+# TApplication is every VCL app's hidden application-object window (live
+# false-positive in the b17 drill — it has no caption and owns no dialog).
+WORKSPACE_FORM_CLASSES = frozenset({
+    MAIN_FORM_CLASS, PIANO_ROLL_FORM_CLASS, POPUP_MENU_CLASS,
+    "TFLHintBarForm", "TPluginForm", "TPythonForm", "TGraphEditorForm",
+    "TMIDIForm", "TWelcomeWizard", "TTestForm", "TApplication",
+})
 # The Tools icon on the piano roll's caption bar, and the bar's height, at 100 %
 # display scaling (FL 2026).
 TOOLS_ICON = (33, 11)
@@ -656,6 +692,11 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
             existing_menus = _popup_menus(user32, pids)
         if existing_menus or _fl_dialogs(user32):
             return {"ok": False, "reason": "Another FL Studio menu or dialog is already open"}
+        tool_forms = open_tool_forms(user32)
+        if tool_forms:
+            names = ", ".join("'%s'" % title for _, title in tool_forms[:2])
+            return {"ok": False,
+                    "reason": "FL Studio dialog %s is open; close it at FL, then retry" % names}
         before = _popup_menus(user32, pids)
         if before:
             return {"ok": False, "reason": "Another FL Studio menu opened"}
@@ -696,11 +737,47 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
             publish()
         if not same_menu_and_form():
             return {"ok": False, "reason": "Piano Roll process or window changed before activation"}
+        baseline = {hwnd for hwnd, _, _, pid in _windows(user32) if pid in pids}
         _post_keys(user32, menu, [VK_RETURN])
-        return {"ok": True, "steps": steps}
+        return _verify_trigger_activation(user32, pids, baseline, script, steps)
     except Exception as exc:
         log.debug("could not run %s from the piano roll", script, exc_info=True)
         return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+
+
+def _verify_trigger_activation(user32, pids: set[int], baseline: set[int],
+                               script: str, steps: int) -> dict:
+    """After posting Enter on the Tools menu, detect a wrong-item activation.
+
+    A dropped or merged navigation key lands Enter on a neighbouring row (live
+    2026-12-27: the limiter/transposer, whose form dialog then makes FL refuse
+    every edit and wedged the session). Close only windows that appeared with
+    our own activation — anything already on screen was refused before the
+    click — and report the miss instead of leaving busy FL behind a stuck
+    receipt. The callback receipt remains required either way.
+    """
+    time.sleep(0.35)   # menu close and dialog creation are asynchronous
+    strays = [(hwnd, title) for hwnd, _, title, pid in _windows(user32)
+              if pid in pids and hwnd not in baseline]
+    if not strays:
+        return {"ok": True, "steps": steps}
+    for hwnd, _title in strays:
+        user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    time.sleep(0.3)
+    stray_hwnds = {hwnd for hwnd, _title in strays}
+    remaining = {hwnd for hwnd, _, _, pid in _windows(user32)
+                 if pid in pids and hwnd in stray_hwnds}
+    for hwnd in remaining:   # Esc also dismisses FL tool forms
+        user32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0x00000001)
+        user32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0xC0000001)
+    time.sleep(0.2)
+    names = ", ".join("'%s'" % title for _, title in strays[:2])
+    suffix = (" A dialog may still be open — close it at FL."
+              if remaining else "")
+    return {"ok": False, "reason": (
+        "the Tools menu activated %s instead of running %s (a navigation key was "
+        "dropped or merged); the stray dialog was closed and no script ran — "
+        "retry%s" % (names, script, suffix))}
 
 
 # --- Main window, Save-as dialog and reopening a project -----------------------

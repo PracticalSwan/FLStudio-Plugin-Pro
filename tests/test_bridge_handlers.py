@@ -1981,6 +1981,53 @@ def test_piano_roll_open_refuses_invalid_target_before_selection(monkeypatch, pa
     editor.assert_not_called()
 
 
+def test_piano_roll_open_rejects_while_popup_menu_open(monkeypatch):
+    # b17 incident 2026-12-27: while FL cannot accept edits the receipt must
+    # settle as a clean rejection, not a mid-dispatch unknown.
+    monkeypatch.setattr(bridge.ui, "isInPopupMenu", lambda: 1, raising=False)
+    select, jump, editor = Mock(), Mock(), Mock()
+    monkeypatch.setattr(bridge.channels, "selectOneChannel", select)
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", jump)
+    monkeypatch.setattr(bridge.ui, "openEventEditor", editor)
+    result = bridge._action_response({"action": "ui.openPianoRoll", "params": {"channel": 1}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    assert "popup menu" in result["error"]
+    select.assert_not_called()
+    jump.assert_not_called()
+    editor.assert_not_called()
+
+
+def test_piano_roll_open_rejects_while_tool_dialog_focused(monkeypatch):
+    monkeypatch.setattr(bridge.ui, "isInPopupMenu", lambda: 0, raising=False)
+    monkeypatch.setattr(bridge.ui, "getFocusedFormCaption",
+                        lambda: "Piano roll - limiter / transposer", raising=False)
+    select, editor = Mock(), Mock()
+    monkeypatch.setattr(bridge.channels, "selectOneChannel", select)
+    monkeypatch.setattr(bridge.ui, "openEventEditor", editor)
+    result = bridge._action_response({"action": "ui.openPianoRoll", "params": {"channel": 1}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    assert "limiter / transposer" in result["error"]
+    select.assert_not_called()
+    editor.assert_not_called()
+
+
+def test_piano_roll_open_accepts_plain_piano_roll_caption(monkeypatch):
+    monkeypatch.setattr(bridge.ui, "isInPopupMenu", lambda: 0, raising=False)
+    monkeypatch.setattr(bridge.ui, "getFocusedFormCaption",
+                        lambda: "Piano roll", raising=False)
+    monkeypatch.setattr(bridge.channels, "channelCount", lambda _: 3)
+    monkeypatch.setattr(bridge.patterns, "patternMax", lambda: 20)
+    editor = Mock(return_value=1)
+    monkeypatch.setattr(bridge.channels, "getRecEventId", lambda ch, _g: 1048576)
+    monkeypatch.setattr(bridge.channels, "selectOneChannel", Mock())
+    monkeypatch.setattr(bridge.patterns, "jumpToPattern", Mock())
+    monkeypatch.setattr(bridge.ui, "openEventEditor", editor)
+    monkeypatch.setattr(bridge.midi, "REC_Chan_PianoRoll", 16384, raising=False)
+    monkeypatch.setattr(bridge.midi, "EE_PR", 1, raising=False)
+    result = bridge._execute("ui.openPianoRoll", {"channel": 1})
+    assert result["ok"] is True and result["target_method"] == "event_editor"
+
+
 @pytest.mark.parametrize("args,unavailable", [
     ({"metronome": True, "countdown": True}, "isPrecountEnabled"),
     ({"metronome": True, "loop_record": True}, "FPT_LoopRecord"),

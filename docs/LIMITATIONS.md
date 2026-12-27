@@ -21,6 +21,21 @@ The corrected host accepts controller native validation revisions 1–3 for affe
 
 ## Per-area limits
 
+### Stray FL tool dialogs (observed live 2026-12-27)
+
+FL raises "Operation unsafe at current time" from every edit while any tool/form dialog is up — including
+VCL forms the message-box scan used to miss. A Piano Roll Tools-menu trigger whose posted navigation keys
+merge or drop can land Enter on a neighbouring row (observed live: "Piano roll - limiter / transposer"),
+which opens such a dialog and no script at all. The trigger now refuses while a non-workspace FL form is
+visible, closes only windows created by its own activation, and reports the miss; the device rejects Piano
+Roll selection/staging pre-dispatch while a popup menu or "Piano roll - " dialog is focused; and a
+window-navigation action (`ui.openPianoRoll`/`ui.showWindow`/`ui.scrollToChannel`) that FL answers with a
+definitive error finalizes its receipt as non-blocking `failed` — but a stuck write-class receipt still
+blocks every later write by design until it is reconciled (`fl_reconnect(acknowledge_request_id=…)`
+automatically for tempo/Piano Roll receipts; `flmcp recover` locally for everything else). Keyboard
+navigation of FL's custom menus remains inherently merge-prone; the callback receipt — never the posted
+Enter — remains the only proof a script ran.
+
 ### Patterns
 - ✅ create (`setPatternName` on new index), rename, select, list, color,
   clone, find-by-name, next/prev

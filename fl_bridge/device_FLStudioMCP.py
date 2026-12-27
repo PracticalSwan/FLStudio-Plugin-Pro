@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch13.1"
+BRIDGE_VERSION = "1.0.0+batch13.2"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -3639,7 +3639,25 @@ def h_ui_snap_mode(p):
     return {"ok": True, "mode": mode, "name": _snap_name(mode), "previous": previous, "method": how}
 
 
+def _reject_busy_ui():
+    """Refuse before any GUI state change while FL cannot accept edits.
+
+    FL raises "Operation unsafe at current time" from edit calls while a popup
+    menu or tool dialog is up (live 2026-12-27: a Piano Roll limiter/
+    transposer form opened by a stray Tools-menu activation wedged a whole
+    remote session). Raising _RejectedBeforeDispatch keeps the receipt a clean
+    non-blocking rejection instead of a mid-dispatch unknown.
+    """
+    if hasattr(ui, "isInPopupMenu") and int(_safe(ui.isInPopupMenu) or 0) == 1:
+        raise _RejectedBeforeDispatch("FL's popup menu is open; close it before editing")
+    caption = (_safe(ui.getFocusedFormCaption)
+               if hasattr(ui, "getFocusedFormCaption") else None)
+    if isinstance(caption, str) and caption.strip().casefold().startswith("piano roll - "):
+        raise _RejectedBeforeDispatch("FL's '%s' dialog is open; answer or close it at FL first" % caption)
+
+
 def h_ui_open_piano_roll(p):
+    _reject_busy_ui()
     ch = (channels.selectedChannel(canBeNone=True, indexGlobal=True)
           if p.get("channel") is None else p["channel"])
     pat = p.get("pattern")
@@ -3692,6 +3710,7 @@ def _stage_piano_roll_request(request):
 
 def _prepare_piano_roll(channel, pattern):
     """Make sure the right channel's piano roll is open before keystroke is sent."""
+    _reject_busy_ui()
     if pattern is not None:
         patterns.jumpToPattern(int(pattern))
     channels.selectOneChannel(int(channel), True)
