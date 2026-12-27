@@ -178,6 +178,20 @@ recent list and may refuse saves until FL runs at matching elevation.
   parameters.
 
 ### Piano roll
+- Step-sequencer channels export zero-length notes: FL's native step grid
+  (`channels.setStepSequence` / `setGridBit` / fill / reroll and the
+  step-seq emitter) stores grid steps as 0-length Piano Roll notes, and the
+  receipt gate correctly rejects any export containing one (a 0-tick note is
+  indistinguishable from export corruption). Consequence: after programming a
+  channel through the step grid, `piano_roll_read`/`export_midi` on that
+  channel fails until the notes are lengthened once via
+  `piano_roll_edit_notes` (`duration_bars` >= 1/16, e.g. 0.0625) — lengthen
+  ALL of them in a single call, since a partial repair leaves the score
+  unreadable and a mutating receipt can strand as blocking unknown; failing
+  reads name the zero-length count and first bar instead of an opaque
+  timeout. Live writes through the Piano Roll itself cannot create 0-length
+  notes (the pyscript rejects sub-tick durations, and the offline builders
+  refuse them too).
 - ✅ add / delete / clear / read / quantize / transpose / humanize /
   duplicate — all via `flpianoroll.score` (verified live on FL 26.1.7).
 - ✅ On Windows the server runs `ComposeWithLLM` from the piano roll's *Tools*

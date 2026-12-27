@@ -305,13 +305,14 @@ def register(tools: ToolRegistrar) -> None:
         actions = []
         if clear_first:
             actions.append({"action": "clear"})
-        # Convert piano-roll bars to quarter notes (pyscript expects quarters)
+        # Bars fields: the pyscript converts with the live quarters-per-bar, so
+        # non-4/4 projects land correctly (a hardcoded *4 misplaces notes).
         qn_notes = []
         for n in pr_notes:
             qn_notes.append({
                 "midi": n["midi"],
-                "time": n["time_bars"] * 4,
-                "duration": n["duration_bars"] * 4,
+                "time_bars": n["time_bars"],
+                "duration_bars": n["duration_bars"],
                 "velocity": n["velocity"],
             })
         actions.append({"action": "add_notes", "notes": qn_notes})
@@ -391,8 +392,8 @@ def register(tools: ToolRegistrar) -> None:
             typed = quantize(typed, grid_sec=quantize_grid_sec, strength=1.0)
 
         pr_notes = notes_as_piano_roll(typed, bpm=bpm)
-        qn_notes = [{"midi": n["midi"], "time": n["time_bars"] * 4,
-                     "duration": n["duration_bars"] * 4, "velocity": n["velocity"]}
+        qn_notes = [{"midi": n["midi"], "time_bars": n["time_bars"],
+                     "duration_bars": n["duration_bars"], "velocity": n["velocity"]}
                     for n in pr_notes]
         actions = ([{"action": "clear"}] if clear_first else []) + \
                   [{"action": "add_notes", "notes": qn_notes}]

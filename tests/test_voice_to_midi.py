@@ -107,3 +107,13 @@ def test_ensure_audio_deps_contract():
     else:
         assert isinstance(res, str)
         assert "flmcp-studio[audio]" in res
+
+
+def test_transcription_duration_floors_at_the_sixteenth_note():
+    """b19: a sub-rounding transcription note used to serialize as
+    duration_bars 0.0 and fail the whole batch at the positive-tick guard."""
+    from fl_studio_mcp.voice_to_midi import Note
+
+    tiny = Note(midi=60, start_sec=0.0, duration_sec=0.001, velocity=0.8)
+    note = tiny.as_piano_roll_note(bpm=120.0)
+    assert note["duration_bars"] >= 0.0625

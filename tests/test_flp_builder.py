@@ -780,3 +780,17 @@ def test_sections_clamp_to_source_pattern_span_in_enrichment(tmp_path):
     # Build (explicit length_bars=6 > the 2-bar span): clamped to 2-bar clips
     # so FL's save-time truncation cannot silently drop any bars.
     assert all(int(c["length_ticks"]) <= two_bars_ticks for c in clips[2:])
+
+
+def test_builder_refuses_zero_length_and_oversized_note_extents(tmp_path):
+    """b19: notes the live read gate would reject (zero-length, or extents
+    beyond the 31-bit tick ceiling) are refused at the offline writer."""
+    with pytest.raises(ValueError, match="must be > 0"):
+        flp_builder.build_flp(tmp_path / "zero.flp", patterns=[{"index": 1, "notes": [
+            {"channel": 0, "midi": 60, "start_bar": 0.0, "length_bars": 0.0}]}], dry_run=True)
+    with pytest.raises(ValueError, match="Invalid note extent"):
+        flp_builder.build_flp(tmp_path / "zero2.flp", patterns=[{"index": 1, "notes": [
+            {"channel": 0, "midi": 60, "start_bar": 0.0, "length_ticks": 0}]}], dry_run=True)
+    with pytest.raises(ValueError, match="2\*\*31"):
+        flp_builder.build_flp(tmp_path / "big.flp", patterns=[{"index": 1, "notes": [
+            {"channel": 0, "midi": 60, "start_bar": 0.0, "length_ticks": 2**31}]}], dry_run=True)

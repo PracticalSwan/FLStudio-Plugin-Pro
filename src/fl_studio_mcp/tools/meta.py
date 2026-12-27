@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Annotated, Any
+import sys
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
@@ -653,10 +654,25 @@ def register(
 
         notes: list[str] = []
         client = get_client()
+        heartbeat_pid: int | None = None
         try:
             connected = bool(client.is_connected())
         except Exception:  # noqa: BLE001 - offline is a normal state here
             connected = False
+        if not connected:
+            # is_connected() is a single-shot freshness probe; a >5 s FL UI-thread
+            # stall (normal during an argv-launch project load) reads offline here
+            # while fl_ping's wake-assisted probe succeeds. Fall back to one live
+            # ping before declaring the bridge offline (b18 review finding).
+            try:
+                reply = client.call("meta.ping")
+                heartbeat_pid = reply.get("pid") if isinstance(reply, dict) else None
+                connected = heartbeat_pid is not None
+            except Exception:  # noqa: BLE001 - genuinely offline
+                connected = False
+            if not connected:
+                notes.append("bridge probe failed at call time; fl_ping may still "
+                             "report live state")
         live: dict[str, Any] | None = None
         if connected:
             try:
@@ -668,12 +684,33 @@ def register(
             try:
                 from .. import fl_windows, flp_transaction
 
+                # The project_save recipe: window title + the launch-args witness
+                # (a command-line-opened project never enters FL's recent list, so
+                # resolving from the title alone misses it — b18 review finding).
+                pid = heartbeat_pid
+                if pid is None:
+                    try:
+                        pid = client.call("meta.ping").get("pid")
+                    except Exception:  # noqa: BLE001
+                        pid = None
                 title_fn = getattr(fl_windows, "fl_main_window_title", None)
-                title = title_fn() if callable(title_fn) else None
+                title = None
+                if callable(title_fn):
+                    if type(pid) is int and pid > 0:
+                        title = title_fn(expected_pid=pid)
+                    if title is None and sys.platform != "win32":
+                        # the pid-bound lookup is deliberately darwin-None
+                        title = title_fn()
                 if title:
-                    resolved = flp_transaction.resolve_live_project_path(window_title=str(title))
+                    launch_args = (fl_windows.fl_command_line_projects(pid)
+                                   if type(pid) is int and pid > 0 else [])
+                    resolved = flp_transaction.resolve_live_project_path(
+                        window_title=str(title), launch_args=launch_args)
                     if resolved.get("ok"):
                         project_path = resolved["path"]
+                    elif project_path is None:
+                        notes.append(f"live project path unresolved: "
+                                     f"{resolved.get('error', 'no candidate')}")
             except Exception as exc:  # noqa: BLE001
                 notes.append(f"live project path lookup failed: {exc}")
 

@@ -193,7 +193,10 @@ def _valid_receipt(state, request_id, action_count=None):
         if type(rejected) is not bool or (rejected and (completed != 0 or not errors or state["applied_count"] != 0)):
             return False
     bar_size = state.get("quarters_per_bar")
-    if "quarters_per_bar" in state and (type(bar_size) not in (int, float) or not 0 < bar_size <= 128):
+    # FL's widest selectable meter exports 99 beats/bar of sixteenths
+    # (99 * 16 / 4 = 396 quarters); anything non-positive or beyond that is
+    # not a reachable live value.
+    if "quarters_per_bar" in state and (type(bar_size) not in (int, float) or not 0 < bar_size <= 396):
         return False
     for note in notes:
         if (not isinstance(note, dict) or type(note.get("midi")) is not int or
@@ -547,7 +550,42 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
         if run["ok"] and published:
             trigger = run.get("trigger", "tools_menu")
             state = wait_for_state(wait_sec, expected_request_id=request_id)
+        zero_diagnostic: str | None = None
         if not _valid_receipt(state, request_id, len(actions)) or _has_pending_request(request_path):
+            # A state that arrived but failed validation is diagnosed, not
+            # swallowed: zero-length notes (native step-grid entries export
+            # that way; the b18 drum defect) otherwise present as an opaque
+            # "No state received" timeout. wait_for_state itself only returns
+            # gate-valid states, so the raw file is re-read here.
+            raw = state if state is not None else _read_json(_path("STATE_FILE"))
+            errors = raw.get("errors") if isinstance(raw, dict) else None
+            # A rejected write on a score that already holds zero-length notes
+            # exports errors AND the zero-length population — diagnose both
+            # instead of de-opacifying reads only (b19 Loop B finding).
+            rejection_shaped = (isinstance(errors, list) and len(errors) == 1
+                                and isinstance(errors[0], dict)
+                                and isinstance(errors[0].get("error"), str))
+            if (isinstance(raw, dict) and raw.get("request_id") == request_id
+                    and isinstance(raw.get("notes"), list)
+                    and type(raw.get("ppq")) is int and raw["ppq"] > 0
+                    and (not errors or rejection_shaped)):
+                zero = [n for n in raw["notes"]
+                        if isinstance(n, dict)
+                        and type(n.get("duration_quarters")) in (int, float)
+                        and math.isfinite(n["duration_quarters"])
+                        and round(n["duration_quarters"] * raw["ppq"]) < 1]
+                if zero:
+                    first_bar = zero[0].get("time_bars")
+                    if type(first_bar) not in (int, float):
+                        first_bar = 0
+                    zero_diagnostic = (
+                        f"the exported score contains {len(zero)} zero-length note(s) "
+                        f"(first at bar {round(first_bar, 4)}); "
+                        f"lengthen ALL of them in a single piano_roll_edit_notes call "
+                        f"(duration_bars) before reading or writing")
+                    if rejection_shaped:
+                        zero_diagnostic += (f"; the write itself was rejected: "
+                                            f"{errors[0]['error']}")
             state = None
         if state is not None and not state["errors"] and len(actions) == 1:
             action = actions[0]
@@ -618,6 +656,10 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
             f"No state received from {SCRIPT_NAME} within {wait_sec:g} s. The queue was emptied. "
             f"Check the piano roll before retrying. Menu: {run.get('reason') or 'opened'}."
         )
+    if zero_diagnostic:
+        diagnosis = f"Diagnosis: {zero_diagnostic}"
+        result["note"] = f"{result['note']} {diagnosis}" if result.get("note") else diagnosis
+        result["zero_length_notes"] = True
     if outcome == "unknown" and reservation is not None:
         # The receipt stays blocking until reconciled; a remote session has no
         # CLI, so name the automatic path (b17 incident 2026-12-27).

@@ -107,8 +107,9 @@ def _dnb_drum_notes(style: str,
                 t_bars = base_bar + step_idx * step_bars
                 notes.append({
                     "midi": midi_num,
-                    "time": t_bars * 4,  # pyscript expects quarter notes
-                    "duration": step_bars * 4 * 0.95,
+                    # bars fields: the pyscript converts with the live meter
+                    "time_bars": t_bars,
+                    "duration_bars": step_bars * 0.95,
                     "velocity": vel,
                 })
     return notes
@@ -122,8 +123,8 @@ def _reese_bass(key_root_midi: int, length_bars: float,
     for i in range(total):
         notes.append({
             "midi": key_root_midi,
-            "time": i * step_bars * 4,
-            "duration": step_bars * 4 * 0.9,
+            "time_bars": i * step_bars,
+            "duration_bars": step_bars * 0.9,
             "velocity": 0.88,
         })
     return notes
@@ -427,8 +428,8 @@ def register(tools: ToolRegistrar) -> None:
         if not pr:
             return {"ok": False, "error": "no notes above confidence threshold",
                     "analysis": a.as_dict()}
-        qn = [{"midi": n["midi"], "time": n["time_bars"] * 4,
-               "duration": n["duration_bars"] * 4, "velocity": n["velocity"]}
+        qn = [{"midi": n["midi"], "time_bars": n["time_bars"],
+               "duration_bars": n["duration_bars"], "velocity": n["velocity"]}
               for n in pr]
         actions = ([{"action": "clear"}] if clear_first else []) + \
                   [{"action": "add_notes", "notes": qn}]
@@ -603,8 +604,8 @@ def register(tools: ToolRegistrar) -> None:
                 if n["time_bars"] < dnb_bars:
                     targets.setdefault(melody, []).append({
                         "midi": n["midi"],
-                        "time": n["time_bars"] * 4,
-                        "duration": n["duration_bars"] * 4,
+                        "time_bars": n["time_bars"],
+                        "duration_bars": n["duration_bars"],
                         "velocity": n["velocity"],
                     })
                     melody_added += 1

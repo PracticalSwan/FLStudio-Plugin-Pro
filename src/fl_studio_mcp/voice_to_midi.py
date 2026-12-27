@@ -106,7 +106,10 @@ class Note:
         return {
             "midi": int(self.midi),
             "time_bars": round(time_offset_bars + self.start_sec * bars_per_sec, 4),
-            "duration_bars": round(self.duration_sec * bars_per_sec, 4),
+            # The 0.0625-bar (16th-note) floor matches the stem-separation
+            # convention: a shorter transcription note would round to 0.0 and
+            # fail the whole batch at the pyscript's positive-tick guard.
+            "duration_bars": max(round(self.duration_sec * bars_per_sec, 4), 0.0625),
             "velocity": round(max(0.0, min(1.0, self.velocity)), 3),
         }
 

@@ -429,3 +429,29 @@ def test_compact_schema_budget(monkeypatch):
     chars = run(exercise)
     print(f"compact schema: {chars} chars")
     assert chars < _compact_budget()
+
+
+def test_emitter_spacing_fields_reject_non_positive(monkeypatch):
+    """b19: zero/negative spacing fields used to crash the emitters
+    (ZeroDivisionError) or stage wholesale-rejected requests; the typed
+    schemas now advertise an exclusiveMinimum of 0 so clients see the
+    constraint before dispatch (pydantic enforces it at call time)."""
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+    monkeypatch.delenv("FLMCP_DISABLE_TOOLS", raising=False)
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            tools = (await client.list_tools()).tools
+            by_name = {t.name: t for t in tools}
+            results = {}
+            for name, field in (("gen_emit_drum_pattern_notes", "step_bars"),
+                                ("gen_emit_melody", "note_duration_bars"),
+                                ("gen_emit_arpeggio", "step_bars")):
+                schema = by_name[name].input_schema["properties"][field]
+                results[f"{name}.{field}"] = schema.get("exclusiveMinimum")
+            return results
+
+    results = run(exercise)
+    assert results == {"gen_emit_drum_pattern_notes.step_bars": 0,
+                       "gen_emit_melody.note_duration_bars": 0,
+                       "gen_emit_arpeggio.step_bars": 0}

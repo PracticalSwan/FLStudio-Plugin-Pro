@@ -903,3 +903,11 @@ where it touches the FL API, and the offline test suite grew from 15 to 63 tests
 - Initial release: 159 MCP tools + 7 resources covering transport, patterns,
   channels, mixer, plugins, piano roll, playlist, arrangement, automation,
   project, UI, high-level generators, voice-to-MIDI and audio-file analysis.
+- Drum-channel readability root cause (2026-12-28, build `1.0.0+batch13.4`): the live session's step-sequenced
+  drums stored zero-length Piano Roll notes, which every read correctly rejected — presented as an opaque
+  timeout. Reads now diagnose the score when validation fails, naming the zero-length count/first bar and the
+  repair tool; the quarters_per_bar receipt ceiling covers FL's widest selectable meter (396) instead of 128;
+  the offline builders refuse zero-length and >2^31-tick note extents; voice/GUI transcription emitters emit
+  bars fields (correct placement on non-4/4 projects); emitter spacing fields reject non-positive values at
+  the schema; transcription notes floor at a 16th; the loopback session console falls back to a live ping and
+  resolves argv-launched projects via the launch-args witness before reporting offline/Untitled.

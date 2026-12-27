@@ -293,8 +293,8 @@ def _send_to_fl():
         dpg.set_value("status_label", "all notes filtered out — lower confidence or re-record")
         return
 
-    qn = [{"midi": n["midi"], "time": n["time_bars"] * 4,
-           "duration": n["duration_bars"] * 4, "velocity": n["velocity"]}
+    qn = [{"midi": n["midi"], "time_bars": n["time_bars"],
+           "duration_bars": n["duration_bars"], "velocity": n["velocity"]}
           for n in pr]
 
     actions = ([{"action": "clear"}] if clear_first else []) + \

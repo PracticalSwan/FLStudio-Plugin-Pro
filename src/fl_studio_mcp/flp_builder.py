@@ -127,10 +127,10 @@ def encode_pattern_note(
     group: int = 0,
 ) -> bytes:
     """Encode one note into FL Studio's exact 24-byte `FL_PatternNotes` (event 224) record."""
-    if position_ticks < 0 or position_ticks > 0xFFFFFFFF:
-        raise ValueError("position_ticks must be between 0 and 0xFFFFFFFF")
-    if length_ticks < 0 or length_ticks > 0xFFFFFFFF:
-        raise ValueError("length_ticks must be between 0 and 0xFFFFFFFF")
+    if position_ticks < 0 or position_ticks > 0x7FFFFFFF:
+        raise ValueError("position_ticks must be between 0 and 2**31 - 1")
+    if length_ticks < 1 or length_ticks > 0x7FFFFFFF:
+        raise ValueError("length_ticks must be between 1 and 2**31 - 1")
     if not 0 <= channel <= 65535:
         raise ValueError("channel must be between 0 and 65535")
     if not 0 <= midi <= 127:
@@ -315,9 +315,19 @@ def _note_ticks(n: dict[str, Any], ticks_per_bar: float) -> tuple[int, int]:
         length = int(n["length_ticks"])
     else:
         dur_bars = float(n.get("length_bars", n.get("duration_bars", 0.25)))
-        if not math.isfinite(dur_bars) or dur_bars < 0:
-            raise ValueError(f"Invalid note length_bars {dur_bars!r}")
+        # Zero-length notes would later fail every live Piano Roll read (the
+        # receipt gate requires >= 1 tick) — refuse them at the offline writer,
+        # mirroring the pyscript's positive-tick guard.
+        if not math.isfinite(dur_bars) or dur_bars <= 0:
+            raise ValueError(f"Invalid note length_bars {dur_bars!r} (must be > 0)")
         length = int(round(dur_bars * ticks_per_bar))
+    # Match the live pipeline's 31-bit tick ceiling: notes beyond it would load
+    # in FL but fail every subsequent bridge read.
+    if pos < 0 or length < 1 or pos + length > 2**31 - 1:
+        raise ValueError(
+            f"Invalid note extent (position {pos}, length {length}); "
+            "position and position+length must satisfy 0 <= pos and 1 <= length, "
+            "pos + length <= 2**31 - 1")
     return pos, length
 
 

@@ -25,13 +25,13 @@ def test_dnb_drum_notes_repeats_scale_linearly():
     assert len(two) == 2 * len(one)
 
 
-def test_dnb_drum_notes_time_in_quarters():
-    # One loop is 2 bars = 8 quarter-notes; all times must fall inside that.
+def test_dnb_drum_notes_time_in_bars():
+    # One loop is 2 bars; all times must fall inside that.
     notes = _dnb_drum_notes("modern", repeats=1)
-    assert max(n["time"] for n in notes) < 8.0
-    # Two loops -> up to 16 quarters.
+    assert max(n["time_bars"] for n in notes) < 2.0
+    # Two loops -> up to 4 bars.
     notes2 = _dnb_drum_notes("modern", repeats=2)
-    assert max(n["time"] for n in notes2) < 16.0
+    assert max(n["time_bars"] for n in notes2) < 4.0
 
 
 def test_dnb_unknown_style_raises():

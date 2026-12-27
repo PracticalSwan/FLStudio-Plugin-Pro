@@ -375,7 +375,7 @@ def register(tools: ToolRegistrar) -> None:
         ] = 4.0,
         note_duration_bars: Annotated[
             float,
-            Field(description="Nominal rhythmic step / note spacing in project bars (e.g. 0.125 = 8th notes, 0.25 = quarter notes)."),
+            Field(gt=0, description="Nominal rhythmic step / note spacing in project bars (e.g. 0.125 = 8th notes, 0.25 = quarter notes)."),
         ] = 0.25,
         octave_range: Annotated[
             int,
@@ -499,7 +499,7 @@ def register(tools: ToolRegistrar) -> None:
         ] = None,
         step_bars: Annotated[
             float,
-            Field(description="Duration of each step in project bars (use 0.0625 for standard 16th-note 1-bar grooves in 4/4; default 0.25 spaces steps by quarter notes)."),
+            Field(gt=0, description="Duration of each step in project bars (use 0.0625 for standard 16th-note 1-bar grooves in 4/4; default 0.25 spaces steps by quarter notes)."),
         ] = 0.25,
         repeats: Annotated[
             int,
@@ -639,7 +639,7 @@ def register(tools: ToolRegistrar) -> None:
         ] = "up",
         step_bars: Annotated[
             float,
-            Field(description="Spacing and duration of each arpeggio note in project bars (e.g. 0.0625 = 16th notes, 0.125 = 8th notes, 0.25 = quarter notes)."),
+            Field(gt=0, description="Spacing and duration of each arpeggio note in project bars (e.g. 0.0625 = 16th notes, 0.125 = 8th notes, 0.25 = quarter notes)."),
         ] = 0.25,
         length_bars: Annotated[
             float,

@@ -1869,3 +1869,114 @@ def test_piano_roll_wrong_row_stray_finalizes_rejected(native_piano_roll, monkey
     assert not result["ok"] and result["status"] == "rejected"
     assert client.recovery_status()["status"] == "rejected"
     assert "reconcile_hint" not in result
+
+
+# --- b19: zero-length score diagnostics + repair -----------------------------
+
+def test_zero_length_score_read_is_diagnosed(native_piano_roll, monkeypatch):
+    """b19: a score containing zero-length notes (native step-grid entries
+    export that way) used to present as an opaque 'No state received' timeout
+    on every read — the failure now names the zero-length notes and the
+    repair path."""
+    from fl_studio_mcp import fl_windows
+
+    native, script = native_piano_roll
+    zero = native.Note()
+    zero.number, zero.time, zero.length = 36, 0, 0
+    native.score.addNote(zero)
+    def trigger(*_, publish=None, **__):
+        if publish is not None:
+            publish()
+        script["apply"]()
+        return {"ok": True, "trigger": "tools_menu"}
+
+    trigger = Mock(side_effect=trigger)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run(
+        [{"action": "export_only"}], channel=0, pattern=1)
+    assert not result["ok"]
+    assert result.get("zero_length_notes") is True
+    assert "zero-length" in (result.get("note") or "")
+    assert "piano_roll_edit_notes" in (result.get("note") or "")
+
+
+def test_zero_length_score_repair_restores_readability(native_piano_roll, monkeypatch):
+    """b19 repair regression: lengthening zero-length notes through the typed
+    edit path restores readability with the note count unchanged."""
+    from fl_studio_mcp import fl_windows
+    from fl_studio_mcp.tools import piano_roll
+
+    native, script = native_piano_roll
+    zero = native.Note()
+    zero.number, zero.time, zero.length = 36, 0, 0
+    native.score.addNote(zero)
+    def trigger(*_, publish=None, **__):
+        if publish is not None:
+            publish()
+        script["apply"]()
+        return {"ok": True, "trigger": "tools_menu"}
+
+    trigger = Mock(side_effect=trigger)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    registrar = Registrar()
+    piano_roll.register(registrar)
+    from fl_studio_mcp.tools.piano_roll import NoteUpdates
+
+    repaired = registrar.tools["piano_roll_edit_notes"](
+        updates=NoteUpdates(duration_bars=0.0625), channel=0, pattern=1)
+    assert repaired["ok"], repaired.get("error")
+    assert all(note.length >= 1 for note in native.score.notes)
+    read = file_bridge.stage_and_run(
+        [{"action": "export_only"}], channel=0, pattern=1)
+    assert read["ok"], read.get("note")
+    assert read["state"]["noteCount"] == len(native.score.notes)
+
+
+def test_receipt_accepts_widest_fl_meter_and_refuses_beyond():
+    """b19: the quarters_per_bar gate ceiling now covers FL's widest
+    selectable meter (99 whole-note beats -> 396 quarters), which used to
+    lock entire exotic-meter patterns out of the bridge."""
+    for qpb in (3.5, 128, 396):
+        note = {"midi": 60, "time_bars": 0.0, "time_quarters": 0.0,
+                "duration_bars": 1.0, "duration_quarters": qpb,
+                "velocity": 0.8}
+        base = {"request_id": "r", "action_count": 1, "completed_actions": 1,
+                "errors": [], "applied_count": 0, "ppq": 96,
+                "noteCount": 1, "notes": [note], "quarters_per_bar": qpb}
+        assert file_bridge._valid_receipt(base, "r") is True, qpb
+    for qpb in (0, -1, 397):
+        note = {"midi": 60, "time_bars": 0.0, "time_quarters": 0.0,
+                "duration_bars": 1.0, "duration_quarters": abs(qpb) or 3.5,
+                "velocity": 0.8}
+        base = {"request_id": "r", "action_count": 1, "completed_actions": 1,
+                "errors": [], "applied_count": 0, "ppq": 96,
+                "noteCount": 1, "notes": [note], "quarters_per_bar": qpb}
+        assert file_bridge._valid_receipt(base, "r") is False, qpb
+
+
+def test_zero_length_diagnosis_survives_a_rejected_write(native_piano_roll, monkeypatch):
+    """b19 Loop B: a rejected write on a score that already holds zero-length
+    notes exports errors AND the zero population — the diagnosis must carry
+    both (the pyscript's rejection text included) instead of timing out."""
+    from fl_studio_mcp import fl_windows
+
+    native, script = native_piano_roll
+    zero = native.Note()
+    zero.number, zero.time, zero.length = 36, 0, 0
+    native.score.addNote(zero)
+
+    def trigger(*_, publish=None, **__):
+        if publish is not None:
+            publish()
+        script["apply"]()
+        return {"ok": True, "trigger": "tools_menu"}
+
+    trigger = Mock(side_effect=trigger)
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    # a sub-tick quantize grid rejects the write before touching the score
+    result = file_bridge.stage_and_run(
+        [{"action": "quantize", "grid": 0.0000025}], channel=0, pattern=1)
+    assert not result["ok"]
+    assert result.get("zero_length_notes") is True
+    assert "zero-length" in (result.get("note") or "")
+    assert "rejected" in (result.get("note") or "")
