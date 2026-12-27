@@ -1371,6 +1371,9 @@ def t_rel_versions(tmp: Path) -> dict[str, Any]:
     found["mcpb/pyproject.toml"] = m.group(1) if m else None
     m = re.search(r'flmcp-studio==([0-9][^"\s]*)', mcpb_py)
     found["mcpb pin"] = m.group(1) if m else None
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    m = re.search(r'local qualification build is `(\d+\.\d+\.\d+\+batch[\w.]+)`', readme)
+    found["README"] = m.group(1) if m else None
     bad = {k: v for k, v in found.items() if v != version}
     _check(not bad, f"version mismatch vs {version}: {bad}")
     return {"version": version, "checked": sorted(found)}

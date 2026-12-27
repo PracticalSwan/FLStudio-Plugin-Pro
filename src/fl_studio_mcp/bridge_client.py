@@ -85,7 +85,14 @@ _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
 # reconciliation (b17 incident 2026-12-27: one stuck ui.openPianoRoll receipt
 # blocked every later write, including transport stop, for a remote session
 # that has no CLI recovery). Callers re-verify selection after every open.
-_UI_NAVIGATION_ACTIONS = frozenset({"ui.openPianoRoll", "ui.showWindow", "ui.scrollToChannel"})
+_UI_NAVIGATION_ACTIONS = frozenset({
+    "ui.openPianoRoll", "ui.showWindow", "ui.scrollToChannel",
+    # Picker overlay and browser navigation/selection are window-navigation
+    # writes too (browserSelect even previews audio): a definitive FL error on
+    # them must not strand a blocking receipt (same b17 wedge class, found in
+    # the 2026-12-28 audit; none touch score/mixer/transport state).
+    "ui.showPicker", "ui.browserNavigate", "ui.browserSelect",
+})
 _PIANO_ROLL_ACTION = "pianoroll.callback"
 # Piano Roll reservation kinds (bounded: action names only, never parameters).
 # "multi" marks a multi-action stage (e.g. clear + add_notes): recovery must

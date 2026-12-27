@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from fl_studio_mcp.tools.generators import (
     CHORDS, CLAP, CLHAT, COMMON_PROGRESSIONS, DRUM_PATTERNS, KICK, OPHAT,
     SCALES, SNARE, _chord_midi, _parse_root,
@@ -78,3 +80,95 @@ def test_house_style_matches_the_reference_pack():
     assert all(step % 2 == 0 for step in on(OPHAT)), "odd-16th open hats are garage, not house"
     assert on(CLHAT) == [s for s in range(16) if s not in (2, 6, 10, 14)]
     assert not grid.get(SNARE)  # the clap carries beats 2 and 4 in house
+
+
+# --- emitter repeats (b18: the recorded 4-bar-only gap) ----------------------
+
+from typing import Any
+
+from fl_studio_mcp.tools import generators
+
+
+class Registrar:
+    def __init__(self) -> None:
+        self.tools: dict[str, Any] = {}
+
+    def _reg(self, name: str, **_kw):
+        def deco(fn):
+            self.tools[fn.__name__] = fn
+            return fn
+        return deco
+
+    def read(self, name: str, **kw):
+        return self._reg(name, **kw)
+
+    def write(self, name: str, **kw):
+        return self._reg(name, **kw)
+
+
+def _emit_tools(monkeypatch):
+    captured: dict[str, Any] = {}
+
+    def fake_emit(notes, *, clear_first, channel, pattern):
+        captured["notes"] = notes
+        return {"ok": True, "status": "completed"}
+
+    monkeypatch.setattr(generators, "_emit_notes_to_piano_roll", fake_emit)
+    reg = Registrar()
+    generators.register(reg)
+    return reg.tools, captured
+
+
+def test_chord_progression_repeats_tiles_the_phrase(monkeypatch):
+    tools, captured = _emit_tools(monkeypatch)
+    tools["gen_emit_chord_progression"](0, repeats=2)
+    doubled = captured["notes"]
+    tools["gen_emit_chord_progression"](0)
+    single = captured["notes"]
+    assert len(doubled) == 2 * len(single)
+    phrase = 4.0  # I-V-vi-IV at one bar per chord
+    tail = [dict(note, time=note["time"] - phrase) for note in doubled
+            if note["time"] >= phrase]
+    assert tail == single
+
+
+def test_chord_progression_default_emits_the_golden_i_v_vi_iv(monkeypatch):
+    tools, captured = _emit_tools(monkeypatch)
+    tools["gen_emit_chord_progression"](0, root="C4", scale="major")
+    assert captured["notes"] == [
+        {"midi": 60, "time": 0.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 64, "time": 0.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 67, "time": 0.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 67, "time": 1.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 71, "time": 1.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 74, "time": 1.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 69, "time": 2.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 72, "time": 2.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 76, "time": 2.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 65, "time": 3.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 69, "time": 3.0, "duration": 1.0, "velocity": 0.78},
+        {"midi": 72, "time": 3.0, "duration": 1.0, "velocity": 0.78},
+    ]
+
+
+def test_bassline_repeats_stays_aligned_with_chords(monkeypatch):
+    tools, captured = _emit_tools(monkeypatch)
+    tools["gen_emit_bassline"](0, repeats=2)
+    doubled = captured["notes"]
+    tools["gen_emit_bassline"](0)
+    single = captured["notes"]
+    assert len(doubled) == 2 * len(single)
+    first_of_second_phrase = [n for n in doubled if 4.0 <= n["time"] < 5.0]
+    assert [n["midi"] for n in first_of_second_phrase] == \
+        [n["midi"] for n in single[:len(first_of_second_phrase)]]
+
+
+def test_repeats_bounds_are_fail_closed(monkeypatch):
+    tools, _captured = _emit_tools(monkeypatch)
+    for bad in (0, -1, 9, 2.5, True):
+        with pytest.raises(ValueError, match="repeats must be an integer"):
+            tools["gen_emit_chord_progression"](0, repeats=bad)
+        with pytest.raises(ValueError, match="repeats must be an integer"):
+            tools["gen_emit_bassline"](0, repeats=bad)
+
+

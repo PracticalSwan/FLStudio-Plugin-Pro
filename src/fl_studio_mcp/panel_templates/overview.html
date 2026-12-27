@@ -39,7 +39,7 @@
           <div class="field">
             <label>Process ID (PID)</label>
             <span class="mono">{{fl_pid}}</span>
-            <p class="helper">PID placeholder — the panel shows the detected FL Studio process id.</p>
+            <p class="helper">FL Studio process id, read live from the bridge heartbeat.</p>
           </div>
           <div class="field">
             <label>FL API version</label>
@@ -94,7 +94,7 @@
               <tr><td>Mixer tracks</td><td class="mono">{{project_mixer}}</td></tr>
             </tbody>
           </table>
-          <p class="helper">The target binding is confirmed per session (operator-target-binding.json) and never assumed from a previous run.</p>
+          <p class="helper">Default `full` profile: after an FL restart the runtime re-binds automatically while the loaded project still matches the recorded fingerprint; restricted read/tempo profiles vouch once with `flmcp start --approve-target`.</p>
           <span class="state-note">{{sample_note}}</span>
         </section>
         <section class="card">
@@ -119,7 +119,7 @@
             <button class="btn ghost" type="button">Refresh</button>
             <button class="btn ghost" type="button">Diagnostics</button>
           </div>
-          <p class="helper">Connect launches the supervised tunnel runtime (<span class="mono">flmcp start</span>). Buttons are static in this design artifact.</p>
+          <p class="helper">Start the tunnel from <span class="mono">Connections</span> → <span class="mono">Start</span> (the supervised <span class="mono">flmcp start</span> runtime); the buttons on this page are display-only.</p>
           <p class="helper">Panel data refreshed {{refreshed_at}}.</p>
         </section>
       </div>

@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch13.2"
+BRIDGE_VERSION = "1.0.0+batch13.3"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -3484,12 +3484,13 @@ def h_ui_hint(p):
 
 def h_ui_show_picker(p):
     """ui.showPicker(mode, category) exists from FL 2026 (26.1): 0 = plugins, 1 = project."""
+    _reject_busy_ui()
     if not hasattr(ui, "showPicker"):
         return _unsupported("The picker panel", "FL Studio 2026 (26.1+)")
     modes = {"plugin": 0, "plugins": 0, "project": 1}
     mode = modes.get(str(p.get("mode", "plugin")).lower())
     if mode is None:
-        raise ValueError("mode must be 'plugin' or 'project'")
+        raise _RejectedBeforeDispatch("mode must be 'plugin' or 'project'")
     ui.showPicker(mode, _int_arg(p.get("category", -1), "category"))
     return {"ok": True, "shown": "plugin" if mode == 0 else "project"}
 
@@ -3508,7 +3509,9 @@ def _int_param(p, key, default=None):
         return None
     if (isinstance(value, bool) or not isinstance(value, (int, float))
             or not math.isfinite(value) or value != int(value)):
-        raise ValueError("%s must be an integer" % key)
+        # A malformed caller argument must finalize as a non-blocking
+        # rejection, never a blocking unknown receipt (round-3 audit finding 3).
+        raise _RejectedBeforeDispatch("%s must be an integer" % key)
     return int(value)
 
 
@@ -3516,6 +3519,7 @@ def h_ui_browser_navigate(p):
     """Move the browser selection. direction > 0 = next, < 0 = previous (FL's 0),
     0 = stay; shift expands folders. `tab` < 0 / > 0 switches one browser tab left /
     right (ui.navigateBrowserTabs takes FPT_Left / FPT_Right, not a signed step)."""
+    _reject_busy_ui()
     direction = _int_param(p, "direction", 0)
     tab = _int_param(p, "tab")
     shift = bool(p.get("shift", False))
@@ -3548,10 +3552,11 @@ _BROWSER_SELECT = {
 
 def h_ui_browser_select(p):
     """Act on the highlighted browser item: select (click), preview (play) or toggle (expand)."""
+    _reject_busy_ui()
     action = str(p.get("action", "select")).strip().lower()
     fn_name = _BROWSER_SELECT.get(action)
     if fn_name is None:
-        raise ValueError("action must be one of: %s" % ", ".join(sorted(_BROWSER_SELECT)))
+        raise _RejectedBeforeDispatch("action must be one of: %s" % ", ".join(sorted(_BROWSER_SELECT)))
     fn = getattr(ui, fn_name, None)
     if fn is None:
         return _unsupported("Browser %s (ui.%s)" % (action, fn_name), "FL Studio 20.7+ (API 20+)")

@@ -381,3 +381,34 @@ def test_mark_completed_covers_binding_record(tmp_path):
     launch.mark_completed(directory)
     assert (directory / launch.COMPLETED_MARKER).is_file()
     assert launch.completed_profile(directory) is not None
+
+
+def test_stop_no_runtime_retires_marked_runs(tmp_path, monkeypatch, capsys):
+    """b18 audit: stop markers in run dirs that will never be completed used to
+    accumulate forever, leaving doctor/panel reporting dead markers next to a
+    live runtime. The no-runtime and stale-locator branches now mark the
+    stop-marked runs completed (pruning then bounds them)."""
+    root, calls = _stop_setup(monkeypatch, tmp_path)
+    markable = root / "run-markable"
+    markable.mkdir()  # only run files inside once the marker is written
+    foreign = root / "run-foreign"
+    foreign.mkdir()
+    (foreign / "operator-notes.txt").write_text("user data", encoding="utf-8")
+    assert startup.stop({"tunnel_id": TUNNEL_ID}) == 0
+    assert "No running runtime found" in capsys.readouterr().out
+    assert (markable / launch.COMPLETED_MARKER).is_file()
+    # Foreign content is never marked: pruning deliberately skips it.
+    assert not (foreign / launch.COMPLETED_MARKER).exists()
+    assert (foreign / startup.STOP_MARKER).is_file()
+    assert not any(entry[0] == "taskkill" for entry in calls)
+
+
+def test_stop_stale_locator_also_retires_marked_runs(tmp_path, monkeypatch, capsys):
+    root, _calls = _stop_setup(monkeypatch, tmp_path)
+    run = root / "run-x"
+    run.mkdir()
+    (run / "runtime.pid").write_text("4000000", encoding="ascii")
+    monkeypatch.setattr(startup, "_process_image_name", lambda _pid: None)
+    assert startup.stop({"tunnel_id": TUNNEL_ID}) == 0
+    assert "stop marker" in capsys.readouterr().out
+    assert (run / launch.COMPLETED_MARKER).is_file()

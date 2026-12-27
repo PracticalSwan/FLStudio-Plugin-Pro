@@ -199,3 +199,16 @@ def test_no_launch_args_extensionless_branch_unchanged(tmp_path):
         window_title="Base - FL Studio 2026", recent_paths=[proj],
         live_fingerprint=dict(_FP))
     assert res["ok"] is True and res["resolved_via"] == "mru_content_match"
+
+
+def test_extensionless_case_variant_sources_stay_one_candidate(tmp_path):
+    # ab7fe92 regression shape (bit once on ubuntu CI): the same file reaching
+    # the resolver via case-variant strings (recent list vs launch args) must
+    # stay ONE candidate with MRU provenance - never an ambiguous refusal.
+    proj = _make_project(tmp_path / "Beat.flp")
+    res = flp_transaction.resolve_live_project_path(
+        window_title="Base - FL Studio 2026",
+        recent_paths=[tmp_path / "Beat.flp"],
+        live_fingerprint=dict(_FP), launch_args=[tmp_path / "beat.flp"])
+    assert res["ok"] is True and Path(res["path"]) == proj.resolve()
+    assert res["resolved_via"] == "mru_content_match"

@@ -18,7 +18,10 @@ def test_bundled_bridge_scripts_found():
 def test_server_command_modes():
     cmd, args = cli.server_command("python")
     assert args == ["-m", "fl_studio_mcp"]
-    assert cli.server_command("uvx") == ("uvx", ["flmcp-studio"])
+    # uvx would register the unrelated upstream PyPI package (docs/LIMITATIONS.md);
+    # the product is unpublished, so the mode is refused instead of naming it.
+    with pytest.raises(ValueError, match="flmcp-studio"):
+        cli.server_command("uvx")
 
 
 def test_write_client_config_merges_and_replaces_legacy(tmp_path):
@@ -56,8 +59,8 @@ def test_invalid_client_json_is_left_alone(tmp_path):
 
 
 def test_config_snippets_cover_clients():
-    text = cli.config_snippets("uvx", ["flmcp-studio"])
-    assert "claude mcp add --scope user flmcp -- uvx flmcp-studio" in text
+    text = cli.config_snippets("uvx", ["example-pkg"])
+    assert "claude mcp add --scope user flmcp -- uvx example-pkg" in text
     assert "[mcp_servers.flmcp]" in text
 
 
@@ -215,7 +218,7 @@ def test_codex_install_remove_preserves_other_tables_and_first_backup(tmp_path, 
     assert cli.main(["install", "--no-midi", "--client", "codex", "--command", "python"]) == 0
     assert client.path.read_bytes().startswith(other)
     assert client.path.with_name("config.toml.flmcp.bak").read_bytes() == other
-    cli.write_client_config(client, "uvx", ["flmcp-studio"])
+    cli.write_client_config(client, "uvx", ["example-pkg"])
     assert 'command = "uvx"' in client.path.read_text()
     cli.remove_client_config(client)
     assert client.path.read_bytes() == other
@@ -412,7 +415,9 @@ def test_doctor_reports_v1_features_without_counting_problems(tmp_path, monkeypa
     out = capsys.readouterr().out
     assert "v1.0 features" in out
     assert "[audio] extra missing: flmcp_definitely_missing_module" in out
-    assert 'pip install "flmcp-studio[audio]"' in out
+    assert 'pip install -e ".[audio]"' in out
+    # Doctor must never steer onto the colliding upstream PyPI name.
+    assert "flmcp-studio" not in out
     assert "Patch Mine index not built yet" in out and "plugin_patch_mine_index" in out
     assert "Action Journal is in memory" in out and "FLMCP_JOURNAL_PERSIST" in out
     assert "[!!]" not in out

@@ -325,9 +325,9 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `gen_list_drum_patterns` |  | read | List all built-in 16-step genre drum pattern style names (`trap`, `house`, `boom_bap`, etc.). |
 | `gen_chord_notes` | root?, quality?, inversion? | read | Compute MIDI note numbers for a single chord voicing without modifying FL Studio. |
 | `gen_scale_notes` | root?, scale?, octaves? | read | Compute ascending MIDI note numbers for a named musical scale without modifying FL Studio. |
-| `gen_emit_chord_progression` | channel, progression?, root?, scale?, chord_length_bars?, octave_shift?, pattern?, clear_first? | write ⚠ | Generate a preset Roman-numeral chord progression and write it into a channel's Piano Roll. |
+| `gen_emit_chord_progression` | channel, progression?, root?, scale?, chord_length_bars?, octave_shift?, repeats?, pattern?, clear_first? | write ⚠ | Generate a preset Roman-numeral chord progression and write it into a channel's Piano Roll. |
 | `gen_emit_melody` | channel, root?, scale?, length_bars?, note_duration_bars?, octave_range?, seed?, pattern?, clear_first? | write ⚠ | Generate a stepwise in-key melody and write it into a channel's Piano Roll. |
-| `gen_emit_bassline` | channel, progression?, root?, scale?, bar_length?, pattern_style?, pattern?, clear_first? | write ⚠ | Generate a bassline following a progression's roots and write it into a channel's Piano Roll. |
+| `gen_emit_bassline` | channel, progression?, root?, scale?, bar_length?, repeats?, pattern_style?, pattern?, clear_first? | write ⚠ | Generate a bassline following a progression's roots and write it into a channel's Piano Roll. |
 | `gen_emit_drum_pattern_notes` | style?, midi_map?, step_bars?, repeats?, clear_first?, channel?, pattern? | write ⚠ | Write a 16-step drum groove as individual MIDI notes into a single-channel Piano Roll. |
 | `gen_emit_drum_pattern_step_seq` | channel_map, style?, repeats?, pattern?, velocity_contour? | write ⚠ | Write a 16-step genre drum groove into FL Studio's Channel Rack step sequencer across multiple drum channels. |
 | `gen_emit_arpeggio` | channel, root?, quality?, direction?, step_bars?, length_bars?, velocity?, octaves?, pattern?, clear_first? | write ⚠ | Generate a multi-octave arpeggio from a named root and chord quality and write it into a Piano Roll. |

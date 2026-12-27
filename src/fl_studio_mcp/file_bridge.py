@@ -535,6 +535,7 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
     state = None
     trigger = None
     run = {}
+    provable_not_run = False
     try:
         # Targeted Windows reads use the same PID-bound, deferred menu
         # publication as writes. Untargeted exports retain the offline fallback.
@@ -573,9 +574,17 @@ def _stage_locked(actions, wait_sec, channel, pattern, request_path, mutating):
                     neutralize_piano_roll_request(request_id, identity)
             finally:
                 if reservation is not None:
-                    client.finish_piano_roll(reservation, "unknown" if publishing else "rejected")
+                    # A stray tool form is definitive miss evidence: the Enter
+                    # landed on a dialog row (or was never posted), so the
+                    # script cannot have run. Finalize the receipt as
+                    # non-blocking "rejected" instead of stranding a blocking
+                    # unknown (b18 audit finding 4).
+                    provable_not_run = (
+                        (not published) or run.get("stray_kind") == "tool_form")
+                    client.finish_piano_roll(
+                        reservation, "rejected" if provable_not_run else "unknown")
 
-    outcome = "unknown" if published else "rejected"
+    outcome = "rejected" if provable_not_run else ("unknown" if published else "rejected")
     if state is not None:
         if not state["errors"]:
             outcome = "completed"

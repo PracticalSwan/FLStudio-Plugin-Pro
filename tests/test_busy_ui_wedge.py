@@ -130,6 +130,70 @@ def test_trigger_activation_escalates_to_esc_when_close_is_ignored(monkeypatch):
     assert "may still be open" in result["reason"]
 
 
+def test_trigger_activation_never_closes_a_workspace_window(monkeypatch):
+    """A plugin editor the user opens during the verification window stays put."""
+    _quiet_sleep(monkeypatch)
+    fake = FakeUser32()
+    windows = _windows_side_effect(fl_pid=10, stray_after_activation=(
+        88, "TPluginForm", "Fruity Reeverb 2", 10))
+    monkeypatch.setattr(fl_windows, "_user32", lambda: fake)
+    monkeypatch.setattr(fl_windows, "_windows", windows)
+    result = fl_windows._verify_trigger_activation(
+        fake, {10}, {1, 2, 3}, "ComposeWithLLM", 4)
+    assert result == {"ok": True, "steps": 4}
+    assert fake.posted == []
+
+
+def test_trigger_activation_msg_form_only_miss_is_ambiguous(monkeypatch):
+    """A generic message dialog (possible script error) is closed but the
+    report must not claim the script did not run."""
+    _quiet_sleep(monkeypatch)
+    fake = FakeUser32()
+    windows = _windows_side_effect(fl_pid=10, stray_after_activation=(
+        77, "TMsgForm", "Script error", 10))
+    monkeypatch.setattr(fl_windows, "_user32", lambda: fake)
+    monkeypatch.setattr(fl_windows, "_windows", windows)
+    result = fl_windows._verify_trigger_activation(
+        fake, {10}, {1, 2, 3}, "ComposeWithLLM", 4)
+    assert result["ok"] is False
+    assert result["stray_kind"] == "dialog"
+    assert "callback receipt decides" in result["reason"]
+    assert "no script ran" not in result["reason"]
+    assert (77, WM_CLOSE) in fake.posted
+
+
+def test_fl_ping_surfaces_invalid_receipt_hint(monkeypatch):
+    """An unreadable receipt blocks every write but has no id to acknowledge:
+    the hint must name the corrupt file, not the acknowledge paths."""
+    from fl_studio_mcp.tools import meta
+
+    receipt = {"status": "invalid", "error": "Unreadable or incompatible mutation receipt"}
+
+    class Client:
+        def ping(self):
+            return {"online": True, "bridge_version": "1.0.0+test",
+                    "protocol": 3, "identity": {"controller": "1:1", "project": 0}}
+
+        def recovery_status(self):
+            return dict(receipt)
+
+    monkeypatch.setattr(meta, "get_client", Client)
+    registrar = SimpleNamespace(tools={})
+
+    def _decorator(*_args, **_kwargs):
+        def wrap(fn):
+            registrar.tools[fn.__name__] = fn
+            return fn
+        return wrap
+
+    registrar.read = registrar.write = _decorator
+    meta.register(registrar, lambda: {})
+    status = registrar.tools["fl_ping"]()
+    hint = status["midi_bridge"]["mutation_receipt"]["reconcile_hint"]
+    assert "mcp_operation.json" in hint
+    assert "acknowledge_request_id" not in hint
+
+
 def test_fl_ping_surfaces_reconcile_hint_for_blocking_receipt(monkeypatch):
     from fl_studio_mcp.tools import meta
 

@@ -376,3 +376,18 @@ def test_intent_auto_load_higher_slot_when_first_ten_occupied_and_full_rack(monk
     done = fn(1, "compress_gentle", auto_load=True, dry_run=False)
     assert done["ok"] and done["slot"] == 10 and done["slot_verified"] is True
     assert client.tracks[1]["slots"][10]["name"] == fx_intents.COMP
+
+
+def test_interrupted_watch_refuses_to_apply_partial_evidence(monkeypatch):
+    # b18 audit: a mid-window stop reads a low peak, and gain derived from it
+    # over-applies. The intent must refuse instead of mutating on partial
+    # evidence (watch_interrupted used to be annotation-only).
+    client = Client("Vocal Compressor", ["Thresh", "Ratio", "Attack Time", "Release Time"])
+    _setup(monkeypatch, client)
+    monkeypatch.setattr(mixer, "_watch_peaks",
+                        lambda *args: ({0: 0.2}, {}, 3, True, True))
+    result = _tool("mixer_apply_intent")(3, "compress_vocal", measure_seconds=2, dry_run=False)
+    assert not result["ok"] and result["transport_interrupted"] is True
+    assert "partial evidence" in result["error"]
+    assert result["plan"] is None
+    assert "save" not in [a for a, _ in client.calls]

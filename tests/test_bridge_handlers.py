@@ -2389,3 +2389,41 @@ def test_probe_param_endpoints_survives_raising_restore(monkeypatch):
     assert [e["value"] for e in r["endpoints"]] == [0.0, 0.5, 1.0]
     assert r["restored"] is False
     assert "RESTORE DISPATCH FAILED" in r["restore_note"]
+
+
+def test_browser_and_picker_reject_while_busy_ui(monkeypatch):
+    # b18 audit: the picker/browser handlers are window-navigation writes too;
+    # while FL cannot accept edits they must reject cleanly before any native
+    # call instead of risking a blocking unknown receipt.
+    monkeypatch.setattr(bridge.ui, "isInPopupMenu", lambda: 1, raising=False)
+    navigate, preview, show = Mock(), Mock(), Mock()
+    monkeypatch.setattr(bridge.ui, "navigateBrowser", navigate, raising=False)
+    monkeypatch.setattr(bridge.ui, "previewBrowserMenuItem", preview, raising=False)
+    monkeypatch.setattr(bridge.ui, "showPicker", show, raising=False)
+    for action, params in (("ui.browserNavigate", {"direction": 1}),
+                           ("ui.browserSelect", {"action": "preview"}),
+                           ("ui.showPicker", {"mode": "plugin"})):
+        result = bridge._action_response({"action": action, "params": params})
+        assert result["ok"] is False and result["status"] == "rejected", action
+        assert "popup menu" in result["error"]
+    navigate.assert_not_called()
+    preview.assert_not_called()
+    show.assert_not_called()
+
+
+def test_browser_bad_arguments_reject_without_blocking(monkeypatch):
+    # A malformed caller argument must finalize as a non-blocking rejection,
+    # never a blocking unknown receipt (round-3 audit invariant, b18 fix).
+    monkeypatch.setattr(bridge.ui, "isInPopupMenu", lambda: 0, raising=False)
+    preview, navigate = Mock(), Mock()
+    monkeypatch.setattr(bridge.ui, "previewBrowserMenuItem", preview, raising=False)
+    monkeypatch.setattr(bridge.ui, "navigateBrowser", navigate, raising=False)
+    result = bridge._action_response(
+        {"action": "ui.browserSelect", "params": {"action": "explode"}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    assert "action must be one of" in result["error"]
+    preview.assert_not_called()
+    result = bridge._action_response(
+        {"action": "ui.browserNavigate", "params": {"direction": "next"}})
+    assert result["ok"] is False and result["status"] == "rejected"
+    navigate.assert_not_called()

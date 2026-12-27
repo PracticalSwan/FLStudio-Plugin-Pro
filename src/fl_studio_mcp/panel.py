@@ -372,6 +372,16 @@ def _action_tunnel_start(form: dict[str, str]) -> tuple[bool, str]:
                        "recorded. Set it in Settings below (two approved BPM values) "
                        "or switch the profile to full/read.")
     log_path = startup._CONFIG.parent / "panel-start.log"
+    try:
+        # Single-generation size rotation: the appended supervisor log is pure
+        # diagnostics, so one `.log.1` generation keeps it bounded (b18 audit:
+        # every panel start appended without any cap).
+        if log_path.exists() and log_path.stat().st_size > 2 * 1024 * 1024:
+            rotated = log_path.with_name(log_path.name + ".1")
+            rotated.unlink(missing_ok=True)
+            log_path.replace(rotated)
+    except OSError:
+        pass  # rotation is best-effort; appending must keep working
     command = [sys.executable, "-m", "fl_studio_mcp.cli", "start", "--profile", profile]
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     try:

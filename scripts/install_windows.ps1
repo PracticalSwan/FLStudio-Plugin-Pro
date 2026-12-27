@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Install fLMCP from a git checkout (developers). End users: `uvx flmcp-studio install`.
+    Install fLMCP from a git checkout. Not published to PyPI; never install
+    lookalike registry packages (the "flmcp-studio" name is unrelated upstream).
 
 .DESCRIPTION
     Creates .venv, installs the package (editable) with the chosen extras and

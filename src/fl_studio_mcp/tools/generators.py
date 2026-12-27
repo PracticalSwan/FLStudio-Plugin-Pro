@@ -318,6 +318,11 @@ def register(tools: ToolRegistrar) -> None:
             int,
             Field(description="Optional whole-octave transpose applied to all chords (e.g. -1 or +1; default 0)."),
         ] = 0,
+        repeats: Annotated[
+            int,
+            Field(description="Times the whole progression template repeats (1..8; default 1). "
+                             "Total emitted length = phrase length × repeats (e.g. 4-bar I-V-vi-IV × 2 = 8 bars)."),
+        ] = 1,
         pattern: Annotated[int | None, Field(description=_GenPatternDesc)] = None,
         clear_first: Annotated[bool, Field(description=_GenClearDesc)] = True,
     ) -> dict[str, Any]:
@@ -327,22 +332,28 @@ def register(tools: ToolRegistrar) -> None:
         `gen_chord_notes`) for custom voicings, inversions, or non-diatonic harmony, and
         pair with `gen_emit_bassline` using the same `progression`/`root`/`scale`. Defaults
         to `clear_first=True` (replaces existing notes on `channel`); verify via `piano_roll_read`.
+        `repeats` tiles the same template back to back — use it to fill an 8-bar section
+        from a 4-bar progression instead of duplicating notes manually.
         """
         if progression not in COMMON_PROGRESSIONS:
             raise ValueError(f"unknown progression: {progression}; see gen_list_progressions")
         if scale not in SCALES:
             raise ValueError(f"unknown scale: {scale}")
+        if not isinstance(repeats, int) or isinstance(repeats, bool) or not 1 <= repeats <= 8:
+            raise ValueError("repeats must be an integer between 1 and 8")
         scale_deg = SCALES[scale]
         root_midi = _parse_root(root) + 12 * octave_shift
 
         notes: list[dict] = []
-        t = 0.0
-        for degree, quality in COMMON_PROGRESSIONS[progression]:
-            degree_offset = scale_deg[degree % len(scale_deg)] + 12 * (degree // len(scale_deg))
-            chord_root = root_midi + degree_offset
-            for n in _chord_midi(chord_root, quality):
-                notes.append({"midi": n, "time": t, "duration": chord_length_bars, "velocity": 0.78})
-            t += chord_length_bars
+        phrase_bars = len(COMMON_PROGRESSIONS[progression]) * chord_length_bars
+        for rep in range(repeats):
+            t = rep * phrase_bars
+            for degree, quality in COMMON_PROGRESSIONS[progression]:
+                degree_offset = scale_deg[degree % len(scale_deg)] + 12 * (degree // len(scale_deg))
+                chord_root = root_midi + degree_offset
+                for n in _chord_midi(chord_root, quality):
+                    notes.append({"midi": n, "time": t, "duration": chord_length_bars, "velocity": 0.78})
+                t += chord_length_bars
 
         return _emit_notes_to_piano_roll(notes, clear_first=clear_first,
                                          channel=channel, pattern=pattern)
@@ -425,6 +436,11 @@ def register(tools: ToolRegistrar) -> None:
             float,
             Field(description="Duration spent on each chord degree in project bars (default 1.0; match `chord_length_bars` used in `gen_emit_chord_progression`)."),
         ] = 1.0,
+        repeats: Annotated[
+            int,
+            Field(description="Times the whole progression template repeats (1..8; default 1). "
+                             "Total emitted length = phrase length × repeats (e.g. 4-bar phrase × 2 = 8 bars)."),
+        ] = 1,
         pattern_style: Annotated[
             Literal["root", "octaves", "walking", "eighths"],
             Field(description="Bass rhythm style: 'root' (sustained roots), 'octaves' (half-bar root/octave pump), 'walking' (quarter-note passing run), or 'eighths' (driving 8th notes)."),
@@ -437,31 +453,37 @@ def register(tools: ToolRegistrar) -> None:
         Pair with `gen_emit_chord_progression` using matching `progression`, `scale`, and
         `bar_length`; use `piano_roll_add_notes` for custom 808 glides (`slide=True`) or
         syncopated bass rhythms. Defaults to `clear_first=True`; verify with `piano_roll_read`.
+        `repeats` tiles the template back to back (matching `gen_emit_chord_progression`
+        with the same `repeats` keeps both parts aligned over a full section).
         """
         if progression not in COMMON_PROGRESSIONS:
             raise ValueError(f"unknown progression: {progression}")
+        if not isinstance(repeats, int) or isinstance(repeats, bool) or not 1 <= repeats <= 8:
+            raise ValueError("repeats must be an integer between 1 and 8")
         scale_deg = SCALES[scale]
         root_midi = _parse_root(root)
         notes: list[dict] = []
-        t = 0.0
-        for degree, _ in COMMON_PROGRESSIONS[progression]:
-            degree_offset = scale_deg[degree % len(scale_deg)] + 12 * (degree // len(scale_deg))
-            r = root_midi + degree_offset
-            if pattern_style == "root":
-                notes.append({"midi": r, "time": t, "duration": bar_length, "velocity": 0.85})
-            elif pattern_style == "octaves":
-                for i in range(2):
-                    notes.append({"midi": r + (12 if i else 0), "time": t + i * bar_length / 2,
-                                  "duration": bar_length / 2, "velocity": 0.8})
-            elif pattern_style == "walking":
-                for i, s in enumerate([0, 2, 4, 5]):
-                    notes.append({"midi": r + s, "time": t + i * bar_length / 4,
-                                  "duration": bar_length / 4, "velocity": 0.78})
-            elif pattern_style == "eighths":
-                for i in range(8):
-                    notes.append({"midi": r, "time": t + i * bar_length / 8,
-                                  "duration": bar_length / 8, "velocity": 0.72 + 0.2 * (i % 2)})
-            t += bar_length
+        phrase_bars = len(COMMON_PROGRESSIONS[progression]) * bar_length
+        for rep in range(repeats):
+            t = rep * phrase_bars
+            for degree, _ in COMMON_PROGRESSIONS[progression]:
+                degree_offset = scale_deg[degree % len(scale_deg)] + 12 * (degree // len(scale_deg))
+                r = root_midi + degree_offset
+                if pattern_style == "root":
+                    notes.append({"midi": r, "time": t, "duration": bar_length, "velocity": 0.85})
+                elif pattern_style == "octaves":
+                    for i in range(2):
+                        notes.append({"midi": r + (12 if i else 0), "time": t + i * bar_length / 2,
+                                      "duration": bar_length / 2, "velocity": 0.8})
+                elif pattern_style == "walking":
+                    for i, s in enumerate([0, 2, 4, 5]):
+                        notes.append({"midi": r + s, "time": t + i * bar_length / 4,
+                                      "duration": bar_length / 4, "velocity": 0.78})
+                elif pattern_style == "eighths":
+                    for i in range(8):
+                        notes.append({"midi": r, "time": t + i * bar_length / 8,
+                                      "duration": bar_length / 8, "velocity": 0.72 + 0.2 * (i % 2)})
+                t += bar_length
         return _emit_notes_to_piano_roll(notes, clear_first=clear_first,
                                          channel=channel, pattern=pattern)
 

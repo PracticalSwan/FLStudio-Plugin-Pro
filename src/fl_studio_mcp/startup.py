@@ -344,6 +344,31 @@ def _open_process_error(pid: int) -> int:
     return ctypes.get_last_error()
 
 
+def _retire_marked_runs(root: Path) -> None:
+    """Mark stop-marked run directories completed and prune old ones.
+
+    `stop` records markers in every live run directory before touching any
+    process. When no live runtime is found afterwards, those directories would
+    otherwise keep the marker forever (pruning deliberately never touches
+    unmarked directories), leaving doctor and the panel reporting dead
+    "stop-requested" markers next to a live runtime. mark_completed only marks
+    directories whose contents are entirely run files, and prune revalidates
+    every identity before unlinking, so foreign content stays untouched."""
+    from . import tunnel_launch
+
+    for run in root.glob("run-*"):
+        if not run.is_dir() or (run / COMPLETED_MARKER).exists():
+            continue
+        try:
+            tunnel_launch.mark_completed(run)
+        except (OSError, ValueError):
+            continue  # foreign contents or a race: keep the directory untouched
+    try:
+        tunnel_launch.prune_completed_profiles(root)
+    except (OSError, RuntimeError):
+        pass  # cleanup is best-effort; the stop itself already succeeded
+
+
 def stop(config: dict) -> int:
     """Terminate the newest run's runtime after verifying the PID is the
     official tunnel client (creation-time evidence, not a guessed process).
@@ -376,6 +401,7 @@ def stop(config: dict) -> int:
         if newest is None or stamp > newest[0]:
             newest = (stamp, pid_file)
     if newest is None:
+        _retire_marked_runs(root)
         print("No running runtime found (no runtime.pid under", root,
               "); stop marker recorded for any recovering supervisor")
         return 0
@@ -396,6 +422,7 @@ def stop(config: dict) -> int:
                 "shell with matching elevation.")
         print(f"Runtime pid {pid} is not running (stale locator {pid_file}); "
               "stop marker recorded for any recovering supervisor")
+        _retire_marked_runs(root)
         return 0
     if image != "tunnel-client.exe":
         raise StartError(

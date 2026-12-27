@@ -1514,3 +1514,37 @@ def test_generic_native_error_stays_blocking_and_names_reconcile_paths(idle, mon
     message = str(blocked.value)
     assert "Unresolved mutation request" in message
     assert "fl_reconnect(acknowledge_request_id=" in message and "flmcp recover" in message
+
+
+def test_browser_navigation_error_finalizes_receipt_non_blocking(idle, monkeypatch):
+    """b18 audit: ui.browserNavigate/ui.browserSelect/ui.showPicker are
+    window-navigation writes too; a definitive FL error on them must finalize
+    non-blocking "failed" instead of stranding a blocking receipt."""
+    def raise_busy(_value):
+        raise RuntimeError("Operation unsafe at current time "
+                           "(FL is busy, e.g. a dialog is open or a plugin is loading. Retry shortly.)")
+
+    monkeypatch.setattr(idle.ui, "isInPopupMenu", lambda: 0, raising=False)
+    monkeypatch.setattr(idle.ui, "navigateBrowser", raise_busy)
+    client = BridgeClient()
+    with pytest.raises(RPCError, match="Window navigation failed"):
+        client.call("ui.browserNavigate", direction=1)
+    receipt = client.recovery_status()
+    assert receipt["status"] == "failed", receipt
+    assert client.call("test.echo", value="after") == {"value": "after"}
+
+
+def test_picker_unsupported_and_busy_are_clean_rejections(idle, monkeypatch):
+    """The busy pre-guard fires before support detection; bad arguments reject
+    instead of stranding unknown receipts."""
+    monkeypatch.setattr(idle.ui, "isInPopupMenu", lambda: 1, raising=False)
+    client = BridgeClient()
+    with pytest.raises(RPCError, match="popup menu"):
+        client.call("ui.showPicker", mode="plugin")
+    monkeypatch.setattr(idle.ui, "isInPopupMenu", lambda: 0, raising=False)
+    monkeypatch.setattr(idle.ui, "showPicker", lambda _mode, _cat: None, raising=False)
+    with pytest.raises(RPCError) as rejected:
+        client.call("ui.showPicker", mode="teleport")
+    assert rejected.value.status == "rejected" and "mode must be" in str(rejected.value)
+    assert client.recovery_status()["status"] == "rejected"  # non-blocking record
+    assert client.call("test.echo", value="after") == {"value": "after"}

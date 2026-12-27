@@ -1841,8 +1841,15 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                              "measurement": "track-output peak estimate from the FL mixer meter",
                              "threshold": None})
             if watch_interrupted:
+                # A mid-window stop reads a low peak (e.g. during an intro),
+                # and gain derived from it over-applies. Refuse instead of
+                # mutating on partial evidence (b18 audit finding); re-run once
+                # playback holds the whole window.
                 response["transport_interrupted"] = True
                 response["measurement"] += " (playback stopped externally mid-window; partial evidence)"
+                return {**response, "ok": False, "plan": None,
+                        "error": ("Playback stopped externally during metering; the peak is partial "
+                                  "evidence. Restore playback and re-run to measure the full window.")}
             if measured is None:
                 return {**response, "ok": False, "plan": None, "error": "No signal measured on this track"}
             values, _, threshold = fx_intents.settings(intent, amount, freq_hz, measured)

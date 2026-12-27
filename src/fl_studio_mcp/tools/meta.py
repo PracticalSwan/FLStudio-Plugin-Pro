@@ -45,6 +45,16 @@ def _midi_status() -> dict:
                     "Writes are blocked until this receipt is reconciled: run fl_reconnect("
                     f"acknowledge_request_id='{rid}') (automatic for tempo and Piano Roll "
                     "receipts) or flmcp recover locally.")}
+            elif recovery.get("status") == "invalid":
+                # An unreadable/incompatible receipt blocks every tracked write
+                # but has no request id to acknowledge, so the reconcile paths
+                # cannot dispose of it (b18 audit finding 5): the local remedy
+                # is inspecting and removing the corrupt file itself.
+                recovery = {**recovery, "reconcile_hint": (
+                    "Writes are blocked: the mutation receipt file is unreadable or "
+                    "incompatible. Recover locally — inspect mcp_operation.json in the "
+                    "fLMCP Bridge settings directory above, and after confirming no FL "
+                    "write is in flight remove that file so the receipt clears.")}
             status["mutation_receipt"] = recovery
     bridge_version = info.get("bridge_version")
     if bridge_version and bridge_version != __version__:

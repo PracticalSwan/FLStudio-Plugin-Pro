@@ -1843,3 +1843,29 @@ def test_clear_carve_out_refuses_unstable_empty_readback(native_piano_roll, monk
         client.acknowledge_recovery(record["request_id"])
     assert client.recovery_status()["status"] == "unknown"
     assert export_calls["n"] == 2  # readback + stability re-export (no pre-capture for clear)
+
+
+def test_piano_roll_wrong_row_stray_finalizes_rejected(native_piano_roll, monkeypatch,
+                                                       tmp_path):
+    """b18 audit finding 4: a stray tool form is definitive miss evidence —
+    the Enter landed on a dialog row (or was never posted), so the script
+    cannot have run. The receipt finalizes non-blocking "rejected" instead of
+    a blocking unknown that would demand reconciliation."""
+    from fl_studio_mcp import fl_windows
+
+    client, _heartbeat, _selected = _score_controller(monkeypatch, tmp_path)
+
+    def trigger(*_args, publish, **_kwargs):
+        publish()
+        return {"ok": False, "stray_kind": "tool_form",
+                "reason": ("the Tools menu activated 'Piano roll - limiter / transposer' "
+                           "instead of running ComposeWithLLM; the stray dialog was "
+                           "closed and no script ran — retry")}
+
+    monkeypatch.setattr(fl_windows, "run_piano_roll_script", trigger)
+    result = file_bridge.stage_and_run(
+        [{"action": "add_notes", "notes": [{"midi": 60, "time": 0.0, "duration": 0.25}]}],
+        channel=0, pattern=1)
+    assert not result["ok"] and result["status"] == "rejected"
+    assert client.recovery_status()["status"] == "rejected"
+    assert "reconcile_hint" not in result

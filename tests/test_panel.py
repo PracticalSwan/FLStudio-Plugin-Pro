@@ -860,3 +860,42 @@ def test_template_form_fields_match_action_handlers():
     assert input_names("settings.html") - {"confirm"} == {
         "profile", "client", "tunnel_id", "tempos", "midi_port"}
     assert input_names("connections.html") - {"confirm"} == {"value"}
+
+
+def test_tunnel_start_rotates_an_oversized_start_log(windows, monkeypatch, server,
+                                                     tmp_path):
+    """b18 audit: panel-start.log was appended without any cap. Above 2 MiB the
+    previous log moves to one `.log.1` generation before the spawn appends."""
+    import subprocess
+
+    if not hasattr(subprocess, "DETACHED_PROCESS"):
+        pytest.skip("detached-spawn flags are Windows-only")
+
+    config_path = tmp_path / "start-config.json"
+    monkeypatch.setattr(startup, "_CONFIG", config_path)
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"client": "tunnel-client.exe",
+                                                     "tunnel_id": "tunnel_" + "a" * 32,
+                                                     "profile": "full"})
+    credential = tmp_path / "stored.dpapi"
+    credential.write_bytes(b"stub")
+    monkeypatch.setattr("fl_studio_mcp.tunnel_launch.stored_key_path",
+                        lambda tunnel_id: credential)
+    log_path = tmp_path / "panel-start.log"
+    log_path.write_bytes(b"x" * (2 * 1024 * 1024 + 4096))
+
+    real_popen = subprocess.Popen
+
+    def fake_popen(command, **kwargs):
+        return real_popen(["cmd", "/c", "exit", "0"],
+                          creationflags=kwargs.get("creationflags"),
+                          stdin=subprocess.DEVNULL,
+                          stdout=kwargs.get("stdout"), stderr=subprocess.STDOUT)
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    status, _, _ = http_post(base_url(server), "/action/tunnel-start",
+                             {"confirm": "yes"})
+    assert status == 200
+    rotated = tmp_path / "panel-start.log.1"
+    assert rotated.is_file() and rotated.stat().st_size > 2 * 1024 * 1024
+    assert log_path.stat().st_size < 1024

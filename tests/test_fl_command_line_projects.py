@@ -127,3 +127,19 @@ def test_reader_dedupes_case_variant_duplicates(monkeypatch, tmp_path):
         fl_windows.subprocess, "run",
         _fake_run(f"FL64.exe {proj} {str(proj).upper()} {str(proj).lower()}"))
     assert fl_windows.fl_command_line_projects(1) == [proj.resolve()]
+
+
+def test_reader_accepts_only_rooted_flp_arguments(monkeypatch, tmp_path):
+    """b18 audit: FL's argv launches carry absolute paths. A relative token
+    would resolve against THIS process's working directory (wrong same-named
+    file risk) and a flag-shaped token like -x.flp is never rooted."""
+    if sys.platform != "win32":
+        pytest.skip("exercises the PowerShell + CommandLineToArgvW branch")
+    proj = tmp_path / "fresh_project.flp"
+    proj.write_bytes(b"flp")
+    (tmp_path / "relative.flp").write_bytes(b"flp")
+    (tmp_path / "-x.flp").write_bytes(b"flp")
+    monkeypatch.chdir(tmp_path)  # the relative tokens WOULD resolve here
+    monkeypatch.setattr(fl_windows.subprocess, "run", _fake_run(
+        f'FL64.exe "{proj}" -x.flp relative.flp'))
+    assert fl_windows.fl_command_line_projects(1) == [proj.resolve()]

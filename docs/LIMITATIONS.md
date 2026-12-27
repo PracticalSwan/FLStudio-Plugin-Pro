@@ -27,14 +27,25 @@ FL raises "Operation unsafe at current time" from every edit while any tool/form
 VCL forms the message-box scan used to miss. A Piano Roll Tools-menu trigger whose posted navigation keys
 merge or drop can land Enter on a neighbouring row (observed live: "Piano roll - limiter / transposer"),
 which opens such a dialog and no script at all. The trigger now refuses while a non-workspace FL form is
-visible, closes only windows created by its own activation, and reports the miss; the device rejects Piano
-Roll selection/staging pre-dispatch while a popup menu or "Piano roll - " dialog is focused; and a
-window-navigation action (`ui.openPianoRoll`/`ui.showWindow`/`ui.scrollToChannel`) that FL answers with a
-definitive error finalizes its receipt as non-blocking `failed` — but a stuck write-class receipt still
-blocks every later write by design until it is reconciled (`fl_reconnect(acknowledge_request_id=…)`
-automatically for tempo/Piano Roll receipts; `flmcp recover` locally for everything else). Keyboard
-navigation of FL's custom menus remains inherently merge-prone; the callback receipt — never the posted
-Enter — remains the only proof a script ran.
+visible, closes only windows created by its own activation (workspace windows — plugin editors, the
+browser, graph/MIDI editors — are exempt; a stray popup cascading from the same wrong activation is still
+dismissed, and every closed window is logged at INFO with its class), scans up to ~1 s for late-appearing
+dialogs, and reports the miss; a tool-form miss is definitive, so the staged write finalizes as
+non-blocking `rejected` while a generic message dialog alone stays honestly `unknown`. The device rejects
+Piano Roll and picker/browser actions pre-dispatch while a popup menu or "Piano roll - " dialog is
+focused, and malformed picker/browser arguments reject instead of stranding a receipt; a window-navigation
+action (`ui.openPianoRoll`/`ui.showWindow`/`ui.scrollToChannel`/`ui.showPicker`/`ui.browserNavigate`/`ui.browserSelect`)
+that FL answers with a definitive error finalizes its receipt as non-blocking `failed` — but a stuck
+write-class receipt still blocks every later write by design until it is reconciled
+(`fl_reconnect(acknowledge_request_id=…)` automatically for tempo/Piano Roll receipts; `flmcp recover`
+locally for everything else; an unreadable receipt file has no id — inspect and remove
+`mcp_operation.json` locally as `fl_ping`'s hint directs). Keyboard navigation of FL's custom menus
+remains inherently merge-prone; the callback receipt — never the posted Enter — remains the only proof a
+script ran. Two environment residuals: the workspace-class set and the `"Piano roll - "` caption prefix
+are live measurements on FL 26.2.1 — a future FL build that renames classes or captions can misclassify
+(fail-closed: refusals, never silent edits); and an elevated FL Studio cannot be queried by the
+non-elevated controller's CIM command-line read, so an argv-launched project then falls back to the
+recent list and may refuse saves until FL runs at matching elevation.
 
 ### Patterns
 - ✅ create (`setPatternName` on new index), rename, select, list, color,
@@ -290,6 +301,8 @@ Loop-mode requests require explicit song or pattern. When native callback readba
 ### Full remote access (default profile `full`)
 
 Since 2026-12-26 the tunnel default (`full` profile) serves the complete local surface to authenticated remote clients: remote mutations — compose, Piano roll, mixer, save, playback/recording control — are possible by design. The fail-closed receipt model applies identically to remote and local callers (pending/unknown/partial states block all mutations until resolved; `flmcp recover --verify-readback` resolves Piano-roll receipts), the transport is always authenticated, and tunnel sessions persist a durable action journal (`FLMCP_JOURNAL_PERSIST=1`) so remote mutations are auditable. The stop-and-recovery cautions in the next section still apply to the restricted opt-in profiles (`read`/`tempo`).
+
+Published OpenAI Secure MCP Tunnel budgets (2026-06 documentation) bound every remote call: a 120-second absolute request deadline (progress notifications do not extend it — long renders and metering watches must stay inside it or run locally), a 10 MiB serialized envelope (tool results returning large state — full piano-roll reads, big batch results — must stay under it), and 600 requests/minute per tunnel identity (multi-client bursts share that allowance). Tool annotations matter on ChatGPT: every tool carries `readOnlyHint`/`destructiveHint`/`idempotentHint` from the registrar, and ChatGPT treats unannotated writes as confirm-required — keep new tools registered through the `read`/`write` decorators.
 
 ### Stop and recovery boundary for restricted remote profiles (read/tempo)
 

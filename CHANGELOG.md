@@ -5,6 +5,22 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Five-auditor corrective sweep (2026-12-28, build `1.0.0+batch13.3`): containment refinement (stray cleanup
+  exempts workspace windows such as plugin editors, scans ~1 s for late dialogs, logs closed windows with
+  their class; a stray tool form now proves the script never ran, so the Piano-Roll receipt finalizes
+  non-blocking `rejected` while a generic message dialog stays `unknown`); the picker/browser navigation
+  actions (`ui.showPicker`, `ui.browserNavigate`, `ui.browserSelect`) joined the non-blocking `failed`
+  receipt class and reject pre-dispatch while FL is busy or on malformed arguments; `fl_ping` names the
+  local remedy for an unreadable receipt file. Music generation: `gen_emit_chord_progression` and
+  `gen_emit_bassline` gained a fail-closed `repeats` (1..8) parameter so a 4-bar progression fills an 8-bar
+  section without manual note duplication. Mixer: `mixer_apply_intent` refuses to derive gain from a
+  peak window that external playback stop truncated (`transport_interrupted` now blocks the plan).
+  Runtime hygiene: `flmcp stop` retires stop-marked run directories, `panel-start.log` rotates at 2 MiB,
+  and launch-argument parsing accepts only rooted `.flp` paths. Steering: doctor, `--command uvx` and the
+  Windows installer no longer reference the unrelated upstream PyPI name (`flmcp-studio`) — uvx mode is
+  refused with an explanation; the README gained a compact "Start here" operator quickstart; CI now also
+  runs the Python 3.10 and 3.13 support boundaries; the flbench release-versions gate checks the README
+  label too.
 - Stray-dialog wedge hardening (2026-12-27, build `1.0.0+batch13.2`): the live ChatGPT session wedged when a
   Piano Roll Tools-menu trigger landed its Enter on "limiter / transposer" instead of ComposeWithLLM (one
   dropped/merged navigation key). The tool form stayed open, FL refused every edit with "Operation unsafe at

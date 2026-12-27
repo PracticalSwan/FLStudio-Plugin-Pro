@@ -13,7 +13,6 @@ Everything here is best effort and returns empty results on unsupported platform
 from __future__ import annotations
 
 import logging
-import re
 import subprocess
 import sys
 import time
@@ -427,6 +426,14 @@ WORKSPACE_FORM_CLASSES = frozenset({
     "TFLHintBarForm", "TPluginForm", "TPythonForm", "TGraphEditorForm",
     "TMIDIForm", "TWelcomeWizard", "TTestForm", "TApplication",
 })
+# Post-activation cleanup exempts these EXCEPT popup menus: a stray popup can
+# cascade from the same wrong-row activation and must still be dismissed (Esc
+# handles FL's custom menus), while plugin editors (TPluginForm) and other
+# workspace surfaces the user may open in the verification window stay put.
+STRAY_CLOSE_EXEMPT_CLASSES = WORKSPACE_FORM_CLASSES - {POPUP_MENU_CLASS}
+# FL's generic message form: script error/confirm dialogs. Its appearance does
+# not prove which row the Enter landed on, so the miss report stays honest.
+MSG_FORM_CLASS = "TMsgForm"
 # The Tools icon on the piano roll's caption bar, and the bar's height, at 100 %
 # display scaling (FL 2026).
 TOOLS_ICON = (33, 11)
@@ -695,8 +702,10 @@ def run_piano_roll_script(script: str, user_folder, wait: float = 1.5,
         tool_forms = open_tool_forms(user32)
         if tool_forms:
             names = ", ".join("'%s'" % title for _, title in tool_forms[:2])
+            # No key has been posted yet, so the script provably cannot run.
             return {"ok": False,
-                    "reason": "FL Studio dialog %s is open; close it at FL, then retry" % names}
+                    "reason": "FL Studio dialog %s is open; close it at FL, then retry" % names,
+                    "stray_kind": "tool_form"}
         before = _popup_menus(user32, pids)
         if before:
             return {"ok": False, "reason": "Another FL Studio menu opened"}
@@ -756,28 +765,54 @@ def _verify_trigger_activation(user32, pids: set[int], baseline: set[int],
     click — and report the miss instead of leaving busy FL behind a stuck
     receipt. The callback receipt remains required either way.
     """
-    time.sleep(0.35)   # menu close and dialog creation are asynchronous
-    strays = [(hwnd, title) for hwnd, _, title, pid in _windows(user32)
-              if pid in pids and hwnd not in baseline]
+    def _scan_strays():
+        return [(hwnd, cls, title, cls == MSG_FORM_CLASS)
+                for hwnd, cls, title, pid in _windows(user32)
+                if pid in pids and hwnd not in baseline
+                and cls not in STRAY_CLOSE_EXEMPT_CLASSES]
+
+    # Menu close and dialog creation are asynchronous; a slow host can surface
+    # the dialog after the first look, so scan up to three times (~1 s) before
+    # declaring the activation clean (b18 audit: one 0.35 s look can miss it).
+    strays = _scan_strays()
+    if not strays:
+        time.sleep(0.35)
+        strays = _scan_strays()
+    if not strays:
+        time.sleep(0.35)
+        strays = _scan_strays()
     if not strays:
         return {"ok": True, "steps": steps}
-    for hwnd, _title in strays:
+    for hwnd, _cls, _title, _is_msg in strays:
         user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    log.info("trigger activation closed stray FL windows: %s",
+             ["%s '%s'" % (cls, title) for _hwnd, cls, title, _is_msg in strays])
     time.sleep(0.3)
-    stray_hwnds = {hwnd for hwnd, _title in strays}
+    stray_hwnds = {hwnd for hwnd, _cls, _title, _is_msg in strays}
     remaining = {hwnd for hwnd, _, _, pid in _windows(user32)
                  if pid in pids and hwnd in stray_hwnds}
     for hwnd in remaining:   # Esc also dismisses FL tool forms
         user32.PostMessageW(hwnd, WM_KEYDOWN, VK_ESCAPE, 0x00000001)
         user32.PostMessageW(hwnd, WM_KEYUP, VK_ESCAPE, 0xC0000001)
     time.sleep(0.2)
-    names = ", ".join("'%s'" % title for _, title in strays[:2])
+    names = ", ".join("'%s'" % title for _hwnd, _cls, title, _is_msg in strays[:2])
     suffix = (" A dialog may still be open — close it at FL."
               if remaining else "")
-    return {"ok": False, "reason": (
-        "the Tools menu activated %s instead of running %s (a navigation key was "
-        "dropped or merged); the stray dialog was closed and no script ran — "
-        "retry%s" % (names, script, suffix))}
+    # A tool form (not FL's generic message form) means the Enter provably
+    # landed on a different row: the script cannot have run. A message form
+    # alone is ambiguous — it may be a script error dialog, so the receipt
+    # decides whether anything ran.
+    tool_form = any(not is_msg for _hwnd, _cls, _title, is_msg in strays)
+    if tool_form:
+        reason = ("the Tools menu activated %s instead of running %s (a "
+                  "navigation key was dropped or merged); the stray dialog was "
+                  "closed and no script ran — retry%s" % (names, script, suffix))
+    else:
+        reason = ("a dialog (%s) appeared during the %s activation and was "
+                  "closed; the callback receipt decides whether the script "
+                  "ran — retry%s" % (names, script, suffix))
+    return {"ok": False, "reason": reason,
+            "stray_kind": "tool_form" if tool_form else "dialog"}
 
 
 # --- Main window, Save-as dialog and reopening a project -----------------------
@@ -854,9 +889,8 @@ def fl_main_window_title(expected_pid: int | None = None) -> str | None:
     return None
 
 
-# A bare launch flag ("/x", "-nostartup"): starts with - or / and carries no
-# path separator, so it cannot be the drive-rooted .flp argument we look for.
-_FLAG_TOKEN_RE = re.compile(r"^[-/][^\s\\/]*$")
+# (Launch-flag/relative-path filtering happens in fl_command_line_projects:
+# only rooted .flp arguments are accepted, which subsumes bare flags.)
 
 
 def flp_args_from_commandline(command_line: str) -> list[str]:
@@ -927,9 +961,14 @@ def fl_command_line_projects(pid: int) -> list[Path]:
     projects: list[Path] = []
     seen: set[str] = set()
     for token in argv[1:]:  # argv[0] is FL itself
-        if _FLAG_TOKEN_RE.match(token) and not token.casefold().endswith(".flp"):
-            continue  # a launch flag, not a path
         if not token.casefold().endswith(".flp"):
+            continue
+        # Accept only rooted paths. FL's argv launches carry absolute paths;
+        # a relative token would resolve against THIS process's working
+        # directory (not FL's) and could bless the wrong same-named file, and
+        # a flag-shaped token like "-x.flp" is never rooted (b18 audit).
+        drive = len(token) >= 2 and token[0].isalpha() and token[1] == ":"
+        if not (drive or token.startswith(("\\\\", "/", "\\"))):
             continue
         try:
             resolved = Path(token).expanduser().resolve()

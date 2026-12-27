@@ -6,6 +6,7 @@ import pytest
 from anyio import run
 from mcp.client import Client
 
+from fl_studio_mcp import __version__ as BRIDGE_VERSION
 from fl_studio_mcp.server import build_app
 
 
@@ -153,7 +154,7 @@ def _fake_exchange_factory(identity, metadata=METADATA):
     def fake(action, payload):
         if action == "meta.ping":
             return {"protocol": 3, "id": 1, "identity": identity, "ok": True,
-                    "result": {"bridge_version": "1.0.0+batch13.2", "protocol": 3,
+                    "result": {"bridge_version": BRIDGE_VERSION, "protocol": 3,
                                "identity": identity, "project_state": "ready",
                                "project_binding_verified": False}}
         if action == "project.metadata":

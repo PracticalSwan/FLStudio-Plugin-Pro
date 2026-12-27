@@ -261,12 +261,19 @@ def ensure_loopmidi_port(port: str = DEFAULT_MIDI_PORT) -> str:
 # ---------------------------------------------------------------------------
 
 def server_command(mode: str = "auto") -> tuple[str, list[str]]:
-    """How MCP clients should launch this server."""
-    exe = Path(sys.executable)
-    ephemeral = any(part in str(exe).lower() for part in ("archive-v0", "\\uv\\cache", "/uv/cache"))
-    if mode == "uvx" or (mode == "auto" and ephemeral):
-        return "uvx", ["flmcp-studio"]
-    return str(exe), ["-m", "fl_studio_mcp"]
+    """How MCP clients should launch this server.
+
+    Always the installing interpreter plus ``-m fl_studio_mcp``: the exact
+    build the user actually has. Never a registry name — this product is not
+    published to PyPI, and the ``flmcp-studio`` name there belongs to an
+    unrelated upstream package (docs/LIMITATIONS.md), so ``uvx`` mode is
+    refused instead of registering that package into client configs."""
+    if mode == "uvx":
+        raise ValueError(
+            "uvx mode is unavailable: this product is not published to a package "
+            "registry, and the 'flmcp-studio' PyPI name is an unrelated upstream "
+            "package. Register clients with the default python command instead.")
+    return str(sys.executable), ["-m", "fl_studio_mcp"]
 
 
 @dataclass
@@ -501,7 +508,7 @@ def cmd_install(a: argparse.Namespace) -> int:
 
 # Optional `[audio]` extra modules doctor looks for. Only located, never imported.
 AUDIO_EXTRA_MODULES = ("numpy", "scipy", "soundfile", "sounddevice", "librosa")
-AUDIO_EXTRA_HINT = 'pip install "flmcp-studio[audio]"'
+AUDIO_EXTRA_HINT = 'pip install -e ".[audio]" (from this checkout)'
 _TRUTHY = {"1", "true", "yes", "on"}
 
 
@@ -986,7 +993,7 @@ def main(argv: list[str] | None = None) -> int | None:
     p.add_argument("--install-loopmidi", action="store_true", help="install loopMIDI with winget on Windows")
     p.add_argument("--no-midi", action="store_true", help="don't set up loopMIDI / FL MIDI settings")
     p.add_argument("--port", default=DEFAULT_MIDI_PORT, help="MIDI port name (default: fLMCP)")
-    p.add_argument("--command", choices=["auto", "python", "uvx"], default="auto",
+    p.add_argument("--command", choices=["auto", "python"], default="auto",
                    help="how clients launch the server")
     p.set_defaults(func=cmd_install)
 
@@ -996,7 +1003,7 @@ def main(argv: list[str] | None = None) -> int | None:
     p.set_defaults(func=cmd_doctor)
 
     p = sub.add_parser("config", help="print MCP client config snippets")
-    p.add_argument("--command", choices=["auto", "python", "uvx"], default="auto")
+    p.add_argument("--command", choices=["auto", "python"], default="auto")
     p.set_defaults(func=cmd_config)
 
     p = sub.add_parser("recover", help="inspect or explicitly dispose of an unresolved native operation")
