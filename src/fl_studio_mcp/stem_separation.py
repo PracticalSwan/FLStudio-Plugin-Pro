@@ -312,7 +312,7 @@ def separate_stems(
     if chosen == "unavailable" or (chosen == "dsp" and not caps["dsp_available"]):
         return {
             "ok": False,
-            "error": 'Stem separation requires optional `[audio]` dependencies (`numpy`, `scipy`, `soundfile`). Install with: pip install "flmcp-studio[audio]"',
+            "error": "Stem separation requires optional `[audio]` dependencies (`numpy`, `scipy`, `soundfile`). Install with: pip install -e '.[audio]' (from this checkout)",
         }
 
     target_dir = (

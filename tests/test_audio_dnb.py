@@ -93,10 +93,11 @@ def test_loudness_tools_report_missing_deps_and_missing_files(monkeypatch, tmp_p
 
     r = Registrar()
     audio.register(r)
-    monkeypatch.setattr(audio, "_check_loudness_deps", lambda: 'install flmcp-studio[audio]')
-    assert r.tools["audio_loudness_report"]("x.wav") == {"ok": False, "error": "install flmcp-studio[audio]"}
+    hint = "pip install -e '.[audio]' (from this checkout)"
+    monkeypatch.setattr(audio, "_check_loudness_deps", lambda: hint)
+    assert r.tools["audio_loudness_report"]("x.wav") == {"ok": False, "error": hint}
     assert r.tools["audio_compare_reference"]("a.wav", "b.wav") == {
-        "ok": False, "error": "install flmcp-studio[audio]"}
+        "ok": False, "error": hint}
 
     monkeypatch.setattr(audio, "_check_loudness_deps", lambda: None)
     missing = str(tmp_path / "missing.wav")

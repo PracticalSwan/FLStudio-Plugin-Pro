@@ -589,7 +589,7 @@ def _verify_layout(edits, channels, layout):
     return results
 
 
-AUDIO_EXTRA_HINT = 'pip install "flmcp-studio[audio]"'
+AUDIO_EXTRA_HINT = "pip install -e '.[audio]' (from this checkout)"
 
 
 def _audio_deps_error() -> dict[str, Any] | None:
@@ -1964,7 +1964,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
 
         missing = [pkg for pkg in ("numpy", "scipy", "soundfile") if importlib.util.find_spec(pkg) is None]
         if missing:
-            return {"ok": False, "error": f"missing optional audio dependencies ({', '.join(missing)}). Install with: pip install \"flmcp-studio[audio]\""}
+            return {"ok": False, "error": f"missing optional audio dependencies ({', '.join(missing)}). Install with: pip install -e '.[audio]' (from this checkout)"}
         if reference_path is not None and not Path(reference_path).is_file():
             return {"ok": False, "error": f"reference_path not found: {reference_path}"}
         if not math.isfinite(seconds) or not 0.5 <= seconds <= 60.0:
@@ -2050,7 +2050,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             raise ValueError("seconds must be finite and between 0.5 and 30.0")
         missing = [pkg for pkg in ("numpy", "scipy", "soundfile") if importlib.util.find_spec(pkg) is None]
         if missing:
-            return {"ok": False, "error": f"missing optional audio dependencies ({', '.join(missing)}). Install with: pip install \"flmcp-studio[audio]\""}
+            return {"ok": False, "error": f"missing optional audio dependencies ({', '.join(missing)}). Install with: pip install -e '.[audio]' (from this checkout)"}
 
         client = get_client()
         layout = client.call("mixer.allTracks", include_empty=True).get("tracks") or []

@@ -86,7 +86,7 @@ def register(tools: ToolRegistrar) -> None:
         except Exception:
             return {"ok": False,
                     "error": "Dear PyGui not installed. Install with: "
-                             "pip install \"flmcp-studio[gui]\" (or [audio])."}
+                             "pip install -e '.[gui,audio]' (from this checkout)."}
         import subprocess
         import sys as _sys
         try:

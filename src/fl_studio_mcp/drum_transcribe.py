@@ -65,7 +65,7 @@ def _np():
         import numpy as np
     except ImportError as exc:  # pragma: no cover - exercised only without numpy
         raise RuntimeError(
-            "Drum transcription needs numpy. Install with: pip install \"flmcp-studio[audio]\""
+            "Drum transcription needs numpy. Install with: pip install -e '.[audio]' (from this checkout)"
         ) from exc
     return np
 
@@ -96,7 +96,7 @@ def _read_wav_stdlib(path: Path) -> tuple[Any, int]:
     except (wave.Error, EOFError) as exc:
         raise ValueError(
             f"could not decode {path.name}: {exc}. Without the optional `soundfile` package only "
-            "PCM WAV files can be read (pip install \"flmcp-studio[audio]\")"
+            "PCM WAV files can be read (pip install -e '.[audio]' (from this checkout))"
         ) from exc
     if width == 1:
         data = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
@@ -165,7 +165,7 @@ def _load_mono(path: Path) -> tuple[Any, int, bool]:
     if path.suffix.lower() != ".wav":
         raise RuntimeError(
             f"reading {path.suffix} files needs the optional `soundfile` package "
-            "(pip install \"flmcp-studio[audio]\"); PCM WAV works without it"
+            "(pip install -e '.[audio]' (from this checkout)); PCM WAV works without it"
         )
     data, sr = _read_wav_stdlib(path)
     return data, sr, False

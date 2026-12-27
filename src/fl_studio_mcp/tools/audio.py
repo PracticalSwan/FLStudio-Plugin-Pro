@@ -137,7 +137,7 @@ def _check_loudness_deps() -> str | None:
     if missing:
         return (
             f"missing optional audio dependencies ({', '.join(missing)}). "
-            "Install with: pip install \"flmcp-studio[audio]\""
+            "Install with: pip install -e '.[audio]' (from this checkout)"
         )
     return None
 

@@ -415,7 +415,7 @@ def test_doctor_reports_v1_features_without_counting_problems(tmp_path, monkeypa
     out = capsys.readouterr().out
     assert "v1.0 features" in out
     assert "[audio] extra missing: flmcp_definitely_missing_module" in out
-    assert 'pip install -e ".[audio]"' in out
+    assert "pip install -e '.[audio]'" in out
     # Doctor must never steer onto the colliding upstream PyPI name.
     assert "flmcp-studio" not in out
     assert "Patch Mine index not built yet" in out and "plugin_patch_mine_index" in out

@@ -94,7 +94,7 @@ def _convert_pcm_to_f32_stereo(
     except ImportError as exc:
         raise RuntimeError(
             f"Converting WASAPI format (float={is_float}, bits={bits_per_sample}, ch={channels}) "
-            "requires `numpy`. Install with: pip install \"flmcp-studio[audio]\""
+            "requires `numpy`. Install with: pip install -e '.[audio]' (from this checkout)"
         ) from exc
 
     if is_float and bits_per_sample == 32:
@@ -609,7 +609,7 @@ def capture_input_device(
     except Exception as exc:
         raise RuntimeError(
             "Input device capture requires `sounddevice` and `numpy`. "
-            "Install with: pip install \"flmcp-studio[audio]\""
+            "Install with: pip install -e '.[audio]' (from this checkout)"
         ) from exc
 
     resolved_idx: int | None = None

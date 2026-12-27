@@ -335,7 +335,7 @@ def _load_audio_mono(path: Path, max_seconds: float = 12.0) -> tuple[Any, int, i
                 return mono, sr, sr, ch, duration, True
             raise RuntimeError(
                 "FL Studio Ogg-compressed WAV (0x674F/0x6750) requires optional `[audio]` dependencies "
-                "(`soundfile`/`numpy`). Install with: pip install \"flmcp-studio[audio]\""
+                "(`soundfile`/`numpy`). Install with: pip install -e '.[audio]' (from this checkout)"
             )
         samples, orig_sr, analysis_sr, ch, duration = _read_wav_mono_stdlib(path, max_seconds=max_seconds)
         return samples, orig_sr, analysis_sr, ch, duration, False

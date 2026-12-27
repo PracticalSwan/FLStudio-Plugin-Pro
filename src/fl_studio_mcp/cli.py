@@ -508,7 +508,7 @@ def cmd_install(a: argparse.Namespace) -> int:
 
 # Optional `[audio]` extra modules doctor looks for. Only located, never imported.
 AUDIO_EXTRA_MODULES = ("numpy", "scipy", "soundfile", "sounddevice", "librosa")
-AUDIO_EXTRA_HINT = 'pip install -e ".[audio]" (from this checkout)'
+AUDIO_EXTRA_HINT = "pip install -e '.[audio]' (from this checkout)"
 _TRUTHY = {"1", "true", "yes", "on"}
 
 

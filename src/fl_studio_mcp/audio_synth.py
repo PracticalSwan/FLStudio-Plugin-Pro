@@ -105,7 +105,7 @@ def _np():
         import numpy as np
     except ImportError as exc:  # pragma: no cover - exercised only without numpy
         raise RuntimeError(
-            "One-shot synthesis needs numpy. Install with: pip install \"flmcp-studio[audio]\""
+            "One-shot synthesis needs numpy. Install with: pip install -e '.[audio]' (from this checkout)"
         ) from exc
     return np
 

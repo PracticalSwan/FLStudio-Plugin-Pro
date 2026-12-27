@@ -961,14 +961,14 @@ def test_fit_and_sections_tools_report_a_missing_audio_extra(tmp_path, monkeypat
                         lambda name, *a, **k: None if name in ("scipy", "soundfile") else real(name, *a, **k))
     assert mixer_tools._audio_deps_error() == {
         "ok": False, "error": "missing optional audio dependencies (scipy, soundfile)",
-        "hint": 'pip install "flmcp-studio[audio]"'}
+        "hint": "pip install -e '.[audio]' (from this checkout)"}
     reg = Registrar()
     mixer_tools.register(reg)
     # The guard answers before the file is even looked at, with nothing raised.
     nope = str(tmp_path / "nope.wav")
     for result in (reg.tools["mixer_fit_eq2_master"](audio_path=nope, target="modern_trap", apply=True),
                    reg.tools["mixer_analyze_sections"](audio_path=nope, bpm=120.0)):
-        assert result["ok"] is False and result["hint"] == 'pip install "flmcp-studio[audio]"'
+        assert result["ok"] is False and result["hint"] == "pip install -e '.[audio]' (from this checkout)"
         assert "soundfile" in result["error"]
     monkeypatch.undo()
     assert mixer_tools._audio_deps_error() is None or "missing" in mixer_tools._audio_deps_error()["error"]

@@ -58,7 +58,7 @@ def ensure_audio_deps(need_mic: bool = False) -> str | None:
     if missing:
         return (
             "audio dependencies not installed: " + ", ".join(missing) + ". "
-            "Install them with:  pip install \"flmcp-studio[audio]\"  "
+            "Install them with:  pip install -e '.[audio]' (from this checkout)  "
             "(or re-run scripts/install_windows.ps1)."
         )
     return None
@@ -75,7 +75,7 @@ def ensure_polyphonic_deps() -> str | None:
     except Exception:
         return (
             "polyphonic transcription needs Spotify Basic Pitch (not installed). "
-            "Install it with:  pip install \"flmcp-studio[polyphonic]\"  "
+            "Install it with:  pip install -e '.[polyphonic]' (from this checkout)  "
             "(pulls the model + an inference runtime; ~tens of MB)."
         )
     return None
