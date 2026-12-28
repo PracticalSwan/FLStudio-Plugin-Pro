@@ -5,6 +5,20 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Pattern-length guidance, save-verification fixes and craft-guide discoverability (2026-12-28,
+  build `1.0.0+batch13.5`): a live probe proved FL's native `setPatternLength` silently CLAMPS above
+  512 steps (32 bars in 4/4) — a 48-bar single-pattern request left the pattern at 512 and was caught
+  by the readback gate. `patterns.set_length` therefore refuses >512 steps pre-dispatch with guidance
+  (longer arrangements need multiple patterns) instead of stranding an unknown receipt, and the
+  readback gate still refuses a native clamp as unverified. The typed save gains a post-poll
+  persistence re-check (FL's UI thread can write the save bytes after the 3 s window closes, e.g.
+  when saving during playback) and, for script-edit-only sessions where FL's save is a native no-op
+  (its dirty flag misses script edits), reconciles the observed no-op receipt, marks the project
+  dirty with a benign native write, and re-dispatches the save so the bytes actually land — instead
+  of stranding an opaque blocking unknown. The session console, compact router description and
+  server instructions now advertise the authored craft guides (`skill_read`) so remote clients read
+  the mixing/mastering/arrangement guides before improvising; the guides' own stale 512-step
+  loop-length claims were corrected.
 - Five-auditor corrective sweep (2026-12-28, build `1.0.0+batch13.3`): containment refinement (stray cleanup
   exempts workspace windows such as plugin editors, scans ~1 s for late dialogs, logs closed windows with
   their class; a stray tool form now proves the script never ran, so the Piano-Roll receipt finalizes

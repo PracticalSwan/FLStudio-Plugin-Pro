@@ -145,8 +145,8 @@ def test_exact_descriptor_schema_and_ambiguity_controls(monkeypatch):
     {"index": 1, "steps": "16"},
     {"index": 1, "steps": 16.0},
     {"index": 1, "steps": 0},
-    {"index": 1, "steps": 513},
-    {"index": 1, "beats": 129},
+    {"index": 1, "steps": 2**20 + 1},
+    {"index": 1, "beats": 2**20 // 4 + 1},
     {"index": 1, "beats": 0.01},
     {"index": 1, "bars": "1"},
     {"index": 1, "bars": False},
@@ -175,6 +175,41 @@ def test_pattern_length_invalid_arguments_do_not_dispatch(tmp_path, monkeypatch,
         bridge.call_batch([("meta.ping", {}), ("patterns.setLength", args)])
     run(exercise)
     exchange.assert_not_called()
+
+
+def test_pattern_length_native_clamp_is_refused_with_guidance(tmp_path, monkeypatch):
+    """b20 live probe: FL's native setPatternLength silently CLAMPS above 512
+    steps (a 768-step request left the pattern at 512 and was caught by the
+    readback gate). The layers therefore refuse >512 pre-dispatch with the
+    guidance to use multiple patterns, and the readback gate still refuses a
+    native clamp if one ever slips through."""
+    from fl_studio_mcp.bridge_client import _check_pattern_length_result
+    from fl_studio_mcp.tools import patterns
+
+    bridge = BridgeClient(bridge_dir=tmp_path)
+    exchange = Mock(return_value={"result": {}, "results": []})
+    monkeypatch.setattr(bridge, "_exchange", exchange)
+    monkeypatch.setattr(patterns, "get_client", lambda: bridge)
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+
+    async def exercise():
+        async with Client(build_app()) as client:
+            result = await client.call_tool("pattern_set_length",
+                                            {"index": 1, "bars": 48})
+            assert result.is_error, result
+            exchange.assert_not_called()
+
+    run(exercise)
+
+    # 512 steps (32 bars in 4/4) remains valid at every layer.
+    assert _check_pattern_length_result(
+        {"index": 1, "bars": 32}, {"ok": True, "index": 1, "requested_steps": 512,
+                                   "length_steps": 512, "steps_per_bar": 16})["ok"] is True
+    # A native clamp (requested 768, observed 512) is refused as unverified.
+    clamped = {"ok": True, "index": 1, "requested_steps": 768, "length_steps": 512,
+               "steps_per_bar": 16}
+    assert _check_pattern_length_result({"index": 1, "bars": 48}, clamped)["ok"] is False
+
 
 
 @pytest.mark.parametrize("args", [

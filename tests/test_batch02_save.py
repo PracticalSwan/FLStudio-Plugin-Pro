@@ -207,3 +207,76 @@ def test_save_named_title_survives_transient_metadata_error(tmp_path, monkeypatc
     project.register(reg)
     result = reg.tools["project_save"]()
     assert result["ok"] is True and result["status"] == "saved"
+
+
+def test_save_noop_recovered_by_tempo_nudge_and_redispatch(tmp_path, monkeypatch):
+    """b20: a script-edit-only save is a native no-op (FL's dirty flag misses
+    script edits) — bytes identical, dispatch returns, the tight poll fails.
+    The tool now reconciles the observed no-op receipt, dirties the project
+    with a benign native write (re-set the live tempo), re-dispatches, and
+    finishes with real persistence evidence."""
+    target = tmp_path / "work.flp"
+    updated = tmp_path / "updated.flp"
+    # The on-disk title must differ from the live metadata title so the
+    # pre-dispatch already-saved shortcut does not swallow the scenario; the
+    # window title is extension-less (like the live session) so the resolver
+    # uses the live fingerprint instead of refusing without one.
+    flp_builder.build_flp(target, tempo=120, title="OnDisk", dry_run=False)
+    flp_builder.build_flp(updated, tempo=126, title="OnDisk", dry_run=False)
+    saved_state = {"persisted": False}   # first save: FL no-ops (clean flag)
+    calls = {"setTempo": 0, "save": 0, "ack": 0}
+
+    class Client:
+        def recovery_status(self):
+            if calls["save"] >= 1:
+                return {"status": "unknown", "action": "project.save",
+                        "request_id": "124"}
+            return {"status": "none"}
+
+        def finish_verified_save(self, request_id, path, before, *, live_fingerprint=None):
+            assert request_id == "125"
+            return {"ok": True, "status": "saved", "path": str(path),
+                    "sha256": flp_transaction._sha256_file(path), "verified": True}
+
+        def acknowledge_recovery(self, request_id, *, operator_disposition):
+            calls["ack"] += 1
+            assert request_id == "124" and operator_disposition == "operator_acknowledged"
+            return {"status": "operator_acknowledged"}
+
+        def call(self, action, **params):
+            if action == "meta.ping":
+                return {"ok": True, "pid": 10}
+            if action == "transport.status":
+                return {"ok": True, "is_playing": False, "is_recording": False,
+                        "bpm": 120.0}
+            if action == "transport.setTempo":
+                calls["setTempo"] += 1
+                saved_state["persisted"] = True   # the nudge dirties the project
+                return {"ok": True, "bpm": params["bpm"]}
+            if action == "project.metadata":
+                return {"title": "Base", "channel_count": 1, "pattern_count": 1,
+                        "mixer_tracks": 18, "ppq": 96}
+            if action == "project.changedFlag":
+                return {"ok": True, "flag": 0}   # script edits leave the flag clean
+            assert action == "project.save", action
+            calls["save"] += 1
+            if calls["save"] == 1:
+                return {"ok": False, "dispatched": True, "status": "dispatched",
+                        "request_id": "124"}
+            assert saved_state["persisted"] is True
+            target.write_bytes(updated.read_bytes())
+            return {"ok": False, "dispatched": True, "status": "dispatched",
+                    "request_id": "125"}
+
+    monkeypatch.setattr(project, "get_client", Client)
+    monkeypatch.setattr(fl_windows, "fl_main_window_title",
+                        lambda **kw: "Fresh session - FL Studio 2026")
+    monkeypatch.setattr(flp_transaction, "resolve_live_project_path",
+                        lambda **kw: {"ok": True, "path": str(target)})
+    reg = Registrar()
+    project.register(reg)
+    result = reg.tools["project_save"]()
+    assert result["ok"] is True and result["status"] == "saved"
+    assert "tempo nudge" in result.get("note", "")
+    assert calls["setTempo"] == 1 and calls["save"] == 2 and calls["ack"] == 1
+    assert target.read_bytes() == updated.read_bytes()

@@ -502,9 +502,9 @@ def test_pattern_length_uses_steps_and_degrades(monkeypatch):
 
 
 @pytest.mark.parametrize("params,ppq,ppb,safe", [
-    ({"index": 1, "steps": 513}, 192, 576, True),
-    ({"index": 1, "beats": 129}, 192, 576, True),
-    ({"index": 1, "bars": 43}, 192, 576, True),
+    ({"index": 1, "steps": 2**20 + 1}, 192, 576, True),
+    ({"index": 1, "beats": 2**20 // 4 + 1}, 192, 576, True),
+    ({"index": 1, "bars": 87382}, 192, 576, True),  # 87382 * 12 steps = 1,048,584 > 2**20
     ({"index": 1, "bars": 0.01}, 192, 576, True),
     ({"index": True, "steps": 12}, 192, 576, True),
     ({"index": 1, "steps": 12, "bars": 1}, 192, 576, True),

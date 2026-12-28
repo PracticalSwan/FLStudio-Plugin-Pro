@@ -70,7 +70,7 @@ write them yourself with `fl_piano_roll` action `add_notes`.
 | Harmonic rhythm | 1 chord per bar (community default, tune freely) | 0.5-2 bars per chord | one chord per bar keeps function readable at loop length |
 | Borrowed chords | at most 2 per 8 bars (community default, tune freely) | 0-4 per 8 bars | mixture beyond this dissolves the declared key |
 | Chord register | within 2 octaves of the declared root | keep top note under C6 | low chords turn muddy, high chords fight the melody |
-| Pattern length | 16 steps per bar in 4/4 | 1..512 steps on FL 2026+ | matches the Channel Rack manual limit |
+| Pattern length | 16 steps per bar in 4/4 | up to 512 steps (32 bars in 4/4) on FL 2026+ | FL clamps the loop length natively; longer arrangements need multiple patterns |
 
 If the user overrides any parameter here, follow the user.
 
@@ -84,7 +84,7 @@ If the user overrides any parameter here, follow the user.
    allocates the next empty slot and returns its 1-based `index` (fact,
    docs/LIMITATIONS.md). Use that returned index in every later call.
 3. Set the loop length: `fl_patterns` action `set_length` with `index` and
-   exactly one of `bars`, `beats`, or `steps` (`steps` 1..512 on FL 2026+).
+   exactly one of `bars`, `beats`, or `steps` (`steps` up to 512 on FL 2026+).
    The receipt reports the resulting length in steps, beats, and bars.
 4. Emit the chords: `fl_compose` action `emit_chord_progression` with
    `channel` (0-based Channel Rack index), `progression`, `root`, `scale`,
@@ -210,7 +210,7 @@ Facts verified live; details in docs/LIMITATIONS.md.
   (score mutation protocol 2). Check `fl_piano_roll` action `status` first.
 - `changedFlag` misses script-side edits. Prove writes by content readback.
 - `patterns.create` allocates the next empty slot; reuse its returned index.
-- Pattern lengths run 1..512 steps on FL 2026+; older builds return
+- Pattern loop lengths run 1..512 steps on FL 2026+ — FL clamps longer values silently (32 bars in 4/4), so arrange longer songs across multiple patterns; older builds return
   `ok: false` from `set_length`.
 - `fl_patterns` action `clear` opens a modal Confirm dialog in FL and blocks
   until a human answers it. Prefer `fl_piano_roll` action `clear` on one

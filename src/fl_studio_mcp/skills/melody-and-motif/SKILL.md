@@ -224,7 +224,7 @@ Facts verified live; details in docs/LIMITATIONS.md.
 - `changedFlag` misses script-side edits. Prove writes by content readback,
   never the flag.
 - `patterns.create` allocates the next empty slot; reuse its returned index.
-- Pattern lengths run 1..512 steps on FL 2026+; older builds return
+- Pattern loop lengths run 1..512 steps on FL 2026+ — FL clamps longer values silently (32 bars in 4/4), so arrange longer songs across multiple patterns; older builds return
   `ok: false` from `set_length`.
 
 ## Reference

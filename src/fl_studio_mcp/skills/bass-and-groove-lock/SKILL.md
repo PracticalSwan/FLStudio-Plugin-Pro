@@ -17,7 +17,7 @@ cross-reads. The kick pattern is the authority; the bass adapts to it.
 - Piano-roll note velocity is a 0..1 float; FL's native default is ~0.78.
   Scale is stated once here and used everywhere below.
 - Pattern lengths: `fl_patterns` `set_length` takes exactly one of `bars`,
-  `beats`, `steps` (steps 1..512, FL 2026+). The bridge reads the native
+  `beats`, `steps` (loop length in steps, up to 512 = 32 bars in 4/4; FL 2026+). The bridge reads the native
   timebase (`getRecPPQ`/`getRecPPB`) before converting.
 - Tick positions come from readbacks, never assumptions: `fl_piano_roll`
   `read` with `include_ticks: true` returns the project's native `ppq` in

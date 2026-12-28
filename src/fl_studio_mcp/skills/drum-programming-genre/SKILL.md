@@ -18,7 +18,7 @@ velocities, swing, and traps. This file covers what all packs share.
 - One 4/4 bar = 16 step-sequencer steps (4 steps per beat). Step indices are
   0-based; pattern indices are 1-based; Channel Rack indices are 0-based.
 - `fl_patterns` `set_length` takes exactly one of `bars`, `beats`, or `steps`
-  (`steps` 1..512). It is FL Studio 2026+; older builds return `ok=False`.
+  (`steps` 1..512 — FL caps the loop length at 32 bars in 4/4). It is FL Studio 2026+; older builds return `ok=False`.
   The bridge reads the native timebase (`getRecPPQ`/`getRecPPB`) before
   converting bars or beats to steps.
 - Step-sequencer velocity is a 0..127 integer per step (`set_step_param`,
@@ -76,7 +76,7 @@ If the user overrides any default here or in a pack, follow the user.
 | parameter | default | range | why |
 |---|---|---|---|
 | target | existing step-sequencer sampler channels | 1 channel per voice | script cannot create channels or load samples |
-| pattern length | 2 bars (32 steps) | 1..512 steps | 2 bars give a variation point; `set_length` needs FL 2026+ |
+| pattern length | 2 bars (32 steps) | 1..512 steps (32 bars in 4/4) | 2 bars give a variation point; `set_length` needs FL 2026+ |
 | velocity scale | 0..127 step-param integers (piano roll: /127) | 0..127 | the map below is stated once, on one scale |
 | swing | per pack (0.00 for straight genres) | 0.00..0.65 | rack-wide knob; straight genres must stay at 0 |
 | kit fallback | piano-roll channel, GM 36/38/42/46/51 | - | works without per-voice channels |

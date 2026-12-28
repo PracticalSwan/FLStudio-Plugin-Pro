@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch13.4"
+BRIDGE_VERSION = "1.0.0+batch13.5"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -1137,8 +1137,14 @@ def h_patterns_set_length(p):
         raise _RejectedBeforeDispatch("Native pattern timebase unavailable")
     per_bar = ppb / ppq * STEPS_PER_BEAT
     steps = value * (per_bar if unit == "bars" else STEPS_PER_BEAT if unit == "beats" else 1)
+    # FL's native setPatternLength CLAMPS above 512 steps silently (verified
+    # live 2026-12-28: a 768-step request left the pattern at 512 and was
+    # caught by the readback gate). Reject pre-dispatch with guidance instead:
+    # longer arrangements need multiple patterns or offline length work.
     if not 0 < steps <= 512 or round(steps) < 1:
-        raise _RejectedBeforeDispatch("Length must convert to 1..512 steps")
+        raise _RejectedBeforeDispatch(
+            "FL's pattern loop length caps at 512 steps (32 bars in 4/4); for longer "
+            "arrangements use multiple patterns")
     steps = int(round(steps))
     # API 29+ exposes a preflight predicate. Its positive result is not
     # proof that the subsequent setter will succeed; exceptions stay unknown.

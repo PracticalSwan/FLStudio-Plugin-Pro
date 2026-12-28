@@ -168,7 +168,7 @@ def register(tools: ToolRegistrar) -> None:
         ] = None,
         steps: Annotated[
             int | None,
-            Field(strict=True, ge=1, le=512, description="Target length in 16th-note steps (1..512). Provide exactly one of `bars`, `beats`, or `steps`."),
+            Field(strict=True, ge=1, le=512, description="Target length in 16th-note steps (FL caps the pattern loop at 512 steps = 32 bars in 4/4; longer arrangements need multiple patterns). Provide exactly one of `bars`, `beats`, or `steps`."),
         ] = None,
     ) -> dict[str, Any]:
         """Set a 1-based pattern's loop length in bars, beats, or 16th-note steps (FL Studio 2026+).

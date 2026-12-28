@@ -78,6 +78,12 @@ _NATIVE_VALIDATION_ACTIONS = frozenset({
 })
 _UNRESOLVED_STATES = ("unknown", "partial")
 _BLOCKING_STATES = ("pending", *_UNRESOLVED_STATES)
+# FL's native pattern loop length limit in 16th-note steps: setPatternLength
+# silently clamps above 512 (verified live 2026-12-28: a 768-step request left
+# the pattern at 512). Longer arrangements need multiple patterns. (This bound
+# is the pattern LOOP length, not the step-sequencer grid's 512 binary
+# values — the two caps coincide numerically in 4/4 but are different things.)
+MAX_PATTERN_STEPS = 512
 # Window-navigation actions whose handlers cannot touch score, mixer or
 # transport state: when FL itself answers with a definitive error ("Operation
 # unsafe" while a dialog is up), the receipt finalizes as non-blocking
@@ -129,7 +135,12 @@ def native_batch_status(actions: list[str | None], records: Any) -> str | None:
 
 
 def _check_pattern_length_result(params: dict, result: Any) -> Any:
-    """Do not acknowledge a length change without matching native readback."""
+    """Do not acknowledge a length change without matching native readback.
+
+    FL's native setPatternLength clamps above 512 steps (verified live
+    2026-12-28), so the readback bound matches both the input bound and the
+    native clamp: a clamped write is refused as unverified instead of
+    silently passing."""
     if isinstance(result, dict) and result.get("ok") is False:
         return result
     observed = result if isinstance(result, dict) else {}
@@ -146,7 +157,7 @@ def _check_pattern_length_result(params: dict, result: Any) -> Any:
         expected = None
     if (observed.get("ok") is True
             and type(observed.get("index")) is int and observed["index"] == params["index"]
-            and type(requested) is int and 1 <= requested <= 512
+            and type(requested) is int and 1 <= requested <= MAX_PATTERN_STEPS
             and requested == expected and type(length) is int and length == requested):
         return result
     return {**observed, "ok": False, "status": "unknown",
@@ -352,9 +363,16 @@ def _mutation_input_error(action, p):
         unit = units[0]
         value = p[unit]
         if unit == "steps":
-            if type(value) is not int or not 1 <= value <= 512:
-                return "Expected an integer step count from 1 to 512"
-        elif not _bounded_duration(value, 128 if unit == "beats" else 2**31 - 1) or value == 0:
+            if type(value) is not int or not 1 <= value <= MAX_PATTERN_STEPS:
+                return ("Expected a positive integer step count within 1..512 (FL's "
+                        "native pattern loop length limit; longer arrangements need "
+                        "multiple patterns)")
+        elif (not _bounded_duration(value, MAX_PATTERN_STEPS // 16 if unit == "bars"
+                                    else MAX_PATTERN_STEPS // 4) or value == 0):
+            if unit == "bars":
+                return ("Expected a positive finite length within FL's pattern loop cap "
+                        "(512 steps = 32 bars in 4/4); for longer arrangements use "
+                        "multiple patterns")
             return "Expected a positive finite numeric length within the supported range"
         elif unit == "beats" and round(value * 4) < 1:
             return "Length must convert to at least one step"

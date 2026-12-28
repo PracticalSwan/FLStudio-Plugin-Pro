@@ -333,14 +333,15 @@ ROUTER_DEFS: tuple[RouterDef, ...] = (
             "arrange or compile full `.flp` songs offline (`flp_build`), record live automation, "
             "control FL UI windows/pickers, run batched/raw bridge calls, introspect FL's API, "
             "review/roll back session history, FLP transactions/versions (`tx_*`), project memory, "
-            "and the Session Console."
+            "the Session Console, and the authored craft guides (`skill_read`)."
         ),
         when_to_use=(
             "Use for project-wide state, saving/undo/rollback, offline `.flp` files, live automation "
             "recording, FL UI windows, bridge reconnect/introspection, and batched actions. Use "
             "`fl_ping` for quick health checks, `fl_mixer` for mix checkpoints, and dedicated domain "
             "routers (`fl_transport`, `fl_patterns`, `fl_channels`, `fl_mixer`, `fl_plugins`, "
-            "`fl_piano_roll`, `fl_playlist`) for normal domain edits."
+            "`fl_piano_roll`, `fl_playlist`) for normal domain edits. READ craft guides via "
+            "action='skill_read' before mixing/mastering/arranging."
         ),
         behavior=(
             "Offline `.flp` tools (`inspect_flp`, `audit_flp`, `diff_flp`, `flp_arrange`, `flp_build`) "
