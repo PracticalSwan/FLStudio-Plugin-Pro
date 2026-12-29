@@ -269,7 +269,6 @@ def test_overview_metadata_failure_is_unknown(isolated, monkeypatch):
 def test_connections_run_dir_absent(isolated, monkeypatch):
     closed_bridge(monkeypatch)
     data = panel_data.collect("connections")  # must not raise
-
     assert set(data) == CONTRACT_KEYS["connections"] | {"sample_note"}
     assert_truth_states(data)
     assert data["tunnel_status"] == "Not detected"
@@ -303,6 +302,29 @@ def test_connections_never_leaks_a_credential_value(isolated, monkeypatch, tmp_p
     encoded = json.dumps(data, default=str)
     assert "sk-real-secret-value" not in encoded
     assert "Protected credential stored" in encoded
+
+
+def test_connections_live_tunnel_note_never_advises_standing_down(isolated, monkeypatch,
+                                                                  tmp_path):
+    """Honesty regression: with a LIVE runtime the stop-marker note must not
+    tell the operator to run `flmcp start` for a fresh run — that advice only
+    makes sense while disconnected."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"tunnel_id": TUNNEL_ID,
+                                                     "profile": "full"})
+    run = tmp_path / "tunnel-runs" / TUNNEL_ID / "run-alive"
+    run.mkdir(parents=True)
+    (run / "runtime.pid").write_text("424242\n", encoding="ascii")
+    (tmp_path / "tunnel-runs" / TUNNEL_ID / "run-old").mkdir(parents=True)
+    (tmp_path / "tunnel-runs" / TUNNEL_ID / "run-old" / "stop-requested").write_text(
+        "", encoding="ascii")
+    monkeypatch.setattr(startup, "_process_image_name", lambda pid: "tunnel-client.exe")
+    closed_bridge(monkeypatch)
+    data = panel_data.collect("connections")
+    assert data["tunnel_status"] == "Connected"
+    assert "older run directories" in data["tunnel_state_note"]
+    assert "stands down" not in data["tunnel_state_note"]
 
 
 def test_settings_credential_state_is_collected_not_invented(isolated, monkeypatch, tmp_path):

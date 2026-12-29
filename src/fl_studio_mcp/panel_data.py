@@ -171,7 +171,7 @@ def _tunnel_state() -> dict:
         if newest is None or stamp > newest[0]:
             newest = (stamp, pid_file)
 
-    markers = state["stop_markers"] = len(list(root.glob("run-*/" + STOP_MARKER)))
+    state["stop_markers"] = len(list(root.glob("run-*/" + STOP_MARKER)))
 
     # Newest recovery log with content (the supervisor's restart record).
     last_recovery = None
@@ -213,8 +213,15 @@ def _tunnel_state() -> dict:
                                    f"(locator {pid_file.parent.name}); run `flmcp start` to launch")
 
     if state["stop_markers"]:
-        marker_note = (f"{markers} stop-requested marker(s) present — a supervisor "
-                       "seeing them stands down; run `flmcp start` for a fresh run")
+        if state["live"]:
+            # The live runtime outruns the markers: they sit in retired runs,
+            # so the stand-down advice would contradict the Connected status.
+            marker_note = (f"{state['stop_markers']} stop-requested marker(s) "
+                           "present in older run directories")
+        else:
+            marker_note = (f"{state['stop_markers']} stop-requested marker(s) present — "
+                           "a supervisor seeing them stands down; run `flmcp start` "
+                           "for a fresh run")
         state["state_note"] = f"{state['state_note']}; {marker_note}" if state["state_note"] else marker_note
     if state["recovery_note"] and not state["state_note"]:
         state["state_note"] = state["recovery_note"]
