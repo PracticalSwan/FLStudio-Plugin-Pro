@@ -805,8 +805,8 @@ _JS = r"""
       trust.textContent = "capture trusted (calibrated against FL's Master meter)";
     } else if (m.capture_trusted === false) {
       trust.hidden = false;
-      var off = (m.capture_offset_db == null ? "" : " " + (m.capture_offset_db > 0 ? "+" : "") + m.capture_offset_db + " dB vs FL meter;");
-      trust.textContent = "capture UNTRUSTED (" + off + " corrected values are advisory only - do not certify)";
+      var off = (m.capture_offset_db == null ? "" : (m.capture_offset_db > 0 ? "+" : "") + m.capture_offset_db + " dB vs FL meter; ");
+      trust.textContent = "capture UNTRUSTED (" + off + "corrected values are advisory only - do not certify)";
     } else {
       trust.hidden = true;
     }

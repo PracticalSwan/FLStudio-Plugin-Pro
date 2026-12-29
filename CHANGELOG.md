@@ -23,7 +23,7 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
   path twice, and the settings Tunnel-credential line renders the collected DPAPI-store state
   instead of a hardcoded "Protected credential stored" — the underlying `_credential_state` also
   stopped claiming "stored" (muted) when a valid tunnel identity has no stored key, a state-lie
-  defect the new test caught (fail-to-pass). 95 panel tests pass including the new filter,
+  defect the new test caught (fail-to-pass). 100 panel tests pass including the new filter,
   dead-button-sweep, and credential-truth regressions; the full battery (ruff, TOOLS.md gate,
   suite, flbench 50/50) is green. Panel contract and key documentation updated.
 

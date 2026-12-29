@@ -693,9 +693,9 @@ def test_mixer_listen_section_restore_failure_is_triaged(tmp_path, monkeypatch):
     monkeypatch.setattr(client, "call", flaky_call)
 
     def fake_capture(seconds, output_path=None, backend=None, device=None):
-        import ctypes
+        import time
 
-        ctypes.windll.kernel32.Sleep(50)
+        time.sleep(0.05)  # real capture duration; portable (no windll on CI)
         return {"ok": True, "path": str(wav), "silent_capture": False}
 
     monkeypatch.setattr(live_audio, "capture_live", fake_capture)

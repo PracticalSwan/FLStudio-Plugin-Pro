@@ -428,13 +428,15 @@ def test_tunnel_start_spawns_detached_never_the_interactive_launch(windows, monk
     def forbidden_live_bridge_state():
         raise AssertionError("panel must never drive the launch flow's bridge calls")
 
-    captured = {}
+    captured = []
     real_popen = subprocess.Popen
 
     def fake_popen(command, **kwargs):
-        captured["argv"] = list(command)
-        captured["flags"] = kwargs.get("creationflags")
-        captured["log"] = kwargs.get("stdout")
+        # Capture EVERY Popen: the action's re-render legitimately probes the
+        # OS afterwards (liveness counters shell out to tasklist on a
+        # bridgeless host), so the spawn is pinned as the FIRST call instead
+        # of the last — the exact-argv strictness is unchanged.
+        captured.append((list(command), dict(kwargs)))
         return real_popen(["cmd", "/c", "exit", "0"],
                           creationflags=kwargs.get("creationflags"),
                           stdin=subprocess.DEVNULL,
@@ -446,10 +448,14 @@ def test_tunnel_start_spawns_detached_never_the_interactive_launch(windows, monk
     status, _, _ = http_post(base_url(server), "/action/tunnel-start",
                              {"confirm": "yes"})
     assert status == 200
-    assert captured["argv"][-1] == "full" and "--profile" in captured["argv"]
-    assert captured["flags"] & subprocess.DETACHED_PROCESS
-    assert captured["flags"] & subprocess.CREATE_NEW_PROCESS_GROUP
-    assert "panel-start.log" in str(captured["log"])
+    import sys as _sys
+
+    spawn_argv, spawn_kwargs = captured[0]
+    assert spawn_argv == [_sys.executable, "-m", "fl_studio_mcp.cli",
+                          "start", "--profile", "full"]
+    assert spawn_kwargs["creationflags"] & subprocess.DETACHED_PROCESS
+    assert spawn_kwargs["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+    assert "panel-start.log" in str(spawn_kwargs["stdout"])
 
 
 def test_doctor_uses_the_cli_code_path(monkeypatch, server):
@@ -674,12 +680,13 @@ def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, s
         "confirm": "yes", "profile": "full", "client": str(client_exe),
         "tunnel_id": "tunnel_" + "a" * 32})
     assert status == 200
-    captured = {}
+    captured = []
     real_popen = subprocess.Popen
 
     def fake_popen(command, **kwargs):
-        captured["argv"] = list(command)
-        captured["kwargs"] = dict(kwargs)
+        # Every Popen captured; the spawn is pinned as the FIRST call (the
+        # re-render may probe the OS afterwards — see the detached test).
+        captured.append((list(command), dict(kwargs)))
         return real_popen(["cmd", "/c", "exit", "0"],
                           creationflags=kwargs.get("creationflags"),
                           stdin=subprocess.DEVNULL,
@@ -693,9 +700,10 @@ def test_tunnel_start_prevalidates_then_spawns_detached(monkeypatch, tmp_path, s
     # under the full profile) must fail here, not pass as a membership check.
     import sys as _sys
 
-    assert captured["argv"] == [_sys.executable, "-m", "fl_studio_mcp.cli",
-                                "start", "--profile", "full"]
-    kw = captured["kwargs"]
+    spawn_argv, spawn_kwargs = captured[0]
+    assert spawn_argv == [_sys.executable, "-m", "fl_studio_mcp.cli",
+                          "start", "--profile", "full"]
+    kw = spawn_kwargs
     assert kw["creationflags"] & subprocess.DETACHED_PROCESS
     assert kw["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
     assert kw["stdin"] is subprocess.DEVNULL
