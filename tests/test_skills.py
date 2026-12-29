@@ -75,7 +75,10 @@ def test_mastering_delivery_targets_are_sourced_and_apple_is_flagged():
     assert "-14 LUFS" in normalized and "-1 dBTP" in normalized
     assert "BS.1770-5" in normalized, "the current algorithm revision must be named"
     apple = re.search(r"Apple[^\n]*(verified|unverified|Digital Masters)", text)
-    assert apple, "Apple claims must stay explicitly flagged as unverified"
+    # Apple's -1 dBTP ceiling is verified from the Apple Digital Masters brochure; the -16 LUFS
+    # figure is documented as a third-party-measured community default (b21 audit) - either way
+    # the guide must keep naming its sources.
+    assert apple, "Apple claims must stay explicitly sourced or flagged"
 
 
 def test_skills_serve_through_the_mcp_server():

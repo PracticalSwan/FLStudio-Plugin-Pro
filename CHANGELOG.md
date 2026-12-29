@@ -5,6 +5,49 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Meter integrity, calibrated live loudness, and mastering-guide workflow (2026-12-29,
+  build `1.0.0+batch13.6`): a ChatGPT v5.1 session surfaced two live measurement defects, both
+  reproduced live and fixed. Impossible meter readings (master "4.2184" = +12.5 dB with a -1 dB
+  limiter engaged) are torn/transient reads from FL's unsynchronized meter storage, latched by the
+  watch loop's max-hold — the device now re-reads any over-unity peak after 30 ms (transients are
+  replaced, persistent over-unity arrives flagged `suspect`), `mixer.snapshot` gets the same guard,
+  and per FL's manual "inserts cannot clip": over-unity insert readings now report
+  `over_0dbfs` instead of `clipping` (only the Master track can clip), and `mix_doctor`'s "runs
+  hot" insert finding is downgraded to a low-severity note. Live capture loudness was measured
+  ~9.5 dB below FL's native Master meter on the wasapi-process backend (and the desktop loopback
+  ~+4 dB hot with device processing) — `mixer_listen` now calibrates every capture against the
+  native Master meter over the same window (`calibration.capture_offset_db`,
+  `capture_trusted` within ±1 dB, `corrected_*` advisory fields otherwise), Windows wasapi
+  capture results carry `endpoint_volume`/`endpoint_mute` preflight metadata, and `loudness_report` marks
+  captures under 30 s as `measurement_scope: partial_window`, suppressing the target-gap flag
+  that manufactured a phantom "-18 LU under target" shortfall. The mastering guide gains a
+  calibrated live-path workflow (delta-based limiter drive, native peak verification,
+  certification rules), sourced delivery targets corrected by audit (Apple: -1 dBTP verified from
+  the Apple Digital Masters brochure while the -16 LUFS Sound Check figure is documented as a
+  third-party measurement / community default - Apple publishes no music loudness target; club/
+  EDM -8..-6 LUFS; EBU R 128 tolerances updated to the current V5), and guide defects found by
+  audit were fixed: `all_tracks` has no
+  `layout` argument (live-rejected), a bass-guide worked example assumed ppq 960 where the
+  verified PPQ is 96/192, the sound-selection stretch-rate formula was INVERTED
+  (`rate = loop_bpm/target_bpm` -> `target_bpm/loop_bpm`; rate > 1 speeds up), and the
+  arrangement guide gained the pattern-longer-than-tile trap warning (a pattern longer than
+  its 4-bar default tile restarts at every placement, so bars 5-8 never play).
+- Playlist/arrangement and add-a-sound producer flow (2026-12-29, same build): the live
+  playlist clip-placement gap was re-verified against the official 2026 scripting reference
+  (API 46 - the playlist module has no placement function; its only clip surface is
+  performance-mode triggerLiveClip) and the stubs now name the qualified alternative
+  (`project_flp_arrange`). A render-measured negative proof established that a clip longer
+  than its pattern's loop plays only the loop length (a 48-bar clip of a 512-step pattern
+  rendered silent past bar 32), so the qualified 48-bar flow is an offline note SPLIT:
+  Pattern 2 receives the bar-33+ notes via the copy-on-write builder enrich path (enrich
+  refuses existing indices, preserving Pattern 1 byte-for-byte), then both patterns are
+  placed as clips (P1@1x32 + P2@33x16) - live-qualified end to end on the operator's
+  production project (render bars 33-40 at -15.8 dBFS RMS; live Song-mode peak watch bars
+  33-41: Master -4.1 dB, 9 tracks hot, no interruptions). The producer add-a-sound flow is
+  documented and proven: Patch Mine index built (5,916 states), plugin_patch_mine_search ->
+  patch_mine.extract_channel_graft -> flp_build channel graft (live-proven with a factory
+  FL Slayer guitar), plus a new instruments-and-plugins.md reference mapping the operator's
+  installed generators to instruments, advertised in the server instructions.
 - Pattern-length guidance, save-verification fixes and craft-guide discoverability (2026-12-28,
   build `1.0.0+batch13.5`): a live probe proved FL's native `setPatternLength` silently CLAMPS above
   512 steps (32 bars in 4/4) — a 48-bar single-pattern request left the pattern at 512 and was caught

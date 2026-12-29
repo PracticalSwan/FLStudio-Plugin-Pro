@@ -186,7 +186,7 @@ def _instructions_text(counts: dict[str, int]) -> str:
         "`name` to list all guides: mixing-balance, mastering-and-delivery, arrangement-architecture, "
         "drum-programming-genre, harmony-and-progression, melody-and-motif, bass-and-groove-lock, "
         "sound-selection-and-layering). They contain the verified workflows and acceptance checks "
-        "for this server — follow them instead of improvising gain/limiter settings.\n\n"
+        "for this server — follow them instead of improvising gain/limiter settings. The sound-selection guide's references/instruments-and-plugins.md maps every stock generator to its instrument (guitar = FL Slayer, keys = FL Keys, drums = FPC/Drumaxx, strings = Sakura): when the user asks to ADD a sound, search patches first with fl_plugins(action='patch_mine_search') (the local index of the user's own plugin database), then samples with fl_audio(action='search_samples'), then add the owning generator/sample offline via fl_project(action='flp_build') channels and reopen.\n\n"
         "Known FL Studio scripting API boundaries: live scripts cannot place/delete Playlist clips, "
         "read live marker bar coordinates, load Channel Rack instruments, or force pattern-only/stem "
         "CLI exports. Use `fl_project` `inspect_flp`, `audit_flp`, `diff_flp`, `flp_arrange`, and "

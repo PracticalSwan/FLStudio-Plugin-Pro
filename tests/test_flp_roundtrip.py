@@ -224,6 +224,37 @@ def test_arrange_round_trip_preserves_unknown_events_and_plugin_state(tmp_path):
     assert _u16("Lane One") not in rebuilt  # the old track name is gone
 
 
+def test_arrange_places_48bar_clip_beyond_the_pattern_loop_cap(tmp_path):
+    # The operator's 48-bar arrangement lives in ONE 512-step pattern (FL caps
+    # pattern LOOP length at 512 steps = 32 bars, live-proven 2026-12-28; bar
+    # 32+ is unreachable in pattern mode). The offline arrange path places a
+    # clip whose length is an explicit tick field with NO such cap.
+    src, _plug = _synthetic_project(tmp_path)
+    original = src.read_bytes()
+    out = tmp_path / "arranged48.flp"
+    res = flp_writer.arrange_flp(
+        src, out,
+        placements=[{"pattern": 1, "track": 1, "start_bar": 1, "length_bars": 48}],
+        dry_run=False,
+    )
+    assert res["ok"], res
+    assert src.read_bytes() == original  # copy-on-write
+
+    parsed = flp_parser.inspect_flp(out)
+    assert parsed["ok"] and not parsed["warnings"]
+    arr = parsed["arrangements"][0]
+    # Select the NEW 48-bar clip (longest pattern-1 clip at bar 1), not any
+    # pre-existing pattern-1 clip the fixture may carry.
+    candidates = [c for c in arr["clips"] if c["pattern"] == 1
+                  and c["position_ticks"] == 0]
+    clip = max(candidates, key=lambda c: c["length_ticks"])
+    assert clip["length_ticks"] == 48 * 4 * parsed["ppq"]  # far beyond the 512-step loop
+    assert clip["position_ticks"] == 0
+    # round-trip: a second parse of the written file reports the same clip
+    reparsed = flp_parser.inspect_flp(out)
+    assert reparsed["arrangements"][0]["clips"] == arr["clips"]
+
+
 def test_edited_enrich_round_trip_rewrites_only_requested_events(tmp_path):
     src, plug_state = _synthetic_project(tmp_path)
     orig_events = _events(src.read_bytes())

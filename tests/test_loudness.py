@@ -52,6 +52,26 @@ def test_true_peak_above_samples(tmp_path):
     assert any("True peak" in f for f in loudness.report(path)["flags"])
 
 
+def test_short_windows_report_partial_scope_without_target_gap(tmp_path):
+    # Live defect (b21): an 8 s intro capture flagged "+13.0 dB of gain needed"
+    # against the target, manufacturing a phantom loudness shortfall. Short
+    # windows must be partial-scope: window warning yes, target-gap flag no.
+    path = tone(tmp_path, hz=1000)  # 1 s fixture
+    result = loudness.report(path, target_lufs=-14.0)
+    assert result["measurement_scope"] == "partial_window"
+    assert any("whole-programme" in f for f in result["flags"])
+    assert not any("Target loudness calls for" in f for f in result["flags"])
+
+
+def test_programme_scope_reports_target_gap(tmp_path):
+    t = np.arange(48000 * 31)
+    path = tmp_path/"programme.wav"
+    sf.write(path, .1 * np.sin(2 * np.pi * 1000 * t / 48000), 48000, subtype="FLOAT")
+    result = loudness.report(path, target_lufs=-14.0)
+    assert result["measurement_scope"] == "programme"
+    assert any("Target loudness calls for" in f for f in result["flags"])
+
+
 def test_gates_lra_and_json_silence(tmp_path):
     path = tmp_path/"range.wav"
     data = np.sin(np.arange(48000*72)*(2*np.pi*1000/48000))

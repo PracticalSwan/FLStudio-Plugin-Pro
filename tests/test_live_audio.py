@@ -217,6 +217,77 @@ def test_mixer_listen_stops_playback_and_deletes_temp_wav_on_report_error(tmp_pa
     assert not wav.exists()
 
 
+class _CalibrationClient:
+    """Serves a steady native Master meter at 0.5 linear (-6.02 dBFS)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def call(self, action, **p):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False, "is_recording": False, "position_ticks": 0, "loop_mode": "pattern"}
+        if action == "mixer.peaks":
+            return {"tracks": [{"track": 0, "name": "Master", "left": 0.5, "right": 0.5}]}
+        return {"ok": True}
+
+
+def _register_calibrated(monkeypatch, wav, true_peak_dbtp, integrated_lufs):
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+
+    def fake_capture(seconds, output_path=None, backend=None, device=None):
+        # Event.wait bypasses the monkeypatched time module (and works on the
+        # ubuntu CI legs) while letting the capture genuinely overlap the
+        # meter-poll window on the main thread.
+        import threading
+
+        threading.Event().wait(0.05)
+        return {"ok": True, "path": str(wav), "silent_capture": False}
+
+    monkeypatch.setattr(live_audio, "capture_live", fake_capture)
+    monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
+        "integrated_lufs": integrated_lufs, "true_peak_dbtp": true_peak_dbtp, "flags": []})
+    reg = Registrar()
+    mixer_tools.register(reg)
+    return reg.tools["mixer_listen"]
+
+
+def test_mixer_listen_calibration_trusted_within_1db(tmp_path, monkeypatch):
+    import pytest
+
+    wav = _write_sine(tmp_path / "cal_ok.wav", 440.0, seconds=0.5)
+    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-5.9, integrated_lufs=-12.0)
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["native_master_samples"] > 0
+    assert cal["native_master_peak_db"] == pytest.approx(-6.02, abs=0.05)
+    assert cal["capture_offset_db"] == pytest.approx(0.12, abs=0.2)
+    assert cal["capture_trusted"] is True
+    assert "corrected_integrated_lufs" not in cal
+    assert result["loudness"]["flags"] == []
+
+
+def test_mixer_listen_calibration_corrects_linear_offset_and_refuses_certification(tmp_path, monkeypatch):
+    import pytest
+
+    # Live-proven defect (b21): the wasapi_process loopback backend sat ~9.5 dB
+    # below FL's native meter; corrected values must be advisory-only.
+    wav = _write_sine(tmp_path / "cal_bad.wav", 440.0, seconds=0.5)
+    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-15.0, integrated_lufs=-12.0)
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert cal["capture_offset_db"] == pytest.approx(-8.98, abs=0.2)
+    assert cal["corrected_integrated_lufs"] == pytest.approx(-3.02, abs=0.2)
+    assert cal["corrected_true_peak_dbtp"] == pytest.approx(-6.02, abs=0.2)
+    assert "not be used to certify" in cal["note"]
+    assert any("not certification-grade" in f for f in result["loudness"]["flags"])
+
+
 # --- `auto` keeps FL's isolated capture even when it is silent (R3-M2) -----------
 
 
@@ -410,3 +481,159 @@ def test_activation_timeout_releases_the_operation_and_keeps_only_the_handler(mo
     handler._vtbl.Release(handler.pointer)
     assert handler not in wpl._ACTIVE_HANDLERS and handler.event is None
     assert released == [0xABC]
+
+
+def test_mixer_listen_capture_timeout_raises_cleanly(tmp_path, monkeypatch):
+    import pytest
+
+    def hanging_capture(seconds, output_path=None, backend=None, device=None):
+        import threading
+
+        threading.Event().wait(8)  # simulate a stuck WASAPI wait
+
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    monkeypatch.setattr(live_audio, "capture_live", hanging_capture)
+    monkeypatch.setattr(mixer_tools, "CAPTURE_JOIN_TIMEOUT", 0.2)
+    reg = Registrar()
+    mixer_tools.register(reg)
+    with pytest.raises(TimeoutError, match="did not finish within 30 s"):
+        reg.tools["mixer_listen"](seconds=1.0)
+
+
+def test_mixer_listen_silent_native_meter_marks_uncalibrated(tmp_path, monkeypatch):
+
+    # Native Master silent while the capture holds audio (e.g. desktop
+    # loopback catching other apps): the offset is not computable and the
+    # capture must be marked untrusted.
+    wav = _write_sine(tmp_path / "cal_silent.wav", 440.0, seconds=0.5)
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+
+    def fake_capture(seconds, output_path=None, backend=None, device=None):
+        import threading
+
+        threading.Event().wait(0.05)
+        return {"ok": True, "path": str(wav), "silent_capture": False}
+
+    monkeypatch.setattr(live_audio, "capture_live", fake_capture)
+    # Serve a silent native meter (no tracks entries at all).
+    def silent_call(action, **p):
+        client.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False, "is_recording": False, "position_ticks": 0, "loop_mode": "pattern"}
+        if action == "mixer.peaks":
+            return {"tracks": []}
+        return {"ok": True}
+    monkeypatch.setattr(client, "call", silent_call)
+    monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
+        "integrated_lufs": -12.0, "true_peak_dbtp": -5.9, "flags": []})
+    reg = Registrar()
+    mixer_tools.register(reg)
+    result = reg.tools["mixer_listen"](seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert "cannot be computed" in cal["note"]
+
+
+def test_mixer_listen_capture_failure_reraises_and_restores_transport(tmp_path, monkeypatch):
+    import pytest
+
+    def failing_capture(seconds, output_path=None, backend=None, device=None):
+        import threading
+
+        threading.Event().wait(0.05)
+        raise RuntimeError("device busy")
+
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    monkeypatch.setattr(live_audio, "capture_live", failing_capture)
+    reg = Registrar()
+    mixer_tools.register(reg)
+    with pytest.raises(RuntimeError, match="device busy"):
+        reg.tools["mixer_listen"](seconds=1.0)
+    assert "transport.start" in client.calls and "transport.stop" in client.calls
+
+
+def test_mixer_listen_silent_capture_yields_untrusted_calibration(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_sil.wav", 440.0, seconds=0.5)
+    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=None, integrated_lufs=None)
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert "silent" in cal["note"]
+    assert "capture_offset_db" not in cal
+    assert "corrected_integrated_lufs" not in cal
+
+
+def test_mixer_listen_meter_poll_failure_stays_untrusted(tmp_path, monkeypatch):
+    from fl_studio_mcp.protocol import RPCError
+
+    wav = _write_sine(tmp_path / "cal_poll.wav", 440.0, seconds=0.5)
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+
+    def failing_poll(action, **p):
+        client.calls.append(action)
+        if action == "mixer.peaks":
+            raise RPCError("mixer.peaks", "bridge busy")
+        if action == "transport.status":
+            return {"is_playing": False, "is_recording": False, "position_ticks": 0, "loop_mode": "pattern"}
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "call", failing_poll)
+
+    def fake_capture(seconds, output_path=None, backend=None, device=None):
+        import threading
+
+        threading.Event().wait(0.05)
+        return {"ok": True, "path": str(wav), "silent_capture": False}
+
+    monkeypatch.setattr(live_audio, "capture_live", fake_capture)
+    monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
+        "integrated_lufs": -12.0, "true_peak_dbtp": -5.9, "flags": []})
+    reg = Registrar()
+    mixer_tools.register(reg)
+    result = reg.tools["mixer_listen"](seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert cal["native_master_samples"] == 0
+
+
+def test_mixer_listen_without_calibration_skips_meter_and_the_block(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_off.wav", 440.0, seconds=0.5)
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(live_audio, "capture_live", lambda seconds, output_path=None,
+                        backend=None, device=None: {"ok": True, "path": str(wav),
+                                                    "silent_capture": False})
+    monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
+        "integrated_lufs": -12.0, "true_peak_dbtp": -5.9, "flags": []})
+    reg = Registrar()
+    mixer_tools.register(reg)
+    result = reg.tools["mixer_listen"](seconds=1.0, calibrate=False)
+    assert "calibration" not in result
+    assert "mixer.peaks" not in client.calls
+
+
+def test_endpoint_volume_snapshot_survives_com_failure(monkeypatch):
+    from fl_studio_mcp import live_audio as la
+
+    def boom():
+        raise OSError("no COM")
+
+    monkeypatch.setattr(la, "_create_enumerator", boom)
+    assert la.endpoint_volume_snapshot() is None

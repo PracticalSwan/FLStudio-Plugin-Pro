@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - exercised only outside FL Studio
 # Configuration
 # ----------------------------------------------------------------------------
 
-BRIDGE_VERSION = "1.0.0+batch13.5"
+BRIDGE_VERSION = "1.0.0+batch13.6"
 PROTOCOL = 3
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 MAX_BATCH_ACTIONS = 32
@@ -1990,8 +1990,24 @@ def h_mixer_load_effect(p):
     return {"ok": True, "track": tr, "track_name": mixer.getTrackName(tr), "loaded": loaded}
 
 
+def _read_track_peaks(tr, left_mode, right_mode):
+    return float(mixer.getTrackPeaks(tr, left_mode)), float(mixer.getTrackPeaks(tr, right_mode))
+
+
 def h_mixer_peaks(p):
-    """Current output peaks (linear, 1.0 = 0 dBFS) of one or all mixer tracks."""
+    """Current output peaks (linear, 1.0 = 0 dBFS) of one or all mixer tracks.
+
+    FL's peak storage is written by the audio thread while this handler reads
+    it on the script thread with no synchronization, so a transient
+    inconsistent read can surface an impossible value (seen live 2026-12-28:
+    master "4.2184" = +12.5 dB while a -1 dB limiter was engaged and every
+    other read was <= -3 dB; exact micro-mechanism unproven - aligned float
+    reads are normally atomic - so the guard is mechanism-agnostic).
+    Meters hold real peaks far longer than 30 ms, so any over-unity read is
+    re-read once: if it vanishes it was a transient artifact and the re-read
+    value replaces it; if it persists it is reported with suspect=True so
+    callers flag a genuinely over-unity meter instead of silently trusting
+    it."""
     left_mode = getattr(midi, "PEAK_L", 0)
     right_mode = getattr(midi, "PEAK_R", 1)
     if p.get("track") is not None:
@@ -1999,12 +2015,30 @@ def h_mixer_peaks(p):
     else:
         tracks = range(int(_safe(mixer.trackCount) or 127) - 1)
     out = []
+    hot = []
+    first = {}
     for tr in tracks:
-        left = float(mixer.getTrackPeaks(tr, left_mode))
-        right = float(mixer.getTrackPeaks(tr, right_mode))
+        left, right = _read_track_peaks(tr, left_mode, right_mode)
+        first[tr] = (left, right)
+        if max(left, right) > 1.0:
+            hot.append(tr)
+    if hot:
+        # One settle sleep per CALL, not per track: a slammed mix can hold
+        # every insert over unity and a per-track sleep would multiply the
+        # script-callback stall by the track count.
+        time.sleep(0.03)
+    for tr in tracks:
+        left, right = first[tr]
+        suspect = False
+        if tr in hot:
+            left, right = _read_track_peaks(tr, left_mode, right_mode)
+            suspect = max(left, right) > 1.0
         if p.get("track") is None and not p.get("include_silent") and max(left, right) <= 0:
             continue
-        out.append({"track": tr, "name": mixer.getTrackName(tr), "left": left, "right": right})
+        entry = {"track": tr, "name": mixer.getTrackName(tr), "left": left, "right": right}
+        if suspect:
+            entry["suspect"] = True
+        out.append(entry)
     return {"tracks": out, "playing": bool(_safe(transport.isPlaying))}
 
 
@@ -2080,11 +2114,28 @@ def h_mixer_snapshot(p):
     left_mode = getattr(midi, "PEAK_L", 0)
     right_mode = getattr(midi, "PEAK_R", 1)
     can_route = hasattr(mixer, "getRouteSendActive")
+    # Same transient-read guard as h_mixer_peaks, with one settle sleep per
+    # CALL: re-read only the over-unity tracks once, 30 ms later.
+    peaks = {}
+    for tr in range(top + 1):
+        peaks[tr] = (float(_safe(mixer.getTrackPeaks, tr, left_mode) or 0.0),
+                     float(_safe(mixer.getTrackPeaks, tr, right_mode) or 0.0))
+    if any(max(v) > 1.0 for v in peaks.values()):
+        time.sleep(0.03)
+        for tr in [t for t, v in peaks.items() if max(v) > 1.0]:
+            # Raw re-read (no _safe) for the hot tracks the first pass DID
+            # see: a re-read failure surfaces instead of masking a genuinely
+            # hot track as silent. (A first-pass failure is absorbed by _safe
+            # to 0.0 - pre-existing snapshot semantics - so that track never
+            # reaches the hot list.)
+            peaks[tr] = _read_track_peaks(tr, left_mode, right_mode)
     tracks = []
     for tr in range(top + 1):
         info = _mx_info(tr)
-        info["peak"] = max(float(_safe(mixer.getTrackPeaks, tr, left_mode) or 0.0),
-                           float(_safe(mixer.getTrackPeaks, tr, right_mode) or 0.0))
+        peak_l, peak_r = peaks[tr]
+        info["peak"] = max(peak_l, peak_r)
+        if info["peak"] > 1.0:
+            info["peak_suspect"] = True
         _mx_routing_and_slots(info, top, can_route)
         eq = _mx_eq_summary(tr)
         if eq is not None:
@@ -2893,10 +2944,15 @@ def h_playlist_list_clips(p):
 
 
 def h_playlist_place_pattern(p):
-    # There is no direct "place a pattern on a playlist track" API in FL.
-    # Workaround: use the channel rack's paint on playlist via keystroke,
-    # or expose via launchMapPages — not reliable. We document the limitation.
-    return {"ok": False, "unchanged": True, "error": "playlist.placePattern is not yet supported by FL's Python API; use ui.showWindow('playlist') + manual placement or arrangement jumps."}
+    # Verified against the official 2026 scripting reference (API 46): the
+    # playlist module exposes no clip-placement function (its only "clip"
+    # surface is performance-mode triggerLiveClip). The qualified alternative
+    # is the offline copy-on-write arrange (project_flp_arrange), which places
+    # pattern clips at exact bars with no pattern-loop cap.
+    return {"ok": False, "unchanged": True,
+            "error": "playlist.placePattern is not exposed by FL's Python API (verified against the "
+                     "official 2026 scripting reference); use the offline project_flp_arrange to write "
+                     "pattern clips into a saved .flp, then reopen it."}
 
 
 def h_playlist_delete_clip(p):

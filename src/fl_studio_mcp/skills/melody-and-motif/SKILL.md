@@ -42,14 +42,17 @@ All defaults here are community defaults (tune freely).
 | Parameter | Default | Range | Why |
 |---|---|---|---|
 | Motif length | 1 bar | 0.5-2 bars | short enough to recognize on repetition |
-| Leap budget | at most 25% of intervals wider than P4 (5 semitones); every interval wider than P5 (7 semitones) answered by a step | 0-40% | wide leaps unsettle a tune unless resolved |
+| Leap budget | at most 25% of intervals wider than P4 (5 semitones); every interval wider than P5 (7 semitones) answered by a step, preferably in the opposite direction (post-skip reversal) | 0-40% | wide leaps unsettle a tune unless resolved |
 | Rest density | 10-30% of the phrase span | 5-40% | notes without rests never breathe |
 | Range | at most an octave plus P5 (19 semitones) | up to 2 octaves | singers and listeners lose wide-ranging tunes |
-| Same-pitch repeats | at most 3 consecutive | 1-4 | more turns into a metronome |
+| Same-pitch repeats | at most 3 consecutive (in-house default, no external anchor) | 1-4 | more turns into a metronome |
 
 If the user overrides any parameter, follow the user.
 
 ## Build the motif
+
+`add_notes` defaults to `clear_first: false` (append) - pass
+`clear_first: true` only for the first statement or a deliberate rewrite.
 
 1. Write the motif explicitly with `fl_piano_roll` action `add_notes`, giving
    every note `midi`, `time_bars` (0-based bars), `duration_bars`, and
@@ -81,6 +84,20 @@ techniques:
   the cadence on a chord tone.
 - Inversion: mirror the contour around a pivot note, then re-run the
   diatonic gate.
+- Augmentation / diminution: duplicate the motif to a new window, then
+  scale every duration (x2 to augment, /2 to diminish) with
+  `fl_piano_roll` `edit_notes` `duration_bars` values computed per note
+  from the readback (window-filtered) - the classic rhythmic development
+  move (Bach Invention 1 builds whole sections this way).
+- Fragmentation: duplicate the window, then delete everything after the
+  head cell (`fl_piano_roll` `delete_notes`) and develop just the opening
+  2-3 notes; fragments answer the full statement.
+- Rhythmic displacement: shift the whole motif by half a bar or an offbeat
+  via `edit_notes` `time_delta_bars` on the motif window - syncopation
+  against four-on-floor is a primary EDM hook device.
+- Single climax: declare one highest note per phrase and let it appear
+  exactly once (add an acceptance check: the max-`midi` note occurs once).
+  Pairs with the arrangement guide's single-peaked energy curve.
 
 Every mutation invalidates earlier readbacks. Run the acceptance checks after
 the last mutation. `fl_piano_roll` action `humanize` with small

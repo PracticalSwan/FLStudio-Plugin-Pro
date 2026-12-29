@@ -80,7 +80,23 @@ recent list and may refuse saves until FL runs at matching elevation.
 ### Playlist
 - ✅ track vol/pan/mute/solo/name/color
 - ❌ `playlist_place_pattern`, `playlist_delete_clip`, `playlist_list_clips`
-  — FL's public API has no clip-level accessors.
+  — FL's public API has no clip-level accessors (re-verified against the
+  official 2026 scripting reference, API 46: the playlist module's only
+  "clip" surface is performance-mode `triggerLiveClip`, which fires already
+  laid-out live blocks — it cannot place a pattern clip on the timeline).
+  The qualified alternative is the offline copy-on-write
+  `project_flp_arrange`: placements take `{pattern, track, start_bar,
+  length_bars}` with no pattern-loop cap (the 512-step pattern length cap
+  does not bound clip lengths), writing an `_arranged.flp` for a fresh FL
+  reopen. CRITICAL (live-proven 2026-12-29 by render measurement): a clip
+  longer than its pattern's loop plays only the loop length - a 48-bar clip
+  of a 512-step pattern rendered silent past bar 32. To arrange material
+  that extends beyond 32 bars in one pattern, SPLIT the notes into a second
+  pattern first (Pattern 1 kept byte-preserved, the bar-33+ notes moved
+  into a new pattern via the builder's enrich path - enrich refuses
+  existing indices, which is what preserves the original), then place both
+  as clips (e.g. P1@1x32 + P2@33x16). The offline split + arrange + render
+  + Song-mode rehearsal is the qualified 48-bar flow (b21 evidence).
 - ❌ `playlist_delete_marker` — not exposed.
 - ⚠️ `playlist_add_marker` — works via `arrangement.addAutoTimeMarker`.
 - ⚠️ `playlist_list_markers` — names only (FL exposes no marker positions);
@@ -141,6 +157,36 @@ recent list and may refuse saves until FL runs at matching elevation.
 - Loudness analysis handles mono and stereo. A full 400 ms block is needed for
   integrated or momentary loudness and 3 s for short-term loudness or LRA.
   Silence and unavailable measurements return JSON null.
+- Peak meters read through the bridge are re-read once when a value lands
+  above 0 dBFS (FL's meter storage is written by the audio thread while the
+  script thread reads it, so transient inconsistent values occur — observed
+  live 2026-12-28 as a one-off master "4.2184"). Transients are replaced by
+  the re-read; a value still above 1.0 after 30 ms is reported flagged
+  `suspect` (the review snapshot carries the same flag as `peak_suspect`).
+  Per FL's manual inserts cannot clip — only the Master track
+  (or an ASIO-routed track) can — so insert readings above 0 dBFS report
+  `over_0dbfs`, not `clipping`. The re-read sleeps 30 ms inside the FL
+  script callback, which briefly widens the watch poll interval while any
+  track is hot.
+- Live capture backends are not all level-faithful (measured live
+  2026-12-28 on an FL Studio ASIO setup: the Windows process-loopback tap
+  sat ~9.5 dB below FL's native Master meter with dynamics preserved, while
+  the desktop-loopback tap carried ~+4 dB of endpoint device processing
+  that also compressed dynamics). `mixer_listen` calibrates every capture
+  against the native Master meter over the same window and reports the
+  offset; only captures within ±1 dB are `capture_trusted`, and
+  `corrected_*` values elsewhere are advisory — never certification-grade.
+  Captures carry `endpoint_volume`/`endpoint_mute` preflight metadata.
+  `loudness_report` marks files under 30 s `measurement_scope:
+  partial_window` and suppresses the target-gap flag there: integrated
+  loudness is a whole-programme metric, and a quiet intro legitimately
+  reads far below the track. Absolute certification-grade numbers need the
+  offline render (`project_render`); the recorded "master meter ~4.5 dB hot
+  vs render" boundary still deserves a render-anchored re-measurement.
+  Reading per-app Windows session volumes through raw ctypes crashes
+  (access violation inside AudioSes `GetSession`) — session volume reads
+  must go through a proper COM wrapper (pycaw/comtypes), so the product
+  ships endpoint volume preflight only.
 
 ### Mixer EQ
 - ✅ `mixer_get_eq`, `mixer_set_eq_band` — use the real API (`getEqGain`,

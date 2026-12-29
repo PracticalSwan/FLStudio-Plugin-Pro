@@ -25,8 +25,12 @@ velocities, swing, and traps. This file covers what all packs share.
   param `velocity`). Piano-roll note velocity is a 0..1 float; FL's native
   default is ~0.78. Convert the maps below: 0-127 value / 127.
 - Swing (`fl_channels` `set_swing`) is ONE rack-wide knob, 0.0..1.0, FL 2026+.
-  It delays odd-numbered 16th steps on every channel that has step data in the
-  pattern. No per-channel swing action exists.
+  It delays the second 16th of each pair - 0-based steps 1, 3, 5, ... (FL's
+  manual counts from 1 and calls these the "even" steps) - on every channel
+  that has step data in the pattern. Swing units are FL-knob values;
+  MPC/Ableton swing percentages do not map 1:1, so audition any pack amount
+  before trusting it (deep-house variants often swing even though straight
+  house does not). No per-channel swing action exists on this surface.
 - `changedFlag` misses script-side edits. Never gate acceptance on
   `fl_project` `changed_flag`; verify with the read actions below.
 - A script cannot create channels or load samples (the event-196 path is a
@@ -52,8 +56,14 @@ velocities, swing, and traps. This file covers what all packs share.
    explicitly. The bridge re-reads the grid and rejects on mismatch.
 5. Accent velocities. One `fl_channels` `set_step_param`
    (`param: "velocity"`, `value` 0..127) per hit step, per the pack map.
+   SELECTION PRECONDITION: `set_step_param` and `get_step_params` have no
+   `pattern` argument - they act on the currently selected pattern.
+   `patterns.create` selects the new pattern; for any other target run
+   `fl_patterns` `select` first and confirm with `fl_patterns` `current`.
    Trap hat rolls: `param: "repeat"`, FL repeat code 0..14. Code 0 is one
-   hit; higher codes subdivide the step into a roll. Read back with
+   hit; higher codes subdivide the step into a roll - ramp velocity upward
+   across the roll's steps rather than firing one level (the rising shape
+   is what reads as a roll). Read back with
    `get_step_params` and audition once (`fl_channels` `trigger_note`)
    before trusting a specific code's subdivision.
 6. Apply swing only when the pack declares it. `fl_channels` `set_swing`
@@ -87,7 +97,7 @@ If the user overrides any default here or in a pack, follow the user.
 |---|---|---|
 | kick | 100-120 | highest on bar downbeats |
 | snare / clap | 95-115 | backbeat anchor |
-| downbeat hats | 80-100 | steps 0, 4, 8, 12 within the bar |
+| downbeat hats | 80-100 | half-bar downbeats: steps 0 and 8 within each bar (matches the worked example and the generator contour) |
 | offbeat hats | 50-75 | 8th offbeats and 16th fills |
 | ghost snares | 25-50 | at most 0-2 per bar, never adjacent to the backbeat |
 

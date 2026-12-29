@@ -696,6 +696,56 @@ def _process_pid(device: str | int | None) -> int | None:
     return pid
 
 
+def endpoint_volume_snapshot() -> dict[str, Any] | None:
+    """Windows default render endpoint volume/mute for capture preflight reports.
+
+    Reads `IAudioEndpointVolume` (scalar + mute) off the default render endpoint.
+    Returns None off-Windows or when COM/device access fails - preflight is
+    diagnostic metadata for loudness work, never a capture blocker. Endpoint
+    volume affects `backend='wasapi'` (desktop loopback) but not
+    `backend='wasapi_process'`, which taps the FL process's session stream
+    before the endpoint stage."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        did_init = _com_init()
+        enum_ptr = _create_enumerator()
+        dev_ptr = ctypes.c_void_p()
+        epv = ctypes.c_void_p()
+        try:
+            _check_hr(_vcall(enum_ptr, 4, ctypes.c_long,
+                             (ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)),
+                             0, 0, ctypes.byref(dev_ptr)), "GetDefaultAudioEndpoint")
+            iid = _guid_bytes("{5CDF2C82-841E-4546-9722-0CF74078229A}")  # IAudioEndpointVolume
+            _check_hr(_vcall(dev_ptr, 3, ctypes.c_long,
+                             (ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                              ctypes.POINTER(ctypes.c_void_p)),
+                             ctypes.byref(iid), 0x17, None, ctypes.byref(epv)),
+                      "Activate(IAudioEndpointVolume)")
+            # vtable slots 9/15 per Microsoft's recompiled endpointvolume.h
+            # (win32metadata): the SDK order puts GetChannelCount third, so the
+            # folklore "7/8" ordering is wrong - do not "fix" these indices.
+            vol = ctypes.c_float(0.0)
+            _check_hr(_vcall(epv, 9, ctypes.c_long, (ctypes.POINTER(ctypes.c_float),),
+                             ctypes.byref(vol)), "GetMasterVolumeLevelScalar")
+            mute = wintypes.BOOL(0)
+            _check_hr(_vcall(epv, 15, ctypes.c_long, (ctypes.POINTER(wintypes.BOOL),),
+                             ctypes.byref(mute)), "GetMute")
+            return {"endpoint_volume": round(vol.value, 4), "endpoint_mute": bool(mute.value)}
+        finally:
+            _release(epv)  # child before parent
+            _release(dev_ptr)
+            _release(enum_ptr)
+            if did_init:
+                ctypes.windll.ole32.CoUninitialize()
+    except Exception:
+        log.debug("endpoint volume snapshot failed", exc_info=True)
+        return None
+
+
 def capture_live(
     seconds: float,
     output_path: str | Path | None = None,
@@ -796,6 +846,16 @@ def capture_live(
         else:
             info = capture_input_device(seconds, target, device=device)
         info["temporary"] = temp_created
+        # Preflight only where the default RENDER endpoint is semantically
+        # related to the capture: desktop loopback captures the endpoint mix
+        # (post endpoint volume), process loopback taps the FL session stream
+        # (pre endpoint stage) — both are Windows render paths. Input devices
+        # and the macOS tap are unrelated to it, and attaching the default
+        # render volume there would invite misreads.
+        if sys.platform == "win32" and str(info.get("backend", "")).startswith("wasapi"):
+            volume = endpoint_volume_snapshot()
+            if volume is not None:
+                info.update(volume)
         if info.get("silent_capture"):
             info["hint"] = silent_hint or (
                 "Captured digital silence. Make sure FL Studio is playing"

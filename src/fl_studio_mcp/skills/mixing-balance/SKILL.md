@@ -183,7 +183,7 @@ If the user overrides any of these, follow the user.
 |---|---|---|
 | Master peak in window | `gain_stage` applied run (`dry_run: false`) -> `verified_peaks_dbfs["0"]` and `master_verified`; or `project_render` + `loudness_report` -> `sample_peak_dbfs` | peak within -6..-3 dBFS window (live meters are relative evidence only) |
 | Duck depth 2-6 dB | `peak_watch` over 8 s with the duck slot on (`fx_slots` + `set_slot`), then `enabled: false`, same bars; delta of the target insert's `peak_db` | delta within 2-6 dB |
-| Every channel on a declared bus | `all_tracks` (`layout: true`) -> per-track `sends`; `fl_channels` action `info` -> `fx_track`; or `organize` (`dry_run: true`) -> `channel_assignments` | no channel lands on Master unless declared; `diagnose` reports none "routed straight to Master" |
+| Every channel on a declared bus | `fl_channels` action `info` -> `fx_track` per channel; `organize` (`dry_run: true`) -> `channel_assignments`; `diagnose` bus findings for routing issues (`all_tracks` lists faders/names only — it has no `layout` argument) | no channel lands on Master unless declared; `diagnose` reports none "routed straight to Master" |
 | HPF per policy | `get_eq` -> `bands[0].gain_db`/`freq_hz` (shelf) or `plugin_get_param` on the loaded EQ 2 after `find_param` | every non-bass/non-kick insert shows the policy corner |
 | Rough-mix loudness | `listen` (`seconds: 8`) or `project_render` + `loudness_report` -> `integrated_lufs`, `crest_db` | reported; crest >= 6 dB or investigate over-compression (`loudness_report` flags it) |
 | Hygiene | `diagnose` | no stray solos, no bypassed active slots, no unrouted channels |

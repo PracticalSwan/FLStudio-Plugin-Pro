@@ -27,13 +27,19 @@ the same call is `project_render(...)`. Action names are verified against
 - Streaming (Spotify loudness-normalization article): tracks are normalized
   to -14 LUFS integrated; true peak up to -1 dBTP passes, and tracks pushed
   louder than -14 should keep a -2 dBTP ceiling. Listener presets: Loud
-  -11, Normal -14, Quiet -19 LUFS.
-- Broadcast (EBU R 128): -23 LUFS +/-0.5 LU (live +/-1 LU), true peak at
-  most -1 dBTP.
+  -11, Normal -14, Quiet -19 LUFS (measured values, widely corroborated;
+  the current article names the settings without publishing numbers).
+- Broadcast (EBU R 128, current V5 Nov 2023): -23 LUFS target; +/-1.0 LU
+  permitted where attaining it is not practical (e.g. live), +/-0.2 LU
+  measurement/QC allowance; true peak at most -1 dBTP.
 - YouTube publishes no LUFS target — deliver to the streaming row and label
   it secondary (see targets table).
-- Apple: no number is stated here — verify Apple Digital Masters
-  requirements before mastering for Apple.
+- Apple: the Apple Digital Masters brochure publishes 24-bit native-rate
+  sources, no clipping, and a -1 dBTP master ceiling; Apple publishes NO
+  loudness target for music. Sound Check playback measures around -16 LUFS
+  (third-party measurement, widely corroborated; Apple states -16 only for
+  Podcasts) - targeting -16 LUFS for Apple-first releases is a community
+  default, not an Apple spec.
 - iZotope codec-overshoot study: integrated loudness predicts lossy-codec
   overshoot better than true peak; 0.5-1.0 dB of true-peak headroom is cheap
   insurance; quiet masters get boost-capped (about 1 dB of headroom).
@@ -66,7 +72,24 @@ The full delivery-target table, with the source named per row, lives in
   117.5); verify against the project tempo before section math.
 - Live `peaks`/`peak_watch` meters are not absolute level transfer — never
   certify a delivery from them. Certify only from `loudness_report` on the
-  rendered file.
+  rendered file; when FL must stay open, use the calibrated live path below
+  and report `calibration` alongside every number.
+- `listen` (router `fl_mixer`, `mixer_listen`) auditions any bar range while
+  FL stays open and, with default `calibrate: true`, holds FL Studio's
+  native Master peak meter over the same window and reports
+  the calibration block's `capture_offset_db` (captured true peak minus
+  native master peak). Within +/-1 dB the capture is `capture_trusted: true`; larger
+  offsets mean the capture path sits below/above FL's output (measured live
+  2026-12-28: the Windows process-loopback backend sat ~9.5 dB below FL's
+  meter on an FL Studio ASIO setup, while the desktop-loopback path carried
+  ~+4 dB of device processing) — the response then carries
+  `corrected_integrated_lufs`/`corrected_true_peak_dbtp`, which are
+  advisory only and must not certify a delivery.
+- `loudness_report` marks files shorter than 30 s as
+  `measurement_scope: "partial_window"` and suppresses the target-gap flag:
+  integrated loudness is a whole-programme metric, and a quiet intro
+  legitimately reads 10-20 LU below the track (an 8 s intro once read
+  -27 LUFS and manufactured a phantom "-18 LU under target" shortfall).
 
 ## Chain order
 
@@ -99,7 +122,10 @@ report the gap instead of looping again.
    "format": "wav", "output_path": Q})` -> `{"ok": true, "output_path": Q,
    "bytes": ..., "format": "wav"}`.
 5. **Measure.** `fl_audio(action="loudness_report", args={"path": Q,
-   "target_lufs": T})` -> metrics above.
+   "target_lufs": T})` -> metrics above. The render is the whole
+   programme, so expect `measurement_scope: "programme"` — if it reads
+   `partial_window`, the render is truncated and no loudness decision may
+   use it.
 6. **Decide.** `offset = T - integrated_lufs`. Done when
    `abs(offset) <= 0.5` and `true_peak_dbtp <= ceiling`. Otherwise apply ONE
    trim per iteration:
@@ -129,6 +155,43 @@ report the gap instead of looping again.
    output path (existing destinations are never overwritten), measure.
 8. **Record** the accepted iteration's numbers in project notes
    (`fl_project` action `memory_update`).
+
+## Live path (FL must stay open)
+
+When the render loop is impossible (operator needs FL open, or the project
+cannot be closed), master through the calibrated live path. Numbers from
+this path are live measurements: report the `calibration` block with every
+claim, and treat only `capture_trusted: true` results as certification
+candidates. The delta-based gain loop is exact regardless of capture
+offsets (a limiter input-gain raise of +X dB raises integrated loudness by
+approximately +X LU), so reach the target by deltas and verify absolutely
+only with trusted/corrected numbers.
+
+1. **Gate + checkpoint.** Mixing checks pass; `checkpoint_save` the Master.
+2. **Pick the loud section.** Identify the loudest sustained section (the
+   drop, not the intro). Measure that section — never the opening bars.
+3. **Baseline.** `fl_mixer` action `listen` (`args={"start_bar": S,
+   "end_bar": E, "seconds": 30, "target_lufs": T}`) — 30 s so the report
+   is programme-scope. Read the report's `integrated_lufs` plus the calibration
+   block's `capture_offset_db` and `capture_trusted`.
+4. **Drive the limiter.** Raise Fruity Limiter's input gain ("Gain" param,
+   `fl_plugins` `find_param` + `set_param_value`) by the loudness delta in
+   1-2 dB steps. Keep the ceiling at the delivery row's dBTP value.
+5. **Verify peaks natively.** After each step, `fl_mixer` action
+   `peak_watch` (`args={"seconds": 8}`): Master held peak must sit just
+   under the ceiling with gain reduction happening (transparent limiter =
+   loudness did not move). A `suspect: true` or impossible reading means
+   the meter state is wrong — check limiter bypass/input gain before
+   trusting anything.
+6. **Re-measure.** Repeat listen + peak_watch; stop when
+   `integrated_lufs` (or `corrected_integrated_lufs` when untrusted) hits
+   the target within +/-0.5 LU and true peak stays at/under the ceiling,
+   or after 3 iterations — report the gap.
+7. **Save** with the receipted save flow; record the iteration log.
+
+Report format for live numbers: always include `calibration` (offset,
+trusted flag), the measurement scope, and which number (raw vs corrected)
+any claim uses. Uncertified numbers are labeled advisory.
 
 ## Defaults
 
@@ -173,7 +236,17 @@ If the user overrides any of these, follow the user.
   `loudness_report`; keep chain GR at 1-2 dB.
 - **Certifying from live meters.** `peak_watch` numbers are not absolute
   level transfer. Catch: acceptance table only accepts `loudness_report`
-  on the rendered file.
+  on the rendered file (or a `capture_trusted` calibrated listen when FL
+  must stay open, reported with its calibration block).
+- **Measuring the intro.** Integrated loudness from an 8-second opening
+  window reads far below the track and once manufactured a phantom
+  "-18 LU under target" shortfall (live 2026-12-28). Catch:
+  `measurement_scope: "partial_window"` in the report — always measure the
+  loudest sustained section, 30 s or longer.
+- **Trusting an uncalibrated capture.** Live capture backends are not all
+  level-faithful (process loopback sat ~9.5 dB below FL's own meter,
+  measured live). Catch: a `capture_offset_db` beyond +/-1 dB ->
+  use `corrected_*` as advisory, never certify from raw capture numbers.
 - **Re-rendering into the same filename.** `render` refuses to overwrite;
   new output path per iteration, or the loop stalls.
 

@@ -162,12 +162,23 @@ def report(path, target_lufs=-14.0):
         raise ValueError("target_lufs must be finite")
     data = measure(path)
     flags = []
+    # Integrated loudness (BS.1770) is defined over the whole programme. A short
+    # capture measures only its own section: a quiet intro legitimately reads
+    # 10-20 LU below the full-track value (seen live 2026-12-28: 8 s of intro
+    # read ~-27 LUFS and manufactured a phantom "-18 LU under target" shortfall).
+    # Below 30 s we suppress the target-gap flag and warn about the window.
+    partial = (data.get("seconds") or 0.0) < 30.0
     if data["true_peak_dbtp"] is not None and data["true_peak_dbtp"] > -1:
         flags.append("True peak exceeds -1 dBTP. Lower the limiter ceiling or output gain.")
-    if data["integrated_lufs"] is not None:
+    if data["integrated_lufs"] is not None and not partial:
         offset = target_lufs - data["integrated_lufs"]
         if abs(offset) >= 1:
             flags.append(f"Target loudness calls for {offset:+.1f} dB of gain. Check peak headroom first.")
+    if partial:
+        flags.append(
+            f"This measurement covers only {data.get('seconds', 0):.0f} s of one section; "
+            "integrated loudness is a whole-programme metric. Measure the loudest sustained "
+            "section (30 s+) or a full render before comparing against a loudness target.")
     for key, area in (("correlation", "stereo mix"), ("low_end_correlation", "bass below 200 Hz")):
         if data[key] is not None and data[key] < 0:
             flags.append(f"Check polarity and mono compatibility in the {area}.")
@@ -176,7 +187,8 @@ def report(path, target_lufs=-14.0):
     for name, band in data["bands"].items():
         if band["relative_db"] is not None and band["relative_db"] > -2:
             flags.append(f"{name} contains most of the energy. Compare that band with a reference.")
-    return {**data, "target_lufs": target_lufs, "flags": flags}
+    return {**data, "measurement_scope": "partial_window" if partial else "programme",
+            "target_lufs": target_lufs, "flags": flags}
 
 
 def compare(mix_path, reference_path):

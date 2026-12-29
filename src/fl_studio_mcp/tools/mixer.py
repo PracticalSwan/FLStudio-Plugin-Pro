@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import math
+import threading
 import re
 import shutil
 import tempfile
@@ -27,15 +28,17 @@ except ImportError:  # Python 3.10
 
 PEAK_SAMPLE_INTERVAL = 0.05
 METER_SETTLE = 0.3  # after a start, the meters still hold the last level heard
+CAPTURE_JOIN_TIMEOUT = 30.0  # wait for a hung capture thread before failing the audition
 
 
-def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int, str], int, bool, bool]:
+def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int, str], int, bool, bool, dict[int, bool]]:
     """Sample mixer.peaks for `seconds`, holding each track's loudest linear peak.
 
     Returns `interrupted` when playback stopped externally during the window
     (operator interaction, device close): the held peaks then cover only the
     played portion, and the caller must report that instead of presenting a
-    full-phrase measurement."""
+    full-phrase measurement. The final dict latches the device's `suspect`
+    flag (an over-unity reading the re-read guard could not clear) per track."""
     seconds = min(120.0, max(1.0, float(seconds)))
     client = get_client()
     started = False
@@ -45,6 +48,7 @@ def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int
     expect_playing = started or bool(client.call("transport.status").get("is_playing"))
     held: dict[int, float] = {}
     names: dict[int, str] = {}
+    suspect: dict[int, bool] = {}
     samples = 0
     interrupted = False
     begin = time.monotonic()
@@ -59,6 +63,8 @@ def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int
                     level = max(float(t.get("left") or 0), float(t.get("right") or 0))
                     held[t["track"]] = max(held.get(t["track"], 0.0), level)
                     names[t["track"]] = t.get("name")
+                    if t.get("suspect"):
+                        suspect[t["track"]] = True
             if expect_playing and now - last_status >= 1.0:
                 last_status = now
                 if not client.call("transport.status").get("is_playing"):
@@ -68,7 +74,7 @@ def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int
     finally:
         if started:
             client.call("transport.stop")
-    return held, names, samples, started, interrupted
+    return held, names, samples, started, interrupted, suspect
 
 
 @contextmanager
@@ -872,7 +878,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             Field(description="If False (default), omit unnamed default-named inserts with default settings; set True to return every Mixer track."),
         ] = False,
     ) -> dict[str, Any]:
-        """List FL Studio Mixer tracks with track indices (0 = Master), names, fader levels, and routing state.
+        """List FL Studio Mixer tracks with track indices (0 = Master), names, and fader levels.
 
         Use this or `project_snapshot` to resolve Mixer track names to numeric indices.
         Defaults to active/named tracks so responses stay compact; pass `include_empty=True`
@@ -1359,18 +1365,28 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             Field(description="When `track` is omitted, set True to include silent (-inf dB) tracks; False (default) returns only tracks with signal."),
         ] = False,
     ) -> dict[str, Any]:
-        """Take an instant snapshot of FL Studio Mixer peak meters (`left`/`right` linear, `peak_db` in dBFS, and `clipping`).
+        """Take an instant snapshot of FL Studio Mixer peak meters (`left`/`right` linear, `peak_db` in dBFS, `over_0dbfs`, and Master-only `clipping`).
 
         Use for a single instantaneous meter reading while FL is playing; prefer
         `mixer_peak_watch` to hold true max peaks over several seconds of playback, or
         `mixer_diagnose` for a full actionable mix health report. Linear `1.0` = `0 dBFS`
-        (above `1.0` clips). Read-only.
+        (above `1.0` clips). The device re-reads any over-unity sample after 30 ms; a
+        value that still reads above 1.0 arrives flagged `suspect` (a real over-unity
+        meter state, e.g. a bypassed limiter or a pre-FX tap - verify the chain before
+        trusting it as clipping proof). Read-only.
         """
         result = get_client().call("mixer.peaks", track=track, include_silent=include_silent)
         for t in result.get("tracks", []):
             level = max(float(t.get("left") or 0), float(t.get("right") or 0))
             t["peak_db"] = round(20 * math.log10(level), 1) if level > 0 else None
-            t["clipping"] = level > 1.0
+            t["over_0dbfs"] = level >= mix_doctor.CLIP
+            # FL's manual: "it is practically IMPOSSIBLE to clip insert Mixer
+            # Tracks... Only the Master track (or a track routed directly to an
+            # ASIO output) can clip." Over-unity insert peaks are normal pre-sum
+            # float level, so reserve `clipping` for the Master track and pass
+            # the device's `suspect` marker (over-unity confirmed by re-read)
+            # through unchanged.
+            t["clipping"] = bool(t["over_0dbfs"] and t.get("track") == 0)
         return result
 
     @tools.write("Set Mixer Track Volume in dB", idempotent=True)
@@ -1429,13 +1445,29 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         starts/stops playback and restores original playhead, loop mode, and Playlist selection.
         """
         with _section(start_bar, end_bar) as (section, was_playing):
-            held, names, samples, started, interrupted = _watch_peaks(seconds, play or was_playing)
-        tracks = [{"track": t, "name": names.get(t), "peak": round(v, 4),
-                   "peak_db": mix_doctor.to_db(v), "clipping": v >= mix_doctor.CLIP}
-                  for t, v in sorted(held.items(), key=lambda kv: -kv[1])]
+            held, names, samples, started, interrupted, suspect = _watch_peaks(seconds, play or was_playing)
+        tracks = []
+        for t, v in sorted(held.items(), key=lambda kv: -kv[1]):
+            over = v >= mix_doctor.CLIP
+            entry = {"track": t, "name": names.get(t), "peak": round(v, 4),
+                     "peak_db": mix_doctor.to_db(v), "over_0dbfs": over,
+                     # inserts cannot clip in FL (float pre-sum, per FL's manual);
+                     # only the Master track (or an ASIO-routed track) can.
+                     "clipping": bool(over and t == 0)}
+            if suspect.get(t):
+                # suspect = the device's re-read guard confirmed over-unity twice,
+                # 30 ms apart: a real over-unity meter state (pre-FX tap or a
+                # bypassed/mis-set limiter), not a transient artifact - those are
+                # repaired device-side and never surface here.
+                entry["suspect"] = True
+            tracks.append(entry)
         result: dict[str, Any] = {"seconds": seconds, "section": section, "samples": samples,
                                   "started_playback": started, "transport_interrupted": interrupted,
                                   "tracks": tracks}
+        if any(tr.get("suspect") for tr in tracks):
+            result["meter_note"] = ("at least one track read above 0 dBFS twice, 30 ms apart (the "
+                                    "device re-read guard) - verify limiter bypass/input-gain state "
+                                    "before trusting this as a mix-level reading")
         if interrupted:
             result["hint"] = ("playback stopped externally during the measurement window "
                               "(operator interaction or device close): peaks cover only the "
@@ -1460,8 +1492,8 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
     ) -> dict[str, Any]:
         """Analyze the mix for level, routing, EQ, effects-order and stem-group issues.
 
-        Best starting point for mixing assistance: checks Master clipping/headroom, hot
-        inserts, unrouted tracks, stray solos, bypassed/off FX slots, muted active inserts,
+        Best starting point for mixing assistance: checks Master clipping/headroom, over-0 dBFS
+        inserts (cannot clip - low-severity note), unrouted tracks, stray solos, bypassed/off FX slots, muted active inserts,
         channels routed straight to Master, overlapping EQ boosts, missing low cuts,
         FX order, and ungrouped drums or vocals. Returns `evidence`, `fix`, `tool`, and
         `args` for each issue. Pair with `mix_checkpoint_save` before applying fixes, or
@@ -1472,7 +1504,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         interrupted = False
         if listen_seconds > 0 or start_bar is not None or end_bar is not None:
             with _section(start_bar, end_bar) as (section, _):
-                held, _names, _samples, _started, interrupted = _watch_peaks(listen_seconds or 8.0, True)
+                held, _names, _samples, _started, interrupted, _suspect = _watch_peaks(listen_seconds or 8.0, True)
         snapshot = get_client().call("mixer.snapshot")
         result = mix_doctor.diagnose(snapshot, held)
         if interrupted:
@@ -1744,7 +1776,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         """
         def measure():
             with _section(start_bar, end_bar):
-                held, _, _, _, _ = _watch_peaks(listen_seconds, True)
+                held, _, _, _, _, _ = _watch_peaks(listen_seconds, True)
             return held
 
         tracks = get_client().call("mixer.snapshot")["tracks"]
@@ -1834,7 +1866,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                         raise ValueError("Stop recording before measuring peaks")
                     if not status.get("is_playing"):
                         cleanup.callback(client.call, "transport.setPosition", unit="ticks", position=status["position_ticks"])
-                held, _names, samples, _started, watch_interrupted = _watch_peaks(measure_seconds or 8.0, True)
+                held, _names, samples, _started, watch_interrupted, _suspect = _watch_peaks(measure_seconds or 8.0, True)
             peak = held.get(track, 0)
             measured = mix_doctor.to_db(peak) if math.isfinite(peak) else None
             response.update({"section": section, "samples": samples, "measured_peak_db": measured,
@@ -1919,7 +1951,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
     def mixer_listen(
         seconds: Annotated[
             float,
-            Field(description="Duration in seconds to audition and capture live output audio (0.5 to 60.0, default 4.0). Use >= 3.0 s for LRA and short-term LUFS."),
+            Field(description="Duration in seconds to audition and capture live output audio (0.5 to 60.0, default 4.0). Use >= 3.0 s for LRA/short-term loudness and >= 30 s of the loudest section for programme-scope integrated LUFS (shorter captures report as partial_window)."),
         ] = 4.0,
         start_bar: Annotated[
             float | None,
@@ -1949,6 +1981,10 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             str | None,
             Field(description="Optional case-insensitive output/input device name substring (see `audio_list_loopback_devices`)."),
         ] = None,
+        calibrate: Annotated[
+            bool,
+            Field(description="Hold FL Studio's native Master peak meter during the capture and report the capture level offset against it (default True). Captures within ±1 dB of the native meter are `trusted`; others get `corrected_*` loudness fields and must not be certified."),
+        ] = True,
     ) -> dict[str, Any]:
         """Audition the live FL Studio mix without closing FL Studio and return full BS.1770 loudness, true peak, tonal balance, and stereo metrics.
 
@@ -1958,6 +1994,15 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         Studio, or a virtual loopback input like BlackHole), restores the transport, and analyzes
         the recording with optional `reference_path` comparison. Passing `output_path` writes/overwrites
         a `.wav` file on disk. Use `mixer_peak_watch` when you only need per-track linear peak meters.
+
+        With `calibrate` (default), the same window is also measured on FL Studio's native
+        Master peak meter and `calibration.capture_offset_db` reports captured-true-peak minus
+        native-master-peak. Capture paths are not all level-faithful (e.g. the Windows WASAPI
+        process-loopback backend can sit several dB below FL's output on FL Studio ASIO setups,
+        while endpoint loopback can carry device processing): offsets within ±1 dB leave the
+        capture `trusted`; larger linear offsets produce `corrected_integrated_lufs` /
+        `corrected_true_peak_dbtp` for mastering targets. Only a trusted capture certifies a
+        loudness number; measure the loud section (or full mix), never a quiet intro.
         """
         import importlib.util
         from ..live_audio import capture_live
@@ -1973,13 +2018,56 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         client = get_client()
         started = False
         stop_error = None
+        native_held: dict[int, float] = {}
+        native_samples = 0
         with _section(start_bar, end_bar) as (section, _was_playing):
             if not client.call("transport.status").get("is_playing"):
                 client.call("transport.start")
                 started = True
                 time.sleep(0.08)
             try:
-                cap = capture_live(seconds, output_path=output_path, backend=backend, device=device)
+                if calibrate:
+                    # The capture runs on its own thread (its COM apartment is
+                    # initialized inside capture_live) while the main thread polls
+                    # the native meter, so both cover the exact same audio window.
+                    cap_box: dict[str, Any] = {}
+
+                    def _capture() -> None:
+                        try:
+                            cap_box["cap"] = capture_live(seconds, output_path=output_path,
+                                                          backend=backend, device=device)
+                        except Exception as exc:  # re-raised on the main thread below
+                            cap_box["error"] = exc
+
+                    poller = threading.Thread(target=_capture, daemon=True)
+                    poller.start()
+                    begin = time.monotonic()
+                    # `or native_samples == 0` guarantees at least one meter
+                    # sample even when the capture finishes almost instantly;
+                    # a failed native-meter poll breaks out and the calibration
+                    # block reports capture_trusted: false (native meter
+                    # unreadable -> offset not computable).
+                    while ((poller.is_alive() or native_samples == 0)
+                           and time.monotonic() - begin < seconds + 2.0):
+                        try:
+                            if time.monotonic() - begin >= METER_SETTLE:
+                                for t in client.call("mixer.peaks", track=0).get("tracks", []):
+                                    level = max(float(t.get("left") or 0), float(t.get("right") or 0))
+                                    native_held[0] = max(native_held.get(0, 0.0), level)
+                                native_samples += 1
+                        except Exception:
+                            break
+                        time.sleep(PEAK_SAMPLE_INTERVAL)
+                    poller.join(timeout=CAPTURE_JOIN_TIMEOUT)
+                    if "error" in cap_box:
+                        raise cap_box["error"]
+                    cap = cap_box.get("cap")
+                    if cap is None:
+                        raise TimeoutError("live capture did not finish within 30 s of the "
+                                           "meter window; retry, or pass output_path to keep "
+                                           "a partially written capture")
+                else:
+                    cap = capture_live(seconds, output_path=output_path, backend=backend, device=device)
             finally:
                 if started:
                     try:
@@ -1995,6 +2083,43 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             from ..loudness import compare, report
             out["loudness"] = report(str(wav), target_lufs)
             session_console.record_meters(out["loudness"])  # feeds the Session Console gauges
+            if calibrate:
+                # Always emit the calibration block when calibrating: an absent
+                # block would let untrusted loudness numbers pass without a
+                # trust marker.
+                calibration: dict[str, Any] = {"native_master_samples": native_samples}
+                if native_held.get(0):
+                    calibration["native_master_peak_db"] = round(20 * math.log10(native_held[0]), 2)
+                tp = out["loudness"].get("true_peak_dbtp")
+                if tp is not None and native_held.get(0):
+                    offset = round(tp - calibration["native_master_peak_db"], 2)
+                    calibration["capture_offset_db"] = offset
+                    calibration["capture_trusted"] = abs(offset) <= 1.0
+                    if not calibration["capture_trusted"]:
+                        lufs = out["loudness"].get("integrated_lufs")
+                        if lufs is not None:
+                            calibration["corrected_integrated_lufs"] = round(lufs - offset, 2)
+                        calibration["corrected_true_peak_dbtp"] = round(tp - offset, 2)
+                        calibration["note"] = ("capture path applies a linear gain offset vs FL's "
+                                               "native Master meter; corrected_* fields assume the "
+                                               "offset is pure gain (no device compression) and must "
+                                               "not be used to certify a delivery")
+                        out["loudness"].setdefault("flags", []).append(
+                            f"Capture level differs from FL's native Master meter by {offset:+.1f} dB; "
+                            "see calibration.corrected_* (advisory only, not certification-grade).")
+                elif tp is not None:
+                    calibration["capture_trusted"] = False
+                    calibration["note"] = ("FL's native Master meter produced no readable samples "
+                                           "(silent meter or a metering error) while the capture "
+                                           "held audio; the offset cannot be computed, so this "
+                                           "capture must not be used for loudness decisions")
+                    out["loudness"].setdefault("flags", []).append(
+                        "Native Master meter silent during a non-silent capture; loudness numbers "
+                        "are uncalibrated.")
+                else:
+                    calibration["capture_trusted"] = False
+                    calibration["note"] = "captured audio was silent or had no measurable true peak"
+                out["calibration"] = calibration
             if reference_path is not None:
                 out["reference_comparison"] = compare(str(wav), reference_path)
         finally:
@@ -2168,7 +2293,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         source_peak_db: float | None = None
         if measure_seconds > 0 or start_bar is not None or end_bar is not None:
             with _section(start_bar, end_bar):
-                held, _, _, _, _ = _watch_peaks(measure_seconds or 4.0, True)
+                held, _, _, _, _, _ = _watch_peaks(measure_seconds or 4.0, True)
             peak = held.get(source_track, 0.0)
             source_peak_db = mix_doctor.to_db(peak) if peak > 0 else None
         plan = mix_macros.plan_sidechain(
@@ -2279,8 +2404,9 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         """Run `mixer_diagnose` and preview or apply its safe, actionable fixes in one checkpointed batch.
 
         Always review the `dry_run=True` preview first. By default fixes only `'high'` and
-        `'medium'` findings (clipping faders, dead-end inserts, left-on solos, disabled FX racks,
-        overlapping EQ boosts) and leaves structural `mixer_organize` proposals untouched unless
+        `'medium'` findings (Master clipping faders, dead-end inserts, left-on solos, disabled
+        FX racks, overlapping EQ boosts; over-0 dBFS inserts are a low-severity note, not
+        auto-fixed) and leaves structural `mixer_organize` proposals untouched unless
         `allow_organize=True`. Applying saves a mix checkpoint and native FL undo marker first.
         """
         diagnosis = mixer_diagnose(listen_seconds=listen_seconds, start_bar=start_bar, end_bar=end_bar)

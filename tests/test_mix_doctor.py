@@ -41,8 +41,13 @@ def test_clipping_master_points_at_the_loudest_source():
     assert first["severity"] == "high" and first["problem"] == "Master clips"
     assert first["tool"] == "mixer_set_volume_db" and first["args"]["track"] == 1
     assert first["args"]["db"] < -2.0
-    assert "Insert 1 (Kick) runs hot" in _problems(result)
-    assert result["summary"]["high"] == 2
+    # FL inserts cannot clip: the over-unity insert note is low severity now.
+    assert "Insert 1 (Kick) peaks over 0 dBFS" in _problems(result)
+    assert result["summary"]["high"] == 1
+    levels = {lv["track"]: lv for lv in result["levels"]}
+    assert levels[0]["over_0dbfs"] is True and levels[0]["clipping"] is True
+    assert levels[1]["over_0dbfs"] is True and levels[1]["clipping"] is False
+    assert levels[2]["over_0dbfs"] is False and levels[2]["clipping"] is False
 
 
 def test_little_headroom_is_medium():
@@ -234,7 +239,7 @@ def test_watch_peaks_holds_the_max_and_stops_what_it_started(monkeypatch):
     clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    held, names, samples, started, interrupted = mixer_tools._watch_peaks(1.0, True)
+    held, names, samples, started, interrupted, suspect = mixer_tools._watch_peaks(1.0, True)
     assert started is True and samples > 0
     assert interrupted is True  # the fake never reports playing after the start
     assert client.calls[:2] == ["transport.status", "transport.start"]
@@ -250,10 +255,99 @@ def test_watch_peaks_leaves_running_playback_alone(monkeypatch):
     clock = iter([0.0] + [0.5 * i for i in range(1, 100)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    _held, _names, _samples, started, interrupted = mixer_tools._watch_peaks(1.0, True)
+    _held, _names, _samples, started, interrupted, _suspect = mixer_tools._watch_peaks(1.0, True)
     assert interrupted is False
     assert started is False
     assert "transport.start" not in client.calls and "transport.stop" not in client.calls
+
+
+class SuspectPeakClient:
+    """Serves a device `suspect` over-unity flag for the Master track."""
+
+    def __init__(self):
+        self.calls = []
+        self.n = 0
+
+    def call(self, action, **params):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False}
+        if action == "transport.start":
+            return {"ok": True}
+        if action == "transport.stop":
+            return {"ok": True}
+        if action == "mixer.peaks":
+            self.n += 1
+            return {"tracks": [{"track": 0, "name": "Master", "left": 1.4, "right": 0.05,
+                                "suspect": True},
+                               {"track": 2, "name": "Bass", "left": 0.2, "right": 0.3}]}
+        return {}
+
+
+def test_watch_peaks_latches_device_suspect_flag(monkeypatch):
+    client = SuspectPeakClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    _held, _names, _samples, _started, _interrupted, suspect = mixer_tools._watch_peaks(1.0, True)
+    assert suspect == {0: True}  # latched from the device flag, absent for Bass
+
+
+def test_peak_watch_reports_suspect_meter_state(monkeypatch):
+    client = SuspectPeakClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    result = _tool("mixer_peak_watch")(seconds=1.0)
+    master = next(t for t in result["tracks"] if t["track"] == 0)
+    assert master["suspect"] is True and master["clipping"] is True
+    bass = next(t for t in result["tracks"] if t["track"] == 2)
+    assert "suspect" not in bass
+    assert "meter_note" in result
+
+
+class HotInsertClient:
+    """Serves Kick (track 1) holding above 0 dBFS - normal pre-sum level."""
+
+    def __init__(self):
+        self.calls = []
+        self.n = 0
+
+    def call(self, action, **params):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False}
+        if action in ("transport.start", "transport.stop"):
+            return {"ok": True}
+        if action == "mixer.peaks":
+            self.n += 1
+            return {"tracks": [{"track": 0, "name": "Master", "left": 0.6, "right": 0.6},
+                               {"track": 1, "name": "Kick", "left": 1.2, "right": 1.1}]}
+        return {}
+
+
+def test_peak_watch_inserts_never_report_clipping(monkeypatch):
+    # FL's manual: inserts cannot clip. An insert holding over 0 dBFS is
+    # over_0dbfs with clipping False; only the Master carries clipping.
+    client = HotInsertClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    result = _tool("mixer_peak_watch")(seconds=1.0)
+    kick = next(t for t in result["tracks"] if t["track"] == 1)
+    assert kick["over_0dbfs"] is True and kick["clipping"] is False
+    assert "suspect" not in kick  # device served no suspect flag
+    master = next(t for t in result["tracks"] if t["track"] == 0)
+    assert master["over_0dbfs"] is False and master["clipping"] is False
 
 
 class LoadClient:
@@ -401,7 +495,7 @@ def test_gain_stage_dry_run_then_apply_remeasures_master(monkeypatch):
             return {"track": p["track"], "expected_db": p["db"]}
         return {"volume_db": -6 if p["track"] == 0 else -12}
     samples = iter([{0: .5, 1: 1}, {0: .5, 1: 1}, {0: 1}, {0: .5}])
-    monkeypatch.setattr(mixer_tools, "_watch_peaks", lambda *_: (next(samples), {}, 2, True, False))
+    monkeypatch.setattr(mixer_tools, "_watch_peaks", lambda *_: (next(samples), {}, 2, True, False, {}))
     monkeypatch.setattr(mixer_tools, "get_client", lambda: SimpleNamespace(call=call))
     monkeypatch.setattr(mixer_tools.mix_session, "save", lambda *_, **__: events.append("save"))
     fn = _tool("mixer_gain_stage")
@@ -442,7 +536,7 @@ def test_watch_peaks_reports_external_stop(monkeypatch):
     clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    _held, _names, samples, started, interrupted = mixer_tools._watch_peaks(2.0, True)
+    _held, _names, samples, started, interrupted, _suspect = mixer_tools._watch_peaks(2.0, True)
     assert started is True and interrupted is True and samples > 0
     assert client.calls[-1] == "transport.stop"
     assert client.calls.count("transport.status") >= 2  # entry probe + periodic check
@@ -455,5 +549,45 @@ def test_watch_peaks_completes_when_playback_persists(monkeypatch):
     clock = iter([0.0] + [0.05 * i for i in range(1, 1000)])
     monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
-    _held, _names, samples, _started, interrupted = mixer_tools._watch_peaks(1.0, True)
+    _held, _names, samples, _started, interrupted, _suspect = mixer_tools._watch_peaks(1.0, True)
     assert interrupted is False and samples > 0
+
+
+class _InstantPeaksClient:
+    def __init__(self, tracks):
+        self._tracks = tracks
+
+    def call(self, action, **params):
+        if action == "mixer.peaks":
+            return {"tracks": [dict(t) for t in self._tracks]}
+        return {}
+
+
+def test_instant_peaks_insert_over_unity_is_over_0dbfs_never_clipping(monkeypatch):
+    client = _InstantPeaksClient([{"track": 1, "name": "Kick", "left": 1.2, "right": 1.1}])
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    result = _tool("mixer_peaks")(track=1)
+    entry = result["tracks"][0]
+    assert entry["over_0dbfs"] is True and entry["clipping"] is False
+    assert "suspect" not in entry
+    assert entry["peak_db"] is not None and entry["peak_db"] > 0
+
+
+def test_instant_peaks_master_clips_and_passes_suspect_through(monkeypatch):
+    client = _InstantPeaksClient([{"track": 0, "name": "Master", "left": 1.4,
+                                   "right": 1.2, "suspect": True}])
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    result = _tool("mixer_peaks")(track=0)
+    entry = result["tracks"][0]
+    assert entry["clipping"] is True and entry["suspect"] is True
+    assert entry["over_0dbfs"] is True
+
+
+def test_instant_peaks_exactly_unity_is_over_0dbfs_without_suspect(monkeypatch):
+    # pins the device `> 1.0` re-read trigger vs the consumer `>= CLIP` label
+    client = _InstantPeaksClient([{"track": 0, "name": "Master", "left": 1.0, "right": 1.0}])
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    result = _tool("mixer_peaks")(track=0)
+    entry = result["tracks"][0]
+    assert entry["over_0dbfs"] is True and entry["clipping"] is True
+    assert "suspect" not in entry

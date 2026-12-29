@@ -15,12 +15,16 @@ verified against `src/fl_studio_mcp/tools/`.
 
 ## Hard boundaries (verified 2026-12, see docs/LIMITATIONS.md)
 
-1. FL's live scripting API cannot place, delete, or list Playlist clips.
-   `fl_playlist` `place_pattern` and `delete_clip` sit in the UNSUPPORTED
-   set - hidden from the default compact surface, so calling them raises
-   unknown-action (only the `unsupported` preset exposes them, and they
-   return structured limitation notices). Never use them for arrangement
-   work.
+1. FL's live scripting API cannot place, delete, or list Playlist clips
+   (re-verified against the official 2026 scripting reference, API 46: the
+   playlist module's only "clip" surface is performance-mode
+   `triggerLiveClip`, which fires already laid-out live blocks).
+   `fl_playlist` `place_pattern`, `delete_clip`, `list_clips`, and
+   `delete_marker` sit in the UNSUPPORTED set - hidden from the default
+   compact surface, so calling them raises unknown-action (only the
+   `unsupported` preset exposes them, and they return structured limitation
+   notices). Never use them for arrangement work; read clips offline via
+   `inspect_flp`.
 2. The qualified path for clip work is offline: `fl_project(action="flp_build")`
    or `fl_project(action="flp_arrange")` - copy-on-write, round-trip verified -
    then reopen the generated `.flp` in FL Studio or render it with
@@ -35,7 +39,7 @@ verified against `src/fl_studio_mcp/tools/`.
 5. Markers accept bar positions, but positions are stored as 24-bit ticks.
    Huge bar counts overflow the tick math; the builder raises
    `marker position_ticks out of range`. Keep positions sane: a 3-5 minute
-   song at 96 PPQ 4/4 sits far below the cap (about 43,600 bars).
+   song at 96 PPQ 4/4 sits far below the cap (about 43,692 bars).
 6. Playlist tracks are multi-purpose lanes that hold Pattern, Audio, and
    Automation clips. They are NOT bound to mixer tracks. Name them by role,
    not by mixer destination.
@@ -51,9 +55,9 @@ Deterministic defaults (community defaults, tune freely):
 
 | parameter | default | range | why |
 |---|---|---|---|
-| pop template | intro 8 / verse 16 / pre 8 / chorus 16 / bridge 8 / outro 8 bars | 4-32 bars per section | radio form fits the length window |
-| EDM template | intro 8-16 / build 8-16 / drop 16-32 / break 8-16 / second drop 16-32 / outro 8-16 bars | as listed | DJ-set tension shape |
-| club template | intro 16-32 / main / outro 16-32 bars | 16-32 bars | gives DJs usable mix points |
+| pop template | intro 8 / verse 16 / pre 8 / chorus 16 / bridge 8 / outro 8 bars | 4-32 bars per section | radio form fits the length window (chorus 16 is the long edge - 8 is the common default) |
+| EDM template | intro 8-16 / build 8-16 / drop 16-32 / break 8-16 / second drop 16-32 / outro 8-16 bars | as listed | streaming-facing shape; breakdowns commonly 16-32 bars for club material |
+| club template | intro 16-32 / main / outro 16-32 bars | 16-32 bars | gives DJs usable mix points - pick this template when the deliverable is DJ-facing |
 | total length, pop | 2:30-3:45 | window | streaming convention |
 | total length, EDM | 3:00-4:30 | window | streaming convention |
 | energy scale | 0-10 | 0-10 | one shared axis for every section |
@@ -90,7 +94,11 @@ declared TODO for the human, never a silent assumption.
 
 All section work is one `fl_project(action="flp_build")` plan: placements +
 markers + track names. Prefer the `sections` shorthand - it expands to stacked
-clips plus a marker at each section start bar (1-based, exclusive end):
+clips plus a marker at each section start bar (1-based, exclusive end).
+TRAP: a plain-int section entry tiles at up to 4 bars per clip - a pattern
+whose notes span longer (an 8-bar developed melody) restarts from its first
+bar at every tile and bars 5-8 never play. Pin the clip length explicitly
+with the dict form `{"pattern": n, "track": n, "length_bars": full_span}`.
 
 - `sections[i] = {"name": str, "bars": float, "patterns": [int | dict]}`;
   each list entry stacks one lane higher (first entry = lane 1). A dict form
@@ -137,8 +145,9 @@ plan for future sessions: `fl_project(action="memory_update", args={"flp_path": 
   Remember: default arrangement only, no pattern-only forcing, no mixer stems
   via CLI (those are offline per-channel `flp_build` derivations).
 - Measure the bounce: `fl_audio(action="loudness_report", args={"path": ..., "target_lufs": -14.0})`
-  (BS.1770 gated LUFS; -14 is the streaming default, club/EDM masters often
-  target about -9, community default). A finite integrated LUFS also proves
+  (BS.1770 gated LUFS; -14 is the streaming default. Club/EDM masters
+  conventionally land -8 to -6 LUFS; treat -9 as a middle target when one
+  file must serve both contexts - community default). A finite integrated LUFS also proves
   the render is not silent - successful renders with name-only generator
   channels have rendered silence before. Timbre judgement is a human listen.
 
@@ -283,7 +292,7 @@ fl_project(action="inspect_flp", args={"path": "C:/Users/me/songs/pop_f_96.flp"}
 
 Assert: 7 markers named Intro/Verse 1/Pre/Chorus 1/Verse 2/Chorus 2/Outro
 (bar 33 marker = the declared drop); every clip `pattern` in 1..5; every
-`position_ticks % 384 == 0`; last clip end = 80 bars. Then render (FL
+`position_ticks % (ppq x beats_per_bar) == 0` (384 at the verified 96-PPQ 4/4 base); last clip end = 80 bars. Then render (FL
 closed) and measure:
 
 ```json

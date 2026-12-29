@@ -70,7 +70,7 @@ write them yourself with `fl_piano_roll` action `add_notes`.
 | Harmonic rhythm | 1 chord per bar (community default, tune freely) | 0.5-2 bars per chord | one chord per bar keeps function readable at loop length |
 | Borrowed chords | at most 2 per 8 bars (community default, tune freely) | 0-4 per 8 bars | mixture beyond this dissolves the declared key |
 | Chord register | within 2 octaves of the declared root | keep top note under C6 | low chords turn muddy, high chords fight the melody |
-| Pattern length | 16 steps per bar in 4/4 | up to 512 steps (32 bars in 4/4) on FL 2026+ | FL clamps the loop length natively; longer arrangements need multiple patterns |
+| Pattern length | 16 steps per bar in 4/4 | up to 512 steps (32 bars in 4/4) on FL 2026+ | the tool rejects `steps` above 512 (FL itself would clamp silently); tile with `repeats` or use multiple patterns |
 
 If the user overrides any parameter here, follow the user.
 
@@ -88,7 +88,9 @@ If the user overrides any parameter here, follow the user.
    The receipt reports the resulting length in steps, beats, and bars.
 4. Emit the chords: `fl_compose` action `emit_chord_progression` with
    `channel` (0-based Channel Rack index), `progression`, `root`, `scale`,
-   `chord_length_bars` equal to the declared harmonic rhythm, `pattern`, and
+   `chord_length_bars` equal to the declared harmonic rhythm, `repeats`
+   (1..8 - tiles the template: chords x chord_length_bars x repeats bars
+   total, keep it equal to the declared pattern length), `pattern`, and
    `clear_first=true`.
 5. Pair a bass: `fl_compose` action `emit_bassline` with the same
    `progression`, `root` two octaves down, `scale`, and matching
@@ -100,15 +102,17 @@ If the user overrides any parameter here, follow the user.
    readbacks, so run the checks after the last mutation.
 
 Never prove a write with `fl_project` action `changed_flag`: `changedFlag`
-misses script-side edits, so only a content readback is evidence
-(docs/LIMITATIONS.md).
+misses script-side edits (docs/LIMITATIONS.md), so only a
+content readback is evidence.
 
 ## Modal mixture
 
 A borrowed chord is a chord whose pitch classes leave the declared key's
-diatonic set, for example the major V in a natural-minor progression (raised
-leading tone) or bVI and bVII in a major key. Declare every borrowed chord in
-the plan. The diatonic gate below treats undeclared out-of-key notes as
+diatonic set - bVI and bVII (and bIII, iv) in a major key borrowed from the
+parallel minor, or the major V in a minor key (raised leading tone: textbook
+sources treat that one as native to minor rather than true mixture, but it
+still leaves the natural-minor set, so declare it for the diatonic gate).
+Declare every borrowed chord in the plan. The diatonic gate below treats undeclared out-of-key notes as
 failures, not as style.
 
 ## Acceptance checks
@@ -196,9 +200,8 @@ Call sequence, with expected readback shapes:
    `{channel: 1, pattern: 3}`; expect one `chords` entry per bar with roots
    D, G, C in that order (Dm7, G7, Cmaj7). The analyzer's `key` is advisory:
    a bare ii-V-I commonly reads as G major because the pitch collection fits
-   both keys — the declared key C is ground truth,
-   one `chords` entry per bar with roots D, G, C in that order, and
-   `pitch_range` min 60 max 77.
+   both keys — the declared key C is ground truth, and
+   `pitch_range` reads min 60 / max 77.
 9. Accept: every pitch class sits in C major, the V7 to I motion is an
    authentic cadence on the tonic.
 
@@ -210,7 +213,7 @@ Facts verified live; details in docs/LIMITATIONS.md.
   (score mutation protocol 2). Check `fl_piano_roll` action `status` first.
 - `changedFlag` misses script-side edits. Prove writes by content readback.
 - `patterns.create` allocates the next empty slot; reuse its returned index.
-- Pattern loop lengths run 1..512 steps on FL 2026+ — FL clamps longer values silently (32 bars in 4/4), so arrange longer songs across multiple patterns; older builds return
+- Pattern loop lengths run 1..512 steps on FL 2026+ (32 bars in 4/4) — a longer `set_length` request is rejected with the cap message (FL natively clamps above 512 silently, live-verified 2026-12-28, so the bridge refuses pre-dispatch); tile with `repeats` (1..8) or arrange across multiple patterns; older builds return
   `ok: false` from `set_length`.
 - `fl_patterns` action `clear` opens a modal Confirm dialog in FL and blocks
   until a human answers it. Prefer `fl_piano_roll` action `clear` on one

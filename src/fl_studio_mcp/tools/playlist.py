@@ -178,7 +178,10 @@ def register(tools: ToolRegistrar) -> None:
         """Request placing a pattern clip on the Playlist (unsupported by FL's public live API).
 
         Hidden from default toolsets (`unsupported` preset only); returns a structured
-        limitation notice because FL Studio's controller scripting API does not expose clip placement.
+        limitation notice because FL Studio's controller scripting API does not expose clip
+        placement (verified against the official 2026 scripting reference). The qualified
+        alternative is the offline `project_flp_arrange` (copy-on-write, no pattern-loop
+        cap): place the clip into a saved `.flp`, then reopen that file.
         """
         return get_client().call("playlist.placePattern",
                                  track=track, pattern=pattern,

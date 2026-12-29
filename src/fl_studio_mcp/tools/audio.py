@@ -152,14 +152,18 @@ def register(tools: ToolRegistrar) -> None:
         ],
         target_lufs: Annotated[
             float,
-            Field(description="Target integrated loudness in LUFS used to flag too-quiet or over-compressed mixes (default -14.0 LUFS for streaming; e.g. -9.0 for club/EDM)."),
+            Field(description="Target integrated loudness in LUFS used to flag too-quiet or over-compressed mixes. Streaming normalizes around -14 LUFS (Spotify/YouTube) or -16 (Apple); club/EDM masters conventionally land -8 to -6. Default -14.0."),
         ] = -14.0,
     ) -> dict[str, Any]:
         """Measure ITU-R BS.1770 gated LUFS, LRA, true peak (dBTP), crest factor, 6-band tonal balance, and stereo correlation of an audio file.
 
-        Pair with `project_render` to audit offline bounces, or use `audio_compare_reference`
-        to compare your mix directly against a commercial reference track; use `mixer_diagnose`
-        for live peak metering inside FL Studio. Runs locally (no FL needed); requires the
+        Integrated loudness is a whole-programme metric: files shorter than 30 s are
+        reported as `measurement_scope=partial_window` and the target-gap flag is
+        suppressed (a quiet intro legitimately measures 10-20 LU below the track).
+        Pair with `project_render` to audit offline bounces, or use `mixer_listen`
+        (calibrated live capture) when FL Studio must stay open; `audio_compare_reference`
+        compares your mix against a commercial reference; `mixer_diagnose` covers live
+        peak metering inside FL Studio. Runs locally (no FL needed); requires the
         `[audio]` extra (`numpy`, `scipy`, `soundfile`) and returns `ok=False` if missing.
         """
         err = _check_loudness_deps()
@@ -252,6 +256,15 @@ def register(tools: ToolRegistrar) -> None:
         `project_render` for offline bit-exact bounces while FL Studio is closed. Exclusive
         third-party ASIO drivers bypass Windows WASAPI loopback—use FL Studio ASIO or select a
         virtual/hardware loopback device via `backend='input'`.
+
+        Capture paths are not all level-faithful. `wasapi_process` taps FL's session stream
+        after per-app Windows volume but before the endpoint stage; `wasapi` taps the desktop
+        mix after endpoint volume and any device processing (enhancements/APOs can add gain
+        and compress dynamics). Windows `wasapi*` capture results carry `endpoint_volume`/
+        `endpoint_mute` preflight metadata, and absolute loudness numbers should come from
+        `mixer_listen` (reports `calibration` against FL's native Master meter) rather than
+        this tool. Integrated loudness needs the loudest sustained section (30 s+) — a short
+        capture of a quiet intro reads far below the track and is reported as `partial_window`.
         """
         from pathlib import Path
         from ..live_audio import capture_live

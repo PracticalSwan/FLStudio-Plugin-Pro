@@ -2427,3 +2427,111 @@ def test_browser_bad_arguments_reject_without_blocking(monkeypatch):
         {"action": "ui.browserNavigate", "params": {"direction": "next"}})
     assert result["ok"] is False and result["status"] == "rejected"
     navigate.assert_not_called()
+
+
+# --- mixer.peaks torn-read guard --------------------------------------------------
+
+
+def _peaks_result(monkeypatch, reads):
+    """Serve getTrackPeaks(PEAK_L, PEAK_R) pairs from `reads`, sleep disabled."""
+    calls = Mock(side_effect=reads)
+    monkeypatch.setattr(bridge.mixer, "getTrackPeaks", calls)
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: None)
+    return bridge._execute("mixer.peaks", {"track": 0})
+
+
+def test_peaks_torn_over_unity_read_is_replaced_by_the_reread(monkeypatch):
+    # Live defect (b21): a torn float read returned master 4.2184 (+12.5 dB) once
+    # while every real read was <= -3 dB. The guard re-reads after 30 ms; the
+    # re-read value replaces the garbage and no suspect flag is raised.
+    result = _peaks_result(monkeypatch, [4.2184, 0.30, 0.52, 0.55])
+    entry = result["tracks"][0]
+    assert entry["left"] == 0.52 and entry["right"] == 0.55
+    assert "suspect" not in entry
+
+
+def test_peaks_persistent_over_unity_read_is_flagged_suspect(monkeypatch):
+    # A real over-unity meter state (pre-FX tap, bypassed limiter) holds above
+    # 1.0 across the 30 ms re-read and must surface flagged, not silently.
+    result = _peaks_result(monkeypatch, [1.5, 0.30, 1.40, 1.60])
+    entry = result["tracks"][0]
+    assert entry["left"] == 1.40 and entry["right"] == 1.60
+    assert entry["suspect"] is True
+
+
+def test_snapshot_torn_over_unity_read_is_replaced(monkeypatch):
+    # The snapshot path duplicates the peaks guard: a transient over-unity
+    # read is replaced by the 30 ms re-read (sleep disabled), no suspect key.
+    reads = iter([4.2184, 0.30, 0.52, 0.55])
+    monkeypatch.setattr(bridge.mixer, "getTrackPeaks",
+                        lambda tr, mode: next(reads) if tr == 0 else 0.0)
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: None)
+    result = bridge._execute("mixer.snapshot", {})
+    master = next(t for t in result["tracks"] if t["index"] == 0)
+    assert master["peak"] == 0.55
+    assert "peak_suspect" not in master
+
+
+def test_snapshot_persistent_over_unity_read_is_flagged(monkeypatch):
+    reads = iter([1.5, 0.30, 1.40, 1.60])
+    monkeypatch.setattr(bridge.mixer, "getTrackPeaks",
+                        lambda tr, mode: next(reads) if tr == 0 else 0.0)
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: None)
+    result = bridge._execute("mixer.snapshot", {})
+    master = next(t for t in result["tracks"] if t["index"] == 0)
+    assert master["peak"] == 1.60 and master["peak_suspect"] is True
+
+
+def test_peaks_multitrack_hot_reads_settle_once_per_call(monkeypatch):
+    # The all-tracks path is what every real watch hits: two hot tracks must
+    # cost ONE settle sleep total, the cooled hot track loses its value
+    # without a suspect flag, the persistent one keeps suspect, and silent
+    # tracks stay filtered.
+    reads = {
+        (0, 0): [0.2, 0.2], (0, 1): [0.2, 0.2],
+        (1, 0): [1.4, 0.5], (1, 1): [0.3, 0.4],
+        (2, 0): [0.0, 0.0], (2, 1): [0.0, 0.0],
+        (3, 0): [1.5, 1.6], (3, 1): [1.2, 1.3],
+    }
+
+    def fake(tr, mode):
+        seq = reads[(tr, mode)]
+        return seq.pop(0)
+
+    monkeypatch.setattr(bridge.mixer, "getTrackPeaks", fake)
+    monkeypatch.setattr(bridge.mixer, "trackCount", lambda: 5)
+    sleeps = []
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: sleeps.append(1))
+    result = bridge._execute("mixer.peaks", {})
+    assert len(sleeps) == 1  # once per CALL, not per hot track
+    by_track = {t["track"]: t for t in result["tracks"]}
+    assert by_track[1]["left"] == 0.5 and "suspect" not in by_track[1]
+    assert by_track[3]["suspect"] is True
+    assert 2 not in by_track  # silent track filtered
+
+
+def test_peaks_clean_reads_take_no_settle_sleep(monkeypatch):
+    monkeypatch.setattr(bridge.mixer, "getTrackPeaks", lambda tr, mode: 0.5)
+    sleeps = []
+    monkeypatch.setattr(bridge.time, "sleep", lambda _s: sleeps.append(1))
+    bridge._execute("mixer.peaks", {"track": 0})
+    assert sleeps == []
+
+
+def test_playlist_place_pattern_is_a_non_blocking_limitation_notice(monkeypatch):
+    # The stub must stay a zero-action refusal naming the qualified
+    # alternative - never a dispatched receipt, never a native call.
+    touched = Mock()
+    monkeypatch.setattr(bridge.mixer, "setVolume", touched, raising=False)
+    monkeypatch.setattr(bridge.ui, "showPicker", touched, raising=False)
+    result = bridge._execute("playlist.placePattern", {"track": 1, "pattern": 1, "position_bars": 1})
+    assert result["ok"] is False and result.get("unchanged") is True
+    assert "project_flp_arrange" in result["error"]
+    touched.assert_not_called()
+
+
+def test_peaks_normal_reads_skip_the_reread(monkeypatch):
+    result = _peaks_result(monkeypatch, [0.62, 0.61])
+    entry = result["tracks"][0]
+    assert entry["left"] == 0.62 and entry["right"] == 0.61
+    assert "suspect" not in entry

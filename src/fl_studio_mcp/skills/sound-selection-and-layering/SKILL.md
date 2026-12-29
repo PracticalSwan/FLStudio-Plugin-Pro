@@ -13,6 +13,10 @@ Pick sounds from verified pools, prove they are what they claim to be, record
 how each one was bent to fit, and build them into the project offline. Every
 action name below is verified against `src/fl_studio_mcp/tools/`.
 
+Which stock plugin makes which instrument (guitar, keys, drums, bass...) and the
+add-any-sound decision tree (Patch Mine preset search -> sample search -> offline
+generator channel -> synth): see [references/instruments-and-plugins.md](references/instruments-and-plugins.md).
+
 ## Hard boundaries (verified 2026-12, see docs/LIMITATIONS.md)
 
 1. FL's live API cannot load instruments or set a sample path. The qualified
@@ -85,10 +89,15 @@ Workflow:
 2. Compute the transposition: `semitones = target_key - root_note`. If
    `abs(semitones) > 3`, pick another sample; do not bend past the limit.
 3. For loops, compute `delta = abs(loop_bpm - target_bpm) / target_bpm`. If
-   `delta > 0.04`, either pick another loop or stretch offline:
-   `fl_samples(action="stretch", args={"path": ..., "rate": loop_bpm/target_bpm, "output_path": ...})`.
-   Search with `bpm` + `bpm_tolerance` to pre-filter (half/double time
-   matches included).
+   `delta > 0.04`, either pick another loop or stretch offline. Rate is
+   SPEED: above 1 is faster/shorter, so `rate = target_bpm / loop_bpm` —
+   `fl_samples(action="stretch", args={"path": ..., "rate": target_bpm/loop_bpm, "output_path": ...})`
+   (a 100 BPM loop onto a 96 BPM track uses rate 0.96). Sanity-check the
+   receipt: the stretched `duration_sec` should scale by
+   `loop_bpm / target_bpm`. Repitching instead costs ~5.95% speed per
+   semitone with zero artifacts; small tempo deltas stretch cleanly, so
+   stretch is the default fit method. Search with `bpm` + `bpm_tolerance`
+   to pre-filter (half/double time matches included).
 4. Record every bend in the plan table: sample, `root_note` -> target key,
    semitones, stretch rate. A transposition that is not recorded did not
    happen - the readback is the evidence.
@@ -111,6 +120,19 @@ Workflow:
   `fl_audio(action="search_samples", args={"similar_to": "<main layer path>"})`.
 - Meld stacked one-shots offline before building: trim tails with
   `fl_samples(action="fade", args={"path": ..., "fade_out": 0.08, "output_path": ...})`.
+- Check layer coherence before stacking: two one-shots whose attack
+  transients start in opposite polarity (or a millisecond apart) cancel low
+  end instead of adding. Give each extra layer a tiny 1-5 ms `fade_in`
+  via `fl_samples(action="fade", ...)` (short fades blend transients), and
+  after the render use `loudness_report`'s `low_end_correlation` /
+  `correlation` as the mono-coherence proxy. An explicit polarity flip per
+  layer is a manual FL step (channel settings) - declare it in the plan
+  when used.
+- Give each layer one frequency slot - sub (below ~100-120 Hz), body
+  (~100-250 Hz), attack (2-5 kHz) - and let the measured fields, not ear
+  fatigue, decide which layer owns the sub. For sub roles, apply the
+  bass-and-groove-lock mono rule after reopen:
+  `fl_mixer(action="set_stereo_separation", args={"track": n, "separation": 1.0})`.
 
 ## 4. Provenance before anything loads
 

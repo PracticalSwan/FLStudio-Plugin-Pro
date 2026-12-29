@@ -189,10 +189,14 @@ def diagnose(snapshot: dict[str, Any], held: dict[int, float] | None = None) -> 
         peak = peaks.get(i, 0.0)
         sources = fed.get(i, [])
         if heard and peak >= CLIP:
+            # FL's manual: inserts cannot clip - over-0 dBFS peaks here are
+            # normal pre-sum float level, so this is a low-severity note, not
+            # a mix defect. Master headroom is judged separately on track 0.
             findings.append(_finding(
-                "high", f"{label} runs hot",
+                "low", f"{label} peaks over 0 dBFS",
                 f"It peaked at {to_db(peak):+.1f} dBFS.",
-                "Lower the fader or the gain of the plugins before it so it peaks below -6 dBFS.",
+                "Normal for FL inserts (they cannot clip). Judge headroom on the Master "
+                "track instead: leave 3-6 dB of Master peak headroom for mastering.",
                 i, "mixer_set_volume_db", {"track": i, "db": round((t.get("volume_db") or 0.0) - (to_db(peak) or 0) - 6, 1)}))
         if sources and t.get("sends") == [] and not t.get("is_muted"):
             findings.append(_finding(
@@ -254,8 +258,12 @@ def diagnose(snapshot: dict[str, Any], held: dict[int, float] | None = None) -> 
     findings.extend(_bus_findings(inserts, tracks))
 
     findings.sort(key=lambda f: SEVERITY_ORDER[f["severity"]])
+    # Same contract as the mixer tools: inserts cannot clip in FL (per FL's
+    # manual) - over-unity inserts report over_0dbfs; only Master (track 0)
+    # carries clipping.
     levels = [{"track": i, "name": tracks[i].get("name") if i in tracks else None,
-               "peak_db": to_db(p), "clipping": p >= CLIP}
+               "peak_db": to_db(p), "over_0dbfs": p >= CLIP,
+               "clipping": bool(p >= CLIP and i == 0)}
               for i, p in sorted(peaks.items(), key=lambda kv: -kv[1]) if p > 0]
     summary = {s: sum(1 for f in findings if f["severity"] == s) for s in SEVERITY_ORDER}
     return {"findings": findings, "summary": summary, "levels": levels,

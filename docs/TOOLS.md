@@ -128,7 +128,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | --- | --- | --- | --- |
 | `mixer_count` |  | read | Return total FL Studio Mixer track count (`count`, including Master at 0) and insert count (FL 2025.1+). |
 | `mixer_track_info` | track | read | Read gain (normalized and dB), pan, mute/solo/arm, stereo separation, and FX slots for one Mixer track. |
-| `mixer_all_tracks` | include_empty? | read | List FL Studio Mixer tracks with track indices (0 = Master), names, fader levels, and routing state. |
+| `mixer_all_tracks` | include_empty? | read | List FL Studio Mixer tracks with track indices (0 = Master), names, and fader levels. |
 | `mixer_set_volume` | track, volume | write | Set a Mixer track's fader using FL Studio's normalized 0.0..1.0 position (0.8 = 0 dB unity). |
 | `mixer_set_pan` | track, pan | write | Set a Mixer track's stereo pan knob from -1.0 (left) to +1.0 (right). |
 | `mixer_mute` | track, muted? | write | Mute, unmute, or toggle an FL Studio Mixer track by index (0 = Master). |
@@ -145,7 +145,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `mixer_set_slot` | track, slot, enabled?, mix? | write | Enable/bypass a single loaded Mixer FX slot (0-based) and/or set its wet/dry Mix knob (0.0..1.0). |
 | `mixer_set_slots_enabled` | track, enabled? | write | Switch a Mixer track's master FX bypass button on (`enabled=True`) or off (`enabled=False`). |
 | `mixer_load_effect` | track, plugin, preset? | write | Load an effect plugin or named `.fst` preset into the next free 0-based FX slot of a Mixer track. |
-| `mixer_peaks` | track?, include_silent? | read | Take an instant snapshot of FL Studio Mixer peak meters (`left`/`right` linear, `peak_db` in dBFS, and `clipping`). |
+| `mixer_peaks` | track?, include_silent? | read | Take an instant snapshot of FL Studio Mixer peak meters (`left`/`right` linear, `peak_db` in dBFS, `over_0dbfs`, and Master-only `clipping`). |
 | `mixer_set_volume_db` | track, db | write | Set a Mixer track fader to an exact level in decibels and verify the result via readback. |
 | `mixer_peak_watch` | seconds?, play?, start_bar?, end_bar? | write | Monitor FL Studio playback for 1–120 seconds and return the maximum held peak (dBFS) per Mixer track. |
 | `mixer_diagnose` | listen_seconds?, start_bar?, end_bar? | write | Analyze the mix for level, routing, EQ, effects-order and stem-group issues. |
@@ -163,7 +163,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `mixer_apply_intent` | track, intent, amount?, slot?, freq_hz?, auto_load?, measure_seconds?, start_bar?, end_bar?, dry_run? | write ⚠ | Preview or apply one calibrated musical treatment to a Mixer insert or Master. |
 | `mixer_list_chains` |  | read | List built-in FL Studio stock FX chain recipes (names, purposes, plugins, slot mix, and real-unit targets). |
 | `mixer_apply_chain` | track, chain, dry_run? | write ⚠ | Preview or apply a curated multi-plugin FL Studio stock FX chain onto a Mixer track with verified settings. |
-| `mixer_listen` | seconds?, start_bar?, end_bar?, target_lufs?, reference_path?, output_path?, backend?, device? | write ⚠ | Audition the live FL Studio mix without closing FL Studio and return full BS.1770 loudness, true peak, tonal balance, and stereo metrics. |
+| `mixer_listen` | seconds?, start_bar?, end_bar?, target_lufs?, reference_path?, output_path?, backend?, device?, calibrate? | write ⚠ | Audition the live FL Studio mix without closing FL Studio and return full BS.1770 loudness, true peak, tonal balance, and stereo metrics. |
 | `mixer_compare_masking` | track_a, track_b, seconds?, start_bar?, end_bar?, backend?, device? | write | Solo two Mixer tracks one after another, capture their live audio, and detect real per-band spectral masking clashes (20 Hz–16 kHz). |
 | `mixer_setup_sidechain` | source_track, target_track, style?, amount?, slot?, auto_load?, measure_seconds?, start_bar?, end_bar?, dry_run? | write ⚠ | Route a silent (0%) sidechain send from `source_track` to `target_track` and configure sidechain compression with a scoped rollback checkpoint. |
 | `mixer_setup_send` | source_tracks, return_track?, effect?, preset?, send_level?, name?, color?, dry_run? | write ⚠ | Create and wire a parallel FX send/return bus (e.g. shared 100%-wet reverb or synced delay) for one or more Mixer inserts in a single step. |

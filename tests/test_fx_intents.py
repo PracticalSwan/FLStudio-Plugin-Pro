@@ -122,7 +122,7 @@ def test_level_aware_threshold_is_based_on_held_track_peak(monkeypatch, peak, am
     client = Client("Vocal Compressor", ["Thresh", "Ratio", "Attack Time", "Release Time"])
     _setup(monkeypatch, client)
     watch = []
-    monkeypatch.setattr(mixer, "_watch_peaks", lambda *args: (watch.append(args) or {0: 1.0, 3: peak}, {}, 10, True, False))
+    monkeypatch.setattr(mixer, "_watch_peaks", lambda *args: (watch.append(args) or {0: 1.0, 3: peak}, {}, 10, True, False, {}))
     result = _tool("mixer_apply_intent")(3, "compress_vocal", measure_seconds=2, amount=amount)
     assert result["ok"] and result["measured_peak_db"] == mixer.mix_doctor.to_db(peak)
     assert result["threshold"]["target_db"] == expected
@@ -145,7 +145,7 @@ def test_section_defaults_to_eight_seconds_and_silence_prevents_editing(monkeypa
         yield {"start_bar": start, "end_bar": end}, False
 
     monkeypatch.setattr(mixer, "_section", section)
-    monkeypatch.setattr(mixer, "_watch_peaks", lambda *args: (events.append(args) or {0: .6}, {}, 10, True, False))
+    monkeypatch.setattr(mixer, "_watch_peaks", lambda *args: (events.append(args) or {0: .6}, {}, 10, True, False, {}))
     result = _tool("mixer_apply_intent")(3, "compress_gentle", start_bar=2, end_bar=3, dry_run=False)
     assert not result["ok"] and result["measured_peak_db"] is None and result["threshold"] is None
     assert result["error"] == "No signal measured on this track"
@@ -385,7 +385,7 @@ def test_interrupted_watch_refuses_to_apply_partial_evidence(monkeypatch):
     client = Client("Vocal Compressor", ["Thresh", "Ratio", "Attack Time", "Release Time"])
     _setup(monkeypatch, client)
     monkeypatch.setattr(mixer, "_watch_peaks",
-                        lambda *args: ({0: 0.2}, {}, 3, True, True))
+                        lambda *args: ({0: 0.2}, {}, 3, True, True, {}))
     result = _tool("mixer_apply_intent")(3, "compress_vocal", measure_seconds=2, dry_run=False)
     assert not result["ok"] and result["transport_interrupted"] is True
     assert "partial evidence" in result["error"]
