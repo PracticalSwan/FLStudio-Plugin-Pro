@@ -143,3 +143,4 @@ fLMCP_log.txt
 *.mcpb
 fLMCP_response.json
 /evidence/
+.playwright-mcp/

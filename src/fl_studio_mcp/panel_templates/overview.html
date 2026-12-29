@@ -21,9 +21,9 @@
   </aside>
   <div class="content">
     <div class="header">
-      <span class="status muted"><span class="dot"></span>Not detected</span>
-      <button class="btn ghost" type="button">Refresh</button>
-      <button class="btn ghost" type="button">Diagnostics</button>
+      <span class="status {{header_status_class}}"><span class="dot"></span>{{header_status}}</span>
+      <a class="btn ghost" href="overview.html">Refresh</a>
+      <a class="btn ghost" href="capabilities.html">Diagnostics</a>
     </div>
     <main class="main">
       <h1 class="page-title">Overview</h1>
@@ -58,7 +58,7 @@
             <label>Bridge version</label>
             <span class="mono">{{bridge_version}}</span>
           </div>
-          <p><span class="status ok"><span class="dot"></span>{{bridge_compat}}</span>
+          <p><span class="status {{bridge_compat_class}}"><span class="dot"></span>{{bridge_compat}}</span>
              <span class="helper">Compatibility: bridge protocol matches this panel.</span></p>
           <span class="state-note">{{sample_note}}</span>
         </section>
@@ -77,7 +77,6 @@
           <div class="field">
             <label>Recovery log</label>
             <span class="path" title="{{tunnel_recovery_note}}">{{tunnel_recovery_note}}</span>
-            <p class="helper">Full value: {{tunnel_recovery_note}}</p>
           </div>
           <span class="state-note">{{sample_note}}</span>
         </section>
@@ -115,11 +114,11 @@
         <section class="card">
           <h3 class="card-title">Quick actions</h3>
           <div class="actions">
-            <button class="btn primary" type="button">Connect</button>
-            <button class="btn ghost" type="button">Refresh</button>
-            <button class="btn ghost" type="button">Diagnostics</button>
+            <a class="btn primary" href="connections.html">Connect</a>
+            <a class="btn ghost" href="overview.html">Refresh</a>
+            <a class="btn ghost" href="capabilities.html">Diagnostics</a>
           </div>
-          <p class="helper">Start the tunnel from <span class="mono">Connections</span> → <span class="mono">Start</span> (the supervised <span class="mono">flmcp start</span> runtime); the buttons on this page are display-only.</p>
+          <p class="helper">Connect opens <span class="mono">Connections</span>, where <span class="mono">Start</span> launches the supervised <span class="mono">flmcp start</span> runtime; Refresh re-renders this page from live panel data, and Diagnostics opens the capability status page.</p>
           <p class="helper">Panel data refreshed {{refreshed_at}}.</p>
         </section>
       </div>

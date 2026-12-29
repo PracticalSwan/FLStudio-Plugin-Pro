@@ -21,9 +21,9 @@
   </aside>
   <div class="content">
     <div class="header">
-      <span class="status muted"><span class="dot"></span>Not detected</span>
-      <button class="btn ghost" type="button">Refresh</button>
-      <button class="btn ghost" type="button">Diagnostics</button>
+      <span class="status {{header_status_class}}"><span class="dot"></span>{{header_status}}</span>
+      <a class="btn ghost" href="settings.html">Refresh</a>
+      <a class="btn ghost" href="capabilities.html">Diagnostics</a>
     </div>
     <main class="main">
       <h1 class="page-title">Settings</h1>
@@ -38,15 +38,15 @@
       <div class="card">
         <h3 class="card-title">MIDI</h3>
         <table>
-          <thead><tr><th>Device</th><th>State</th><th>Notes</th></tr></thead>
+          <thead><tr><th scope="col">Device</th><th scope="col">State</th><th scope="col">Notes</th></tr></thead>
           <tbody>
             {{midi_rows}}
           </tbody>
         </table>
         <div class="field">
           <label>Wake port</label>
-          <div class="row"><span class="mono">fLMCP</span><span class="status ok"><span class="dot"></span>Configured</span></div>
-          <div class="helper">Editable via start configuration; a new port name applies after restart. Devices are detected output — edit them in FL Studio MIDI settings, not here.</div>
+          <div class="row"><span class="mono">{{wake_port_name}}</span><span class="status {{wake_port_class}}"><span class="dot"></span>{{wake_port_state}}</span></div>
+          <div class="helper">Detected MIDI output state — the same truth the MIDI table above reports. Edit the port via start configuration; devices are detected in FL Studio MIDI settings, not here.</div>
         </div>
       </div>
 
@@ -65,7 +65,10 @@
         <h3 class="card-title">Diagnostics</h3>
         <div class="field">
           <div class="row">
-            <button class="btn primary" type="button">Run doctor</button>
+            <form method="post" action="/action/doctor">
+              <input type="hidden" name="confirm" value="yes">
+              <button class="btn primary" type="submit">Run doctor</button>
+            </form>
             <span class="helper">Doctor is read-only: it checks, it never repairs.</span>
           </div>
         </div>
@@ -74,12 +77,13 @@
         </div>
         <div class="field">
           <label>Tunnel credential</label>
-          <div class="helper">Protected credential stored</div>
+          <div class="row"><span class="status {{credential_state_class}}"><span class="dot"></span>{{credential_state}}</span></div>
+          <div class="helper">Existence of the DPAPI-protected store only — the credential value is never displayed here. Enroll with <span class="mono">flmcp start</span>.</div>
         </div>
         <div class="field">
           <label>Outputs</label>
-          <div><a class="helper" href="activity.html">Open the full report in Activity</a></div>
           <div><a class="helper" href="overview.html">Health summary on Overview</a></div>
+          <div class="helper">The doctor's full output prints on the panel console; the archived report path is below.</div>
           <div class="path">{{doctor_report_path}}</div>
         </div>
       </div>
@@ -89,24 +93,24 @@
         <form method="post" action="/action/settings">
           <input type="hidden" name="confirm" value="yes">
           <div class="field">
-            <label>Remote profile — full | read | tempo (full = complete local surface over the tunnel)</label>
-            <input class="mono" type="text" name="profile" value="{{config_profile}}" maxlength="10">
+            <label for="cfg-profile">Remote profile — full | read | tempo (full = complete local surface over the tunnel)</label>
+            <input class="mono" type="text" id="cfg-profile" name="profile" value="{{config_profile}}" maxlength="10">
           </div>
           <div class="field">
-            <label>Official tunnel client executable (.exe path; blank = keep stored)</label>
-            <input class="mono" type="text" name="client" value="{{config_client}}" maxlength="400">
+            <label for="cfg-client">Official tunnel client executable (.exe path; blank = keep stored)</label>
+            <input class="mono" type="text" id="cfg-client" name="client" value="{{config_client}}" maxlength="400">
           </div>
           <div class="field">
-            <label>Tunnel ID (tunnel_ + 32 lowercase characters; blank = keep stored)</label>
-            <input class="mono" type="text" name="tunnel_id" value="{{config_tunnel_id}}" maxlength="64">
+            <label for="cfg-tunnel-id">Tunnel ID (tunnel_ + 32 lowercase characters; blank = keep stored)</label>
+            <input class="mono" type="text" id="cfg-tunnel-id" name="tunnel_id" value="{{config_tunnel_id}}" maxlength="64">
           </div>
           <div class="field">
-            <label>Approved tempo pair for the tempo profile, e.g. 126,127 (blank = keep stored)</label>
-            <input class="mono" type="text" name="tempos" value="{{config_tempos}}" maxlength="40">
+            <label for="cfg-tempos">Approved tempo pair for the tempo profile, e.g. 126,127 (blank = keep stored)</label>
+            <input class="mono" type="text" id="cfg-tempos" name="tempos" value="{{config_tempos}}" maxlength="40">
           </div>
           <div class="field">
-            <label>MIDI wake port (blank = keep stored; default fLMCP)</label>
-            <input class="mono" type="text" name="midi_port" value="{{config_midi_port}}" maxlength="256">
+            <label for="cfg-midi-port">MIDI wake port (blank = keep stored; default fLMCP)</label>
+            <input class="mono" type="text" id="cfg-midi-port" name="midi_port" value="{{config_midi_port}}" maxlength="256">
           </div>
           <div class="row">
             <button class="btn primary" type="submit">Save tunnel configuration</button>
@@ -122,10 +126,7 @@
           <div class="row"><span class="mono">{{version}}</span><span class="status muted"><span class="dot"></span>Unknown</span></div>
           <div class="helper">Version read from package metadata (detected, not editable). Update channel state is Unknown until the bridge answers a check.</div>
         </div>
-        <div class="row">
-          <button class="btn ghost" type="button">Check for updates</button>
-          <span class="helper">Checking is read-only. Upgrades are a separate authorized action — this panel never upgrades on its own.</span>
-        </div>
+        <div class="helper">Upgrades are a separate authorized action — this panel never checks for or applies upgrades on its own; run them in your Python environment.</div>
       </div>
     </main>
   </div>

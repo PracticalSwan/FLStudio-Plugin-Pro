@@ -90,9 +90,9 @@ recent list and may refuse saves until FL runs at matching elevation.
   does not bound clip lengths), writing an `_arranged.flp` for a fresh FL
   reopen. CRITICAL (live-proven 2026-12-29 by render measurement): a clip
   longer than its pattern's loop plays only the loop length - a 48-bar clip
-  of a 512-step pattern rendered silent past bar 32. To arrange material
-  that extends beyond 32 bars in one pattern, SPLIT the notes into a second
-  pattern first (Pattern 1 kept byte-preserved, the bar-33+ notes moved
+  of a 512-step pattern rendered silent past bar 32. To arrange material that extends beyond the pattern's loop length (512
+  steps — 32 bars in 4/4; the bar figure varies with the project meter),
+  SPLIT the notes into a second pattern first (Pattern 1 kept byte-preserved, the bar-33+ notes moved
   into a new pattern via the builder's enrich path - enrich refuses
   existing indices, which is what preserves the original), then place both
   as clips (e.g. P1@1x32 + P2@33x16). The offline split + arrange + render

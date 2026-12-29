@@ -72,9 +72,10 @@ form body; the response re-renders the page's truthful state afterwards.
 
 Safety posture: bind 127.0.0.1 only and refuse anything else (stricter than
 server.py's HTTP transport, which still allows authenticated remote
-profiles); no credentials ever reach a template (panel_data renders the fixed
-"Protected credential stored" text); every dynamic value is escaped; static
-names are matched against ``[A-Za-z0-9_-]+`` so no path traversal is possible.
+profiles); no credential values ever reach a template (panel_data renders the
+store-existence state: "Protected credential stored" or "Not detected");
+every dynamic value is escaped; static names are matched against
+``[A-Za-z0-9_-]+`` so no path traversal is possible.
 """
 from __future__ import annotations
 
@@ -184,11 +185,11 @@ def _panel_data_module():
         return None
 
 
-def _collect(page: str) -> dict:
+def _collect(page: str, query: dict | None = None) -> dict:
     module = _panel_data_module()
     if module is None:
         return {}
-    collected = module.collect(page)
+    collected = module.collect(page, query)
     return collected if isinstance(collected, dict) else {}
 
 
@@ -223,10 +224,12 @@ def _read_file(path: Path, limit: int) -> bytes | None:
         return None
 
 
-def _page_response(name: str, note: str | None = None) -> Resp:
+def _page_response(name: str, note: str | None = None,
+                   query: dict | None = None) -> Resp:
     """Render one data page through panel_data; a missing template falls back
     to a placeholder listing what has not landed yet (integration must not
-    block on the parallel template workstream)."""
+    block on the parallel template workstream). ``query`` carries the page's
+    GET filter parameters (capabilities: family/q, activity: result/q)."""
     template_path = TEMPLATES_DIR / f"{name}.html"
     raw = _read_file(template_path, _MAX_TEMPLATE_BYTES)
     if raw is None:
@@ -240,7 +243,7 @@ def _page_response(name: str, note: str | None = None) -> Resp:
             lines.append("Templates still missing: " + ", ".join(missing))
         return _text_resp(200, _placeholder_html(lines))
     try:
-        data = _collect(name)
+        data = _collect(name, query)
     except Exception as exc:  # noqa: BLE001 - partial panel_data must not kill GETs
         traceback.print_exc(file=sys.stderr)
         return _text_resp(500, _placeholder_html([
@@ -271,10 +274,24 @@ def _styles_response() -> Resp:
     return _not_found()
 
 
+def _query_of(path: str) -> dict[str, str]:
+    """First value of each query-string parameter on a GET (filters only;
+    actions stay POST-only). C0 control characters are stripped from echoed
+    values (defense-in-depth; html.escape already blocks attribute breakout)."""
+    parsed = parse_qs(urlsplit(path).query, keep_blank_values=True)
+    out = {}
+    for key, values in parsed.items():
+        if not values:
+            continue
+        value = values[0]
+        out[key] = "".join(ch for ch in value if ord(ch) >= 0x20)
+    return out
+
+
 def handle_get(path: str) -> Resp:
     route = urlsplit(path).path
     if route in ("/", "/index.html"):
-        return _page_response("overview")
+        return _page_response("overview", query=_query_of(path))
     if route == "/styles.css":
         return _styles_response()
     action = _ACTION_ROUTE.fullmatch(route)
@@ -289,7 +306,7 @@ def handle_get(path: str) -> Resp:
     if match:
         name = match.group(1)
         if name in DATA_PAGES:
-            return _page_response(name)
+            return _page_response(name, query=_query_of(path))
         return _variant_response(name)
     return _not_found()
 

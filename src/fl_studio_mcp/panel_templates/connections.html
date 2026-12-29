@@ -21,9 +21,9 @@
   </aside>
   <div class="content">
     <div class="header">
-      <span class="status muted"><span class="dot"></span>Not detected</span>
-      <button class="btn ghost" type="button">Refresh</button>
-      <button class="btn ghost" type="button">Diagnostics</button>
+      <span class="status {{header_status_class}}"><span class="dot"></span>{{header_status}}</span>
+      <a class="btn ghost" href="connections.html">Refresh</a>
+      <a class="btn ghost" href="capabilities.html">Diagnostics</a>
     </div>
     <main class="main">
       <h1 class="page-title">Connections</h1>
@@ -49,14 +49,12 @@
           <p class="helper">Your own dedicated tunnel — never shared, never a public endpoint. Stored in %LOCALAPPDATA%\FLStudioPluginPro\start-config.json with the client path, profile and tempos.</p>
         </div>
         <div class="field">
-          <label for="profile">Profile</label>
-          <select id="profile">
-            <option>{{tunnel_profile}}</option>
-          </select>
+          <label>Profile</label>
+          <div class="row"><span class="mono">{{tunnel_profile}}</span><span class="helper">change below with the profile buttons</span></div>
           <p class="helper">The tempo profile restricts remote writes to an approved BPM pair (sample: 126, 127) on an idle transport — a policy decision, not a product default.</p>
         </div>
-        <p><span class="status ok"><span class="dot"></span>{{credential_state}}</span>
-           <span class="helper">Enrolled at a local masked prompt; encrypted per product, tunnel ID and Windows account. It is never displayed, logged or shared.</span></p>
+        <p><span class="status {{credential_state_class}}"><span class="dot"></span>{{credential_state}}</span>
+           <span class="helper">Existence of the DPAPI-protected store only — the value is never displayed. Enroll with <span class="mono">flmcp start</span> at a local masked prompt; the key is encrypted per product, tunnel ID and Windows account.</span></p>
         <div class="field">
           <label>Supervisor</label>
           <p class="helper">{{supervisor_note}}</p>
@@ -66,11 +64,11 @@
           <span class="path" title="{{recovery_log_path}}">{{recovery_log_path}}</span>
         </div>
         <div class="actions">
-          <form method="post" action="/action/tunnel-start" class="inline">
+          <form method="post" action="/action/tunnel-start">
             <input type="hidden" name="confirm" value="yes">
             <button class="btn primary" type="submit" {{can_start}}>Start</button>
           </form>
-          <form method="post" action="/action/tunnel-stop" class="inline">
+          <form method="post" action="/action/tunnel-stop">
             <input type="hidden" name="confirm" value="yes">
             <button class="btn danger" type="submit" {{can_stop}}>Stop</button>
           </form>
@@ -82,17 +80,17 @@
       <section class="card">
         <p class="helper">Stored profile for the next <span class="mono">flmcp start</span>: <span class="mono">{{config_profile}}</span>. <span class="mono">full</span> serves the complete local tool surface to the tunnel (local parity, durable audit journal); <span class="mono">read</span>/<span class="mono">tempo</span> are restricted opt-ins — tempo needs two approved BPM values in Settings first.</p>
         <div class="actions">
-          <form method="post" action="/action/profile" class="inline">
+          <form method="post" action="/action/profile">
             <input type="hidden" name="confirm" value="yes">
             <input type="hidden" name="value" value="full">
             <button class="btn primary" type="submit" {{profile_full_disabled}}>Use full</button>
           </form>
-          <form method="post" action="/action/profile" class="inline">
+          <form method="post" action="/action/profile">
             <input type="hidden" name="confirm" value="yes">
             <input type="hidden" name="value" value="read">
             <button class="btn secondary" type="submit" {{profile_read_disabled}}>Use read</button>
           </form>
-          <form method="post" action="/action/profile" class="inline">
+          <form method="post" action="/action/profile">
             <input type="hidden" name="confirm" value="yes">
             <input type="hidden" name="value" value="tempo">
             <button class="btn secondary" type="submit" {{profile_tempo_disabled}}>Use tempo</button>
@@ -106,7 +104,7 @@
         <p class="helper"><span class="mono">flmcp start</span> automates the chain: identity derivation from the bridge, protected credential storage, readiness gating and automatic recovery of the supervised runtime. The <span class="mono">full</span> profile needs no approval capture; the restricted profiles record an operator binding.</p>
         <p class="helper">Diagnostics runs the doctor checks: scripts installed, MIDI wake port reachable, FL input enabled.</p>
         <div class="actions">
-          <form method="post" action="/action/doctor" class="inline">
+          <form method="post" action="/action/doctor">
             <input type="hidden" name="confirm" value="yes">
             <button class="btn ghost" type="submit">Diagnostics</button>
           </form>

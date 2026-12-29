@@ -630,10 +630,13 @@ def register(tools: ToolRegistrar) -> None:
         # Keep the original receipt unresolved and never write or re-dispatch
         # merely to force a hash change: the live project may have changed.
         return {"ok": False, "status": "unknown", "error": "Save persistence not established",
+                "request_id": request_id,
                 "hint": ("Inspect the exact FL Studio project and saved file. A byte-identical "
                          "save may be a native no-op after script edits. Reconcile the original "
-                         "receipt locally (fl_reconnect / flmcp recover) with operator "
-                         "disposition before retrying or manually saving.")}
+                         "receipt locally with operator disposition - `flmcp recover "
+                         "--acknowledge-inspected <request_id>` (or `--abandon-changed-target` "
+                         "if the project generation changed) - before retrying or manually "
+                         "saving. fl_reconnect cannot acknowledge save receipts.")}
 
     @tools.write("Save Project As", destructive=True)
     def project_save_as(

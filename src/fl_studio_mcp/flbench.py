@@ -886,6 +886,11 @@ def t_mix_true_peak_rollback(tmp: Path) -> dict[str, Any]:
     _check(vol_actions and vol_actions[0]["delta_db"] < 0, "true-peak overshoot did not lower the master")
 
     class MasterStub:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
         def __init__(self) -> None:
             self.eq = [{"band": i, "gain_db": 0.0} for i in range(3)]
             self.vol_db = 0.0

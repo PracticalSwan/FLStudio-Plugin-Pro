@@ -11,6 +11,7 @@ import pytest
 import soundfile as sf
 
 from fl_studio_mcp import live_audio, loudness, win_process_loopback as wpl
+from fl_studio_mcp.protocol import RPCError
 from fl_studio_mcp.tools import audio as audio_tools, mixer as mixer_tools
 from test_fl_windows import Registrar
 
@@ -102,6 +103,11 @@ def test_mixer_compare_masking_restores_solo_and_mute_state(tmp_path, monkeypatc
             self.batches = []
             self.playing = False
 
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
         def call(self, action, **p):
             self.calls.append((action, p))
             if action == "mixer.allTracks":
@@ -154,6 +160,10 @@ def test_mixer_compare_masking_unsolos_track_a_when_first_capture_fails(monkeypa
     import pytest
 
     class Client:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
         def __init__(self):
             self.calls = []
             self.batches = []
@@ -197,6 +207,11 @@ def test_mixer_listen_stops_playback_and_deletes_temp_wav_on_report_error(tmp_pa
     calls = []
 
     class Client:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
         def call(self, action, **p):
             calls.append(action)
             if action == "transport.status":
@@ -222,6 +237,12 @@ class _CalibrationClient:
 
     def __init__(self):
         self.calls = []
+
+    def audition_guard(self):
+        from contextlib import nullcontext
+
+        self.guard_entries = getattr(self, "guard_entries", 0) + 1
+        return nullcontext()
 
     def call(self, action, **p):
         self.calls.append(action)
@@ -253,17 +274,20 @@ def _register_calibrated(monkeypatch, wav, true_peak_dbtp, integrated_lufs):
         "integrated_lufs": integrated_lufs, "true_peak_dbtp": true_peak_dbtp, "flags": []})
     reg = Registrar()
     mixer_tools.register(reg)
-    return reg.tools["mixer_listen"]
+    return reg.tools["mixer_listen"], client
 
 
 def test_mixer_listen_calibration_trusted_within_1db(tmp_path, monkeypatch):
     import pytest
 
     wav = _write_sine(tmp_path / "cal_ok.wav", 440.0, seconds=0.5)
-    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-5.9, integrated_lufs=-12.0)
+    listen, client = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-5.9, integrated_lufs=-12.0)
     result = listen(seconds=1.0)
+    # pin the console-badge wiring: the loudness dict carries the calibration
+    # into record_meters, and mixer_listen actually entered the client's guard
+    assert result["loudness"]["calibration"]["capture_trusted"] is True
+    assert client.guard_entries >= 1
     cal = result["calibration"]
-    assert cal["native_master_samples"] > 0
     assert cal["native_master_peak_db"] == pytest.approx(-6.02, abs=0.05)
     assert cal["capture_offset_db"] == pytest.approx(0.12, abs=0.2)
     assert cal["capture_trusted"] is True
@@ -277,7 +301,7 @@ def test_mixer_listen_calibration_corrects_linear_offset_and_refuses_certificati
     # Live-proven defect (b21): the wasapi_process loopback backend sat ~9.5 dB
     # below FL's native meter; corrected values must be advisory-only.
     wav = _write_sine(tmp_path / "cal_bad.wav", 440.0, seconds=0.5)
-    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-15.0, integrated_lufs=-12.0)
+    listen, client = _register_calibrated(monkeypatch, wav, true_peak_dbtp=-15.0, integrated_lufs=-12.0)
     result = listen(seconds=1.0)
     cal = result["calibration"]
     assert cal["capture_trusted"] is False
@@ -500,7 +524,7 @@ def test_mixer_listen_capture_timeout_raises_cleanly(tmp_path, monkeypatch):
     monkeypatch.setattr(mixer_tools, "CAPTURE_JOIN_TIMEOUT", 0.2)
     reg = Registrar()
     mixer_tools.register(reg)
-    with pytest.raises(TimeoutError, match="did not finish within 30 s"):
+    with pytest.raises(TimeoutError, match="did not finish within the"):
         reg.tools["mixer_listen"](seconds=1.0)
 
 
@@ -566,7 +590,7 @@ def test_mixer_listen_capture_failure_reraises_and_restores_transport(tmp_path, 
 
 def test_mixer_listen_silent_capture_yields_untrusted_calibration(tmp_path, monkeypatch):
     wav = _write_sine(tmp_path / "cal_sil.wav", 440.0, seconds=0.5)
-    listen = _register_calibrated(monkeypatch, wav, true_peak_dbtp=None, integrated_lufs=None)
+    listen, _client = _register_calibrated(monkeypatch, wav, true_peak_dbtp=None, integrated_lufs=None)
     result = listen(seconds=1.0)
     cal = result["calibration"]
     assert cal["capture_trusted"] is False
@@ -637,3 +661,49 @@ def test_endpoint_volume_snapshot_survives_com_failure(monkeypatch):
 
     monkeypatch.setattr(la, "_create_enumerator", boom)
     assert la.endpoint_volume_snapshot() is None
+
+
+def test_mixer_listen_section_restore_failure_is_triaged(tmp_path, monkeypatch):
+
+    # A _section restore that fails after a good capture (bridge died during
+    # cleanup) must surface section_restore_error without discarding the
+    # capture or leaking its temp WAV (round-4 regression: the triage was
+    # structurally dead code and the capture was discarded).
+    wav = _write_sine(tmp_path / "cal_restore.wav", 440.0, seconds=0.5)
+    client = _CalibrationClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+
+    real_call = client.call
+
+    def flaky_call(action, **p):
+        # serve the full section-entry reads, then fail only the section-restore
+        # setPosition (after the capture finished)
+        if action == "arrangement.selectionStatus":
+            return {"can_set": True, "active": False, "start_tick": 0,
+                    "end_tick": 4 * 96, "ticks_per_bar": 384}
+        if action == "arrangement.setSelection":
+            return {"ok": True, "active": True}
+        if action == "transport.setPosition" and client.calls.count("transport.setPosition") >= 1:
+            raise RPCError("transport.setPosition", "bridge died")
+        return real_call(action, **p)
+
+    monkeypatch.setattr(client, "call", flaky_call)
+
+    def fake_capture(seconds, output_path=None, backend=None, device=None):
+        import ctypes
+
+        ctypes.windll.kernel32.Sleep(50)
+        return {"ok": True, "path": str(wav), "silent_capture": False}
+
+    monkeypatch.setattr(live_audio, "capture_live", fake_capture)
+    monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
+        "integrated_lufs": -12.0, "true_peak_dbtp": -5.9, "flags": []})
+    reg = Registrar()
+    mixer_tools.register(reg)
+    result = reg.tools["mixer_listen"](seconds=1.0, start_bar=1, end_bar=2)
+    assert result["ok"] is True
+    assert "section_restore_error" in result
+    assert result["capture"]["path"] == str(wav)  # capture preserved, not discarded

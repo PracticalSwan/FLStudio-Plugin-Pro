@@ -38,42 +38,63 @@ def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int
     (operator interaction, device close): the held peaks then cover only the
     played portion, and the caller must report that instead of presenting a
     full-phrase measurement. The final dict latches the device's `suspect`
-    flag (an over-unity reading the re-read guard could not clear) per track."""
+    flag (an over-unity reading the re-read guard could not clear) per track.
+    Auditions are cross-process single-flight (audition_guard). Malformed
+    meter rows are skipped, and a transport-stop failure never masks the
+    error that the window actually failed on."""
     seconds = min(120.0, max(1.0, float(seconds)))
     client = get_client()
-    started = False
-    if play and not client.call("transport.status").get("is_playing"):
-        client.call("transport.start")
-        started = True
-    expect_playing = started or bool(client.call("transport.status").get("is_playing"))
+    loop_error: Exception | None = None
     held: dict[int, float] = {}
     names: dict[int, str] = {}
     suspect: dict[int, bool] = {}
     samples = 0
+    started = False
     interrupted = False
-    begin = time.monotonic()
-    last_status = begin
-    try:
-        while time.monotonic() - begin < seconds:
-            result = client.call("mixer.peaks", include_silent=False)
-            now = time.monotonic()
-            if not started or now - begin >= METER_SETTLE:
-                samples += 1
-                for t in result.get("tracks", []):
-                    level = max(float(t.get("left") or 0), float(t.get("right") or 0))
-                    held[t["track"]] = max(held.get(t["track"], 0.0), level)
-                    names[t["track"]] = t.get("name")
-                    if t.get("suspect"):
-                        suspect[t["track"]] = True
-            if expect_playing and now - last_status >= 1.0:
-                last_status = now
-                if not client.call("transport.status").get("is_playing"):
-                    interrupted = True  # playback died mid-window; silence proves nothing more
-                    break
-            time.sleep(PEAK_SAMPLE_INTERVAL)
-    finally:
-        if started:
-            client.call("transport.stop")
+    with client.audition_guard():
+        if play and not client.call("transport.status").get("is_playing"):
+            client.call("transport.start")
+            started = True
+        expect_playing = started or bool(client.call("transport.status").get("is_playing"))
+        begin = time.monotonic()
+        last_status = begin
+        try:
+            while time.monotonic() - begin < seconds:
+                result = client.call("mixer.peaks", include_silent=False)
+                now = time.monotonic()
+                if not started or now - begin >= METER_SETTLE:
+                    samples += 1
+                    for t in result.get("tracks", []):
+                        tr = t.get("track")
+                        if type(tr) is not int:
+                            continue  # hostile/version-skewed row: skip, keep the window alive
+                        try:
+                            level = max(float(t.get("left") or 0), float(t.get("right") or 0))
+                        except (TypeError, ValueError):
+                            continue
+                        if not math.isfinite(level):
+                            continue  # NaN/Inf strings parse fine but would poison held peaks
+                        held[tr] = max(held.get(tr, 0.0), level)
+                        names[tr] = t.get("name")
+                        if t.get("suspect"):
+                            suspect[tr] = True
+                if expect_playing and now - last_status >= 1.0:
+                    last_status = now
+                    if not client.call("transport.status").get("is_playing"):
+                        interrupted = True  # playback died mid-window; silence proves nothing more
+                        break
+                time.sleep(PEAK_SAMPLE_INTERVAL)
+        except Exception as exc:
+            loop_error = exc
+        finally:
+            if started:
+                try:
+                    client.call("transport.stop")
+                except Exception as exc:
+                    if loop_error is None:
+                        loop_error = exc  # surface the stop failure, never mask the window's own
+    if loop_error is not None:
+        raise loop_error
     return held, names, samples, started, interrupted, suspect
 
 
@@ -2018,71 +2039,89 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         client = get_client()
         started = False
         stop_error = None
+        section_error: Exception | None = None
+        cap: dict[str, Any] | None = None
         native_held: dict[int, float] = {}
         native_samples = 0
-        with _section(start_bar, end_bar) as (section, _was_playing):
-            if not client.call("transport.status").get("is_playing"):
-                client.call("transport.start")
-                started = True
-                time.sleep(0.08)
+        with client.audition_guard():
             try:
-                if calibrate:
-                    # The capture runs on its own thread (its COM apartment is
-                    # initialized inside capture_live) while the main thread polls
-                    # the native meter, so both cover the exact same audio window.
-                    cap_box: dict[str, Any] = {}
-
-                    def _capture() -> None:
-                        try:
-                            cap_box["cap"] = capture_live(seconds, output_path=output_path,
-                                                          backend=backend, device=device)
-                        except Exception as exc:  # re-raised on the main thread below
-                            cap_box["error"] = exc
-
-                    poller = threading.Thread(target=_capture, daemon=True)
-                    poller.start()
-                    begin = time.monotonic()
-                    # `or native_samples == 0` guarantees at least one meter
-                    # sample even when the capture finishes almost instantly;
-                    # a failed native-meter poll breaks out and the calibration
-                    # block reports capture_trusted: false (native meter
-                    # unreadable -> offset not computable).
-                    while ((poller.is_alive() or native_samples == 0)
-                           and time.monotonic() - begin < seconds + 2.0):
-                        try:
-                            if time.monotonic() - begin >= METER_SETTLE:
-                                for t in client.call("mixer.peaks", track=0).get("tracks", []):
-                                    level = max(float(t.get("left") or 0), float(t.get("right") or 0))
-                                    native_held[0] = max(native_held.get(0, 0.0), level)
-                                native_samples += 1
-                        except Exception:
-                            break
-                        time.sleep(PEAK_SAMPLE_INTERVAL)
-                    poller.join(timeout=CAPTURE_JOIN_TIMEOUT)
-                    if "error" in cap_box:
-                        raise cap_box["error"]
-                    cap = cap_box.get("cap")
-                    if cap is None:
-                        raise TimeoutError("live capture did not finish within 30 s of the "
-                                           "meter window; retry, or pass output_path to keep "
-                                           "a partially written capture")
-                else:
-                    cap = capture_live(seconds, output_path=output_path, backend=backend, device=device)
-            finally:
-                if started:
+                with _section(start_bar, end_bar) as (section, _was_playing):
+                    if not client.call("transport.status").get("is_playing"):
+                        client.call("transport.start")
+                        started = True
+                        time.sleep(0.08)
                     try:
-                        client.call("transport.stop")
-                    except Exception as exc:  # never mask the captured result
-                        stop_error = f"{type(exc).__name__}: {exc}"
+                        if calibrate:
+                            # The capture runs on its own thread (its COM apartment is
+                            # initialized inside capture_live) while the main thread polls
+                            # the native meter, so both cover the exact same audio window.
+                            cap_box: dict[str, Any] = {}
 
+                            def _capture() -> None:
+                                try:
+                                    cap_box["cap"] = capture_live(seconds, output_path=output_path,
+                                                                  backend=backend, device=device)
+                                except Exception as exc:  # re-raised on the main thread below
+                                    cap_box["error"] = exc
+
+                            poller = threading.Thread(target=_capture, daemon=True)
+                            poller.start()
+                            begin = time.monotonic()
+                            # `or native_samples == 0` guarantees at least one meter
+                            # sample even when the capture finishes almost instantly;
+                            # a failed native-meter poll breaks out and the calibration
+                            # block reports capture_trusted: false (native meter
+                            # unreadable -> offset not computable).
+                            while ((poller.is_alive() or native_samples == 0)
+                                   and time.monotonic() - begin < seconds + 2.0):
+                                try:
+                                    if time.monotonic() - begin >= METER_SETTLE:
+                                        for t in client.call("mixer.peaks", track=0).get("tracks", []):
+                                            level = max(float(t.get("left") or 0), float(t.get("right") or 0))
+                                            native_held[0] = max(native_held.get(0, 0.0), level)
+                                        native_samples += 1
+                                except Exception:
+                                    break
+                                time.sleep(PEAK_SAMPLE_INTERVAL)
+                            poller.join(timeout=CAPTURE_JOIN_TIMEOUT)
+                            if "error" in cap_box:
+                                raise cap_box["error"]
+                            cap = cap_box.get("cap")
+                            if cap is None:
+                                raise TimeoutError("live capture did not finish within the "
+                                                   "meter window; retry, or pass output_path to keep "
+                                                   "a partially written capture")
+                        else:
+                            cap = capture_live(seconds, output_path=output_path, backend=backend, device=device)
+                    finally:
+                        if started:
+                            try:
+                                client.call("transport.stop")
+                            except Exception as exc:  # never mask the captured result
+                                stop_error = f"{type(exc).__name__}: {exc}"
+            except Exception as exc:
+                # _section.__exit__ restore callbacks run AFTER the capture body
+                # finished, so a restore failure after a good capture lands HERE:
+                # triage it (surface in the result) instead of discarding the
+                # capture and leaking its temp file. Capture and entry failures
+                # have cap unset and re-raise unchanged.
+                if cap is None:
+                    raise
+                section_error = exc
+
+        if cap is None:
+            raise RuntimeError("mixer_listen captured nothing")  # unreachable: branches raise
         wav = Path(cap["path"])
         out: dict[str, Any] = {"ok": True, "section": section, "started_playback": started, "capture": cap}
         if stop_error:
             out["transport_stop_error"] = stop_error
+        if section_error is not None:
+            out["section_restore_error"] = f"{type(section_error).__name__}: {section_error}"
+            out["hint"] = ("the audition completed and was captured, but restoring the previous "
+                           "transport state failed (bridge offline?); re-check the transport")
         try:
             from ..loudness import compare, report
             out["loudness"] = report(str(wav), target_lufs)
-            session_console.record_meters(out["loudness"])  # feeds the Session Console gauges
             if calibrate:
                 # Always emit the calibration block when calibrating: an absent
                 # block would let untrusted loudness numbers pass without a
@@ -2120,6 +2159,10 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                     calibration["capture_trusted"] = False
                     calibration["note"] = "captured audio was silent or had no measurable true peak"
                 out["calibration"] = calibration
+                # The console gauges carry the trust badge, so the loudness dict
+                # must include the calibration block before it is recorded.
+                out["loudness"]["calibration"] = calibration
+            session_console.record_meters(out["loudness"])  # feeds the Session Console gauges
             if reference_path is not None:
                 out["reference_comparison"] = compare(str(wav), reference_path)
         finally:
@@ -2207,9 +2250,10 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         cap_a: dict[str, Any] | None = None
         cap_b: dict[str, Any] | None = None
         try:
-            cap_a = _capture_solo(track_a)
-            cap_b = _capture_solo(track_b)
-            report = analyze_masking(cap_a["path"], cap_b["path"], label_a=label_a, label_b=label_b)
+            with client.audition_guard():
+                cap_a = _capture_solo(track_a)
+                cap_b = _capture_solo(track_b)
+                report = analyze_masking(cap_a["path"], cap_b["path"], label_a=label_a, label_b=label_b)
             report["track_a"] = track_a
             report["track_b"] = track_b
             report["seconds_per_track"] = seconds

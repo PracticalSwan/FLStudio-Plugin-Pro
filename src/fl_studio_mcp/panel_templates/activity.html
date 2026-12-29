@@ -21,36 +21,28 @@
   </aside>
   <div class="content">
     <div class="header">
-      <span class="status muted"><span class="dot"></span>Not detected</span>
-      <button class="btn ghost" type="button">Refresh</button>
-      <button class="btn ghost" type="button">Diagnostics</button>
+      <span class="status {{header_status_class}}"><span class="dot"></span>{{header_status}}</span>
+      <a class="btn ghost" href="activity.html">Refresh</a>
+      <a class="btn ghost" href="capabilities.html">Diagnostics</a>
     </div>
     <main class="main">
       <h1 class="page-title">Activity</h1>
       <p class="page-sub">Bounded local operation records with result receipts and the client behind each call, when known.</p>
       <span class="state-note">{{sample_note}}</span>
-      <span class="state-note">{{note}}</span>
       <div class="card">
-        <div class="table-toolbar">
-          <input type="search" placeholder="Search operations, clients…">
-          <select>
-            <option>All results</option>
-            <option>ok</option>
-            <option>failed</option>
-            <option>unknown</option>
-            <option>abandoned</option>
-            <option>Unresolved</option>
-          </select>
-          <span class="helper">Bounded local records — in-memory journal; enable persistence in Settings</span>
-        </div>
+        <form class="table-toolbar" method="get" action="activity.html">
+          <input type="search" name="q" value="{{q}}" placeholder="Search operations…" aria-label="Search operations">
+          <select name="result" aria-label="Filter by result">{{result_options}}</select>
+          <button class="btn ghost" type="submit">Apply filters</button>
+        </form>
         <table>
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Operation</th>
-              <th>Result</th>
-              <th>Client</th>
-              <th>Duration</th>
+              <th scope="col">Time</th>
+              <th scope="col">Operation</th>
+              <th scope="col">Result</th>
+              <th scope="col">Client</th>
+              <th scope="col">Duration</th>
             </tr>
           </thead>
           <tbody>

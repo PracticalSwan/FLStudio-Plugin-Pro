@@ -51,6 +51,11 @@
 
 html, body { margin: 0; padding: 0; }
 
+/* Reserve the viewport scrollbar gutter on every page: without it, navigating
+   between short and tall pages shifts all content sideways by the scrollbar
+   width (round-5 UI audit: the reported "scrollbar resizing"). */
+html { scrollbar-gutter: stable; }
+
 body {
   font-family: var(--font);
   font-size: 14px;
@@ -177,7 +182,7 @@ h3.card-title {
 
 /* ---------- buttons ---------- */
 
-.btn {
+.btn, a.btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -213,7 +218,7 @@ h3.card-title {
   outline-offset: 2px;
 }
 
-.actions { display: flex; gap: var(--s2); justify-content: flex-end; }
+.actions { display: flex; gap: var(--s2); justify-content: flex-end; margin-top: var(--s2); }
 
 /* ---------- tables ---------- */
 
@@ -247,6 +252,7 @@ th:nth-child(3), td:nth-child(3) { white-space: nowrap; }
 
 .table-toolbar > * { flex: 1 1 auto; min-width: 0; }
 .table-toolbar select { max-width: 280px; flex: 0 1 280px; }
+.table-toolbar .btn { flex: 0 0 auto; }
 
 tbody tr:nth-child(even) { background: #FCFDFE; }
 
@@ -269,7 +275,14 @@ input[type="text"], input[type="search"], select {
 
 input:focus, select:focus { border-color: var(--primary); outline: none; }
 
-.helper { font-size: 12px; line-height: 18px; color: var(--text-muted); margin-top: var(--s1); }
+.helper { font-size: 12px; line-height: 18px; color: var(--text-muted); margin-top: var(--s1); overflow-wrap: anywhere; }
+
+/* A helper annotating a status pill flows under it as its own line instead of
+   cramming onto the pill's baseline (round-5 UI audit: text alignment). */
+p .helper { display: block; }
+
+/* A helper sitting beside a control in a .row centers against it. */
+.row .helper { align-self: center; margin-top: 0; }
 
 .field { margin-bottom: var(--s4); }
 

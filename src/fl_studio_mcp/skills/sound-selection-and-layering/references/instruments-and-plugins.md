@@ -41,11 +41,13 @@ and say which branch you took:
 1. **Patch first (fastest, real instrument)** — search the harvested states:
    `fl_plugins(action="patch_mine_search", args={"query": "guitar", "limit": 20})`
    (or `role` / `plugin` filters; "guitar slayer" finds factory FL Slayer
-   guitars). Every hit carries its `plugin` and `source_path`. Graft it
+   guitars). Prefer keyword + plugin filters: `role` tags are inferred from
+   names and slot text at harvest time, so states reaped from projects with
+   default names ("Channel 1") carry sparse roles. Every hit carries its `plugin` and `source_path`. Graft it
    onto a new channel offline: convert the hit with
    `patch_mine.extract_channel_graft(source_path)` (for mixer chains:
    `extract_mixer_chain_graft`), pass the returned object as the channel's
-   `patch_graft` in `project_flp_build` (or `project_flp_tx`
+   `patch_graft` in `project_flp_build` (or `project_tx_queue`
    `graft_channel`) along with `plugin` and `mixer_track`, then reopen.
    Proven live 2026-12-29: search "guitar slayer" -> factory .fst ->
    graft -> verified Guitar channel in the built file. A raw path goes to

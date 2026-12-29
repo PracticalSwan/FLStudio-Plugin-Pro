@@ -88,6 +88,11 @@ def test_auto_match_reference_converges_and_rolls_back_on_regression(monkeypatch
     monkeypatch.setenv("FLMCP_TOOLSETS", "compact")
 
     class MasterStub:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
         def __init__(self):
             self.eq = [{"band": 0, "gain_db": 0.0}, {"band": 1, "gain_db": 0.0}, {"band": 2, "gain_db": 0.0}]
             self.vol_db = 0.0
@@ -203,6 +208,11 @@ def test_auto_unmask_applies_cuts_and_verifies_overlap_reduction(monkeypatch):
     monkeypatch.setenv("FLMCP_TOOLSETS", "compact")
 
     class UnmaskStub:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
         def __init__(self):
             self.eq_writes = []
             self.saved = []

@@ -5,6 +5,28 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Control-panel UI defect round (2026-12-30, build `1.0.0+batch13.7`): an operator-reported
+  sweep (scrollbar resizing, middle alignment, text alignment, placement) probed all five panel
+  pages at two viewports with a DOM overflow probe and fixed every confirmed defect. The viewport
+  scrollbar gutter is reserved (`scrollbar-gutter: stable`) so navigating between short and tall
+  pages no longer shifts content sideways by the scrollbar width; every dead pose-as-interactive
+  control is now real or gone — header Refresh/Diagnostics buttons are links on all five pages,
+  the Settings "Run doctor" button posts the same confirm-gated `/action/doctor` code path as the
+  CLI (proved end to end with a live POST), the settings "Check for updates" button (no backend)
+  was removed in favor of an honest statement, and the single-option fake profile `<select>`
+  became a plain display with a pointer to the real profile switcher buttons. The capabilities
+  and activity tables gained working server-side GET filters (family + substring search,
+  result + substring search) with derived option lists, escaped value echo, and honest no-match
+  rows — actions stay POST-only and confirm-gated; query strings never reach them. Annotation
+  helpers now flow under their status pill as their own line and long unbroken paths wrap inside
+  cards (`overflow-wrap: anywhere`), the overview Recovery-log card no longer prints the same
+  path twice, and the settings Tunnel-credential line renders the collected DPAPI-store state
+  instead of a hardcoded "Protected credential stored" — the underlying `_credential_state` also
+  stopped claiming "stored" (muted) when a valid tunnel identity has no stored key, a state-lie
+  defect the new test caught (fail-to-pass). 95 panel tests pass including the new filter,
+  dead-button-sweep, and credential-truth regressions; the full battery (ruff, TOOLS.md gate,
+  suite, flbench 50/50) is green. Panel contract and key documentation updated.
+
 - Save recovery and meter-aware pattern length: a byte-identical save remains unresolved until
   verified persistence or explicit local operator disposition; it no longer changes tempo or
   dispatches a second save automatically. Bar-based pattern lengths are checked against the

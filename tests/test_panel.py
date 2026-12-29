@@ -29,8 +29,8 @@ STATE_VARIANTS = ("activity-empty", "connections-disconnected", "connections-err
 def fake_panel_data(monkeypatch):
     """Inject a fake fl_studio_mcp.panel_data module; tests set its collect."""
     module = types.ModuleType("fl_studio_mcp.panel_data")
-    holder: dict = {"collect": lambda page: {}}
-    module.collect = lambda page: holder["collect"](page)
+    holder: dict = {"collect": lambda page, query=None: {}}
+    module.collect = lambda page, query=None: holder["collect"](page, query)
     monkeypatch.setitem(sys.modules, "fl_studio_mcp.panel_data", module)
     # panel.py resolves `from . import panel_data` through the package
     # attribute, which a real import in the same process (e.g.
@@ -111,7 +111,7 @@ def test_make_server_rejects_bad_port():
 # ---------------------------------------------------------------------------
 
 def test_page_get_escapes_injected_values(fake_panel_data, server):
-    def collect(page: str) -> dict:
+    def collect(page: str, query=None) -> dict:
         assert page == "overview"
         return {
             "project_title": "<script>alert(1)</script>",
@@ -134,7 +134,7 @@ def test_page_get_escapes_injected_values(fake_panel_data, server):
 
 def test_list_values_pass_through_as_prerendered_rows(fake_panel_data, server):
     row = '<tr><td class="mono">Client</td><td><span class="status ok">Connected</span></td></tr>'
-    fake_panel_data["collect"] = lambda page: {
+    fake_panel_data["collect"] = lambda page, query=None: {
         "stdio_clients": [row],
         "credential_state": "<script>not-a-credential</script>",
     }
@@ -145,7 +145,7 @@ def test_list_values_pass_through_as_prerendered_rows(fake_panel_data, server):
 
 
 def test_gating_values_map_to_disabled_attribute(fake_panel_data, server):
-    fake_panel_data["collect"] = lambda page: {"can_start": "1", "can_stop": ""}
+    fake_panel_data["collect"] = lambda page, query=None: {"can_start": "1", "can_stop": ""}
     _, _, body = http_get(base_url(server), "/connections.html")
     assert 'type="submit" disabled>Stop' in body
     assert 'type="submit" disabled>Start' not in body
@@ -173,10 +173,71 @@ def test_traversal_attempts_404(server):
         assert status == 404, path
 
 
+# ---------------------------------------------------------------------------
+# GET query filters (round-5 UI audit: the toolbar controls were dead)
+# ---------------------------------------------------------------------------
+
+def test_get_query_reaches_collect(fake_panel_data, server):
+    seen: dict = {}
+
+    def collect(page: str, query=None) -> dict:
+        seen["page"] = page
+        seen["query"] = query
+        return {"capability_rows": [], "sample_note": "Design sample values"}
+
+    fake_panel_data["collect"] = collect
+    status, _, _ = http_get(base_url(server),
+                            "/capabilities.html?family=fl_mixer&q=tick%20match")
+    assert status == 200
+    assert seen["page"] == "capabilities"
+    assert seen["query"] == {"family": "fl_mixer", "q": "tick match"}
+    # a plain GET carries an empty (not None) query dict
+    http_get(base_url(server), "/activity.html")
+    assert seen["query"] == {}
+
+
+def test_filter_values_render_into_the_toolbar(fake_panel_data, server):
+    options = ['<option value="">All families</option>',
+               '<option value="fl_mixer" selected>fl_mixer</option>']
+    fake_panel_data["collect"] = lambda page, query=None: {
+        "capability_rows": [], "family_options": options, "q": 'x"y',
+        "sample_note": "Design sample values",
+    }
+    _, _, body = http_get(base_url(server), "/capabilities.html?family=fl_mixer&q=x%22y")
+    assert '<option value="fl_mixer" selected>fl_mixer</option>' in body
+    assert 'value="x&quot;y"' in body  # echoed filter value stays escaped
+    assert "Apply filters" in body
+
+
+def test_action_route_ignores_query_string(server):
+    # a GET with a query must still hit the POST-only action fence
+    status, headers, body = http_get(base_url(server), "/action/doctor?confirm=yes")
+    assert status == 405
+    assert headers.get("Allow") == "POST"
+
+
+def test_no_dead_header_or_toolbar_buttons_in_real_templates(server):
+    """Round-5 UI audit regression: every header Refresh control re-renders
+    ITS OWN page (the committed contract) and Diagnostics opens capabilities;
+    no data page ships a type="button" pose-as-interactive control (the
+    settings Run doctor button is a real form submit)."""
+    pages = ("overview", "connections", "capabilities", "activity", "settings")
+    for page in pages:
+        status, _, body = http_get(base_url(server), f"/{page}.html")
+        assert status == 200, page
+        assert '<button class="btn ghost" type="button">Refresh</button>' not in body, page
+        assert '<button class="btn ghost" type="button">Diagnostics</button>' not in body, page
+        assert f'href="{page}.html">Refresh</a>' in body, page
+        assert 'href="capabilities.html">Diagnostics</a>' in body, page
+    _, _, settings_body = http_get(base_url(server), "/settings.html")
+    run_doctor = [line for line in settings_body.splitlines() if "Run doctor" in line]
+    assert run_doctor and 'type="submit"' in run_doctor[0]
+
+
 def test_missing_templates_fall_back_to_placeholder(fake_panel_data, server, monkeypatch,
                                                     tmp_path):
     monkeypatch.setattr(panel, "TEMPLATES_DIR", tmp_path)
-    fake_panel_data["collect"] = lambda page: {"project_title": "unused"}
+    fake_panel_data["collect"] = lambda page, query=None: {"project_title": "unused"}
     status, _, body = http_get(base_url(server), "/overview.html")
     assert status == 200
     assert "overview.html" in body
@@ -184,7 +245,7 @@ def test_missing_templates_fall_back_to_placeholder(fake_panel_data, server, mon
 
 
 def test_collect_failure_is_contained(fake_panel_data, server):
-    def broken(page: str) -> dict:
+    def broken(page: str, query=None) -> dict:
         raise RuntimeError("collector exploded")
 
     fake_panel_data["collect"] = broken

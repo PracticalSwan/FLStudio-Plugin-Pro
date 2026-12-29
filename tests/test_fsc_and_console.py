@@ -923,3 +923,31 @@ def test_new_modules_import_no_heavy_deps():
         """
     )
     subprocess.run([sys.executable, "-c", code], check=True, timeout=120)
+
+
+def test_record_meters_carries_calibration_trust_badge(monkeypatch):
+    # b21: the console gauges show whether the loudness came from a
+    # meter-faithful capture or a corrected/untrusted one.
+    from fl_studio_mcp import session_console
+
+    monkeypatch.setattr(session_console, "_TELEMETRY", {})
+    stored = session_console.record_meters({
+        "integrated_lufs": -20.0, "true_peak_dbtp": -13.66,
+        "calibration": {"capture_trusted": False, "capture_offset_db": -8.875,
+                        "corrected_integrated_lufs": -11.12},
+    })
+    assert stored["capture_trusted"] is False
+    assert stored["capture_offset_db"] == -8.88  # rounded to 2 dp
+    latest = session_console._TELEMETRY["meters"]
+    assert latest["capture_trusted"] is False and latest["capture_offset_db"] == -8.88
+    # a bool offset is not a number: excluded entirely
+    stored_bool = session_console.record_meters({
+        "integrated_lufs": -20.0, "true_peak_dbtp": -13.66,
+        "calibration": {"capture_trusted": False, "capture_offset_db": True},
+    })
+    assert "capture_offset_db" not in stored_bool
+
+    # no calibration key (plain loudness_report): no badge keys at all
+    monkeypatch.setattr(session_console, "_TELEMETRY", {})
+    session_console.record_meters({"integrated_lufs": -14.0})
+    assert "capture_trusted" not in session_console._TELEMETRY["meters"]

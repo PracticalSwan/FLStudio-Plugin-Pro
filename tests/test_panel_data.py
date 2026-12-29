@@ -33,9 +33,11 @@ STATUS_CLASSES = {"ok", "warn", "err", "muted"}
 
 CONTRACT_KEYS = {
     "overview": {
+        "header_status", "header_status_class",
         "fl_status", "fl_status_class", "fl_edition", "fl_pid", "fl_api",
         "bridge_status", "bridge_status_class", "bridge_protocol",
-        "bridge_version", "bridge_compat", "tunnel_status", "tunnel_status_class",
+        "bridge_version", "bridge_compat", "bridge_compat_class",
+        "tunnel_status", "tunnel_status_class",
         "tunnel_id", "tunnel_run", "tunnel_pid", "tunnel_recovery_note",
         "project_status", "project_status_class", "project_title",
         "project_channels", "project_patterns", "project_mixer",
@@ -43,18 +45,25 @@ CONTRACT_KEYS = {
         "operation_request_id", "operation_receipt_note", "refreshed_at",
     },
     "connections": {
+        "header_status", "header_status_class",
         "stdio_clients", "tunnel_status", "tunnel_status_class",
         "tunnel_state_note", "tunnel_id", "tunnel_profile", "credential_state",
+        "credential_state_class",
         "supervisor_note", "recovery_log_path", "can_start", "can_stop",
         "config_profile", "config_client", "config_tunnel_id", "config_tempos",
         "config_midi_port", "profile_full_disabled", "profile_read_disabled",
         "profile_tempo_disabled",
     },
-    "capabilities": {"capability_rows"},
-    "activity": {"activity_rows", "unresolved"},
+    "capabilities": {"header_status", "header_status_class",
+                     "capability_rows", "family_options", "q"},
+    "activity": {"header_status", "header_status_class",
+                 "activity_rows", "unresolved", "result_options", "q"},
     "settings": {
+        "header_status", "header_status_class",
         "paths", "midi_rows", "audio_deps", "startup_prefs",
         "diagnostics_status", "version", "doctor_report_path",
+        "credential_state", "credential_state_class",
+        "wake_port_name", "wake_port_state", "wake_port_class",
         "config_profile", "config_client", "config_tunnel_id", "config_tempos",
         "config_midi_port", "profile_full_disabled", "profile_read_disabled",
         "profile_tempo_disabled",
@@ -165,6 +174,38 @@ def test_overview_fl_closed_truth_states_and_exact_keys(isolated, monkeypatch):
     assert data["refreshed_at"]  # real timestamp text, never empty
 
 
+def test_header_chip_reflects_fl_detection_on_every_page(isolated, monkeypatch):
+    """UX-lane regression: the header status chip was hardcoded 'Not detected'
+    and contradicted a live page body; every page must now carry the collected
+    FL-detection truth in header_status/header_status_class."""
+    closed_bridge(monkeypatch)
+    for page in ("overview", "connections", "capabilities", "activity", "settings"):
+        data = panel_data.collect(page)
+        assert data["header_status"] == "Not detected", page
+        assert data["header_status_class"] == "muted", page
+    # FL detected (no live bridge): the chip says Connected on every page
+    monkeypatch.setattr(fl_render, "fl_instance_count", lambda: 1)
+    for page in ("overview", "connections", "capabilities", "activity", "settings"):
+        data = panel_data.collect(page)
+        assert data["header_status"] == "Connected", page
+        assert data["header_status_class"] == "ok", page
+
+
+def test_overview_tunnel_run_shows_liveness_qualifier(isolated, monkeypatch, tmp_path):
+    """UX-lane regression: a recorded run/pid without a live process presented
+    as if current; the overview must qualify it '(not running)'."""
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"tunnel_id": TUNNEL_ID,
+                                                     "profile": "full"})
+    run = tmp_path / "tunnel-runs" / TUNNEL_ID / "run-deadbeef"
+    run.mkdir(parents=True)
+    (run / "runtime.pid").write_text("999999\n", encoding="ascii")
+    monkeypatch.setattr(startup, "_process_image_name", lambda pid: None)
+    closed_bridge(monkeypatch)
+    data = panel_data.collect("overview")
+    assert "(not running)" in data["tunnel_run"]
+
+
 def test_overview_fl_running_bridge_down(isolated, monkeypatch):
     closed_bridge(monkeypatch)
     monkeypatch.setattr(fl_render, "fl_instance_count", lambda: 1)
@@ -264,6 +305,28 @@ def test_connections_never_leaks_a_credential_value(isolated, monkeypatch, tmp_p
     assert "Protected credential stored" in encoded
 
 
+def test_settings_credential_state_is_collected_not_invented(isolated, monkeypatch, tmp_path):
+    """Round-5 UI audit regression: the settings page hardcoded 'Protected
+    credential stored' — it must render the same collected DPAPI-store truth
+    as the connections page."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"tunnel_id": TUNNEL_ID,
+                                                     "profile": "full"})
+    closed_bridge(monkeypatch)
+    none_stored = panel_data.collect("settings")
+    assert none_stored["credential_state"] == "Not detected"
+    assert none_stored["credential_state_class"] == "muted"
+
+    secret_file = tmp_path / "FLStudioPluginPro" / (TUNNEL_ID + ".dpapi")
+    secret_file.parent.mkdir(parents=True)
+    secret_file.write_bytes(b"sk-real-secret-value-never-displayed")
+    stored = panel_data.collect("settings")
+    assert stored["credential_state"] == panel_data.CREDENTIAL_TEXT
+    assert stored["credential_state_class"] == "ok"
+    assert "sk-real-secret-value" not in json.dumps(stored, default=str)
+
+
 def test_connections_live_runtime_and_recovery_tail(isolated, monkeypatch, tmp_path):
     monkeypatch.setattr(startup, "load_config",
                         lambda explicit, overrides: {"tunnel_id": TUNNEL_ID,
@@ -340,6 +403,39 @@ def test_capabilities_thirteen_recorded_rows(isolated):
     assert qualifications.count("Unsupported") == 3
 
 
+def test_capabilities_family_filter_narrows_rows(isolated):
+    data = panel_data.collect("capabilities", {"family": "fl_mixer"})
+    rows = data["capability_rows"]
+    assert len(rows) == 1
+    assert '<td class="mono">fl_mixer</td>' in rows[0]
+    # the select marks the active family; every family appears once
+    assert '<option value="fl_mixer" selected>fl_mixer</option>' in "".join(data["family_options"])
+    assert '<option value="">All families</option>' in "".join(data["family_options"])
+    assert data["q"] == ""
+
+
+def test_capabilities_substring_filter(isolated):
+    data = panel_data.collect("capabilities", {"q": "EQ read/write"})
+    assert len(data["capability_rows"]) == 1
+    assert "3-band EQ" in data["capability_rows"][0]
+    # case-insensitive
+    data2 = panel_data.collect("capabilities", {"q": "eq READ"})
+    assert len(data2["capability_rows"]) == 1
+    # combined filters compose
+    none = panel_data.collect("capabilities", {"family": "fl_mixer", "q": "slayer"})
+    assert len(none["capability_rows"]) == 1
+    assert "No capabilities rows match" in none["capability_rows"][0]
+
+
+def test_capabilities_unknown_family_shows_no_match_row(isolated):
+    data = panel_data.collect("capabilities", {"family": "fl_nonexistent"})
+    assert len(data["capability_rows"]) == 1
+    assert 'colspan="6"' in data["capability_rows"][0]
+    assert "No capabilities rows match" in data["capability_rows"][0]
+    # an unknown family marks nothing selected — not even "All families"
+    assert "selected" not in "".join(data["family_options"])
+
+
 # ---------------------------------------------------------------------------
 # Activity — receipt-based rows, unresolved receipts, persisted journal
 # ---------------------------------------------------------------------------
@@ -399,6 +495,98 @@ def test_activity_persisted_journal_rows(isolated, monkeypatch, tmp_path):
     # newest first, exactly like ActionJournal.history()
     assert rows_html.index("mix_session") < rows_html.index("fl_patterns_step")
     assert data["unresolved"] == []
+
+
+def test_activity_result_and_substring_filters(isolated, monkeypatch, tmp_path):
+    from fl_studio_mcp.action_journal import ActionJournal
+
+    journal_path = tmp_path / "journal.json"
+    journal = ActionJournal(persist_path=str(journal_path))
+    journal.record("fl_patterns_step", {"pattern": 2}, result={"ok": True})
+    journal.record("mix_session", {}, ok=False, error="checkpoint restore failed")
+    journal.record("samples_search", {}, result={"ok": True})
+    monkeypatch.setenv("FLMCP_JOURNAL_PERSIST", "1")
+    monkeypatch.setenv("FLMCP_JOURNAL_PATH", str(journal_path))
+    closed_bridge(monkeypatch)
+
+    ok_only = panel_data.collect("activity", {"result": "ok"})
+    rows_html = "".join(ok_only["activity_rows"])
+    assert "fl_patterns_step" in rows_html and "samples_search" in rows_html
+    assert "mix_session" not in rows_html
+    # the select marks the active result; options come from the real word set
+    joined = "".join(ok_only["result_options"])
+    assert '<option value="ok" selected>ok</option>' in joined
+    assert '<option value="">All results</option>' in joined
+    assert 'value="failed"' in joined and 'value="abandoned"' in joined
+
+    by_name = panel_data.collect("activity", {"q": "mix_session"})
+    assert len(by_name["activity_rows"]) == 1
+    assert "mix_session" in by_name["activity_rows"][0]
+
+    no_match = panel_data.collect("activity", {"result": "ok", "q": "mix_session"})
+    assert len(no_match["activity_rows"]) == 1
+    assert 'colspan="5"' in no_match["activity_rows"][0]
+    assert "No activity rows match" in no_match["activity_rows"][0]
+
+
+def test_activity_unfiltered_empty_state_unchanged(isolated, monkeypatch):
+    closed_bridge(monkeypatch)
+    data = panel_data.collect("activity", {})
+    assert len(data["activity_rows"]) == 1
+    assert "no recorded operations" in data["activity_rows"][0]
+    assert "No activity rows match" not in data["activity_rows"][0]
+
+
+def test_activity_unresolved_filter_matches_display_word(isolated, monkeypatch):
+    """Filter lane regression: the "Unresolved" option value is display-cased
+    while the filter was compared one-sidedly casefolded — selecting it showed
+    'No activity rows match' exactly when an operator-blocking receipt existed."""
+    monkeypatch.setattr(bridge_client, "BridgeClient",
+                        make_bridge(error="bridge unavailable", receipt=PENDING_RECEIPT))
+    data = panel_data.collect("activity", {"result": "Unresolved"})
+    rows_html = "".join(data["activity_rows"])
+    assert "transport.setTempo" in rows_html  # the pending receipt row matches
+    assert "No activity rows match" not in rows_html
+    # lowercase URL form selects the same rows and marks the option selected
+    data2 = panel_data.collect("activity", {"result": "unresolved"})
+    assert "transport.setTempo" in "".join(data2["activity_rows"])
+    assert '<option value="Unresolved" selected>Unresolved</option>' in "".join(data2["result_options"])
+
+
+def test_fallback_supplies_filter_keys_when_providers_raise(isolated, monkeypatch):
+    """Adversarial lane regression: the capabilities/activity _fallback dicts
+    must satisfy the filter template keys too, or a provider crash renders an
+    empty <select> and a wiped search box."""
+    def _boom(query=None):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(panel_data, "_capabilities", _boom)
+    monkeypatch.setattr(panel_data, "_activity", _boom)
+    caps = panel_data.collect("capabilities")
+    assert caps["family_options"] and any("All families" in o for o in caps["family_options"])
+    assert caps["q"] == ""
+    act = panel_data.collect("activity")
+    assert act["result_options"] and any("All results" in o for o in act["result_options"])
+    assert act["q"] == ""
+
+
+def test_connections_credential_chip_class_follows_store(isolated, monkeypatch, tmp_path):
+    """Filter lane regression: the connections credential chip was hardcoded
+    ok-green; "Not detected" must render muted, stored renders ok."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(startup, "load_config",
+                        lambda explicit, overrides: {"tunnel_id": TUNNEL_ID,
+                                                     "profile": "full"})
+    closed_bridge(monkeypatch)
+    absent = panel_data.collect("connections")
+    assert absent["credential_state"] == "Not detected"
+    assert absent["credential_state_class"] == "muted"
+    secret_file = tmp_path / "FLStudioPluginPro" / (TUNNEL_ID + ".dpapi")
+    secret_file.parent.mkdir(parents=True)
+    secret_file.write_bytes(b"sk-not-displayed")
+    stored = panel_data.collect("connections")
+    assert stored["credential_state"] == panel_data.CREDENTIAL_TEXT
+    assert stored["credential_state_class"] == "ok"
 
 
 # ---------------------------------------------------------------------------
@@ -544,14 +732,16 @@ def test_not_applied_receipt_activity_row_is_resolved_and_muted():
     # operation and request id still attributable.
     from fl_studio_mcp import panel_data
 
-    rows = panel_data._receipt_rows({
+    entries = panel_data._receipt_entries({
         "status": "not_applied", "action": "pianoroll.callback", "request_id": "4182",
     })
-    assert len(rows) == 1
-    row = rows[0]
+    assert len(entries) == 1
+    searchable, result, row = entries[0]
+    assert result == "not applied"
     assert "not applied" in row
     assert '<span class="status muted"' in row
     assert "pianoroll.callback" in row and "4182" in row
+    assert "pianoroll.callback" in searchable  # the filter's searchable text
 
 
 # ---------------------------------------------------------------------------

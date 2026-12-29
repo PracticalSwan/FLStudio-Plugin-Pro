@@ -1,8 +1,9 @@
 """Real backend state for the control panel pages (`flmcp panel`).
 
-``collect(page)`` returns exactly the template keys docs/PANEL_CONTRACT.md
-lists for one page (overview / connections / capabilities / activity /
-settings). Every value comes from a real surface listed in docs/DESIGN.md
+``collect(page, query=None)`` returns exactly the template keys
+docs/PANEL_CONTRACT.md lists for one page (overview / connections /
+capabilities / activity / settings); ``query`` carries the page's GET filter
+parameters. Every value comes from a real surface listed in docs/DESIGN.md
 ("Real backend state per page"); no status is invented.
 
 Bounding: every provider is bounded so the panel never hangs with FL closed —
@@ -247,7 +248,13 @@ def _credential_state(tunnel_id: str) -> tuple[str, str]:
         stored = path.is_file()
     except OSError:
         return _UNKNOWN, _MUTED
-    return CREDENTIAL_TEXT, _OK if stored else _MUTED
+    # The text must follow the store's existence, never lead it: an enrolled
+    # tunnel without a stored key is "Not detected" (caught by the settings
+    # credential test — the old code returned the stored text with a muted
+    # class, inventing state the store did not back).
+    if stored:
+        return CREDENTIAL_TEXT, _OK
+    return "Not detected", _MUTED
 
 
 # ---------------------------------------------------------------------------
@@ -300,12 +307,31 @@ _CAPABILITY_ROWS = (
 )
 
 
-def _capability_rows() -> list[str]:
+def _capability_families() -> list[str]:
+    """Registry families in first-appearance order (drives the filter select)."""
+    seen: list[str] = []
+    for family, _, _, _, _, _, _ in _CAPABILITY_ROWS:
+        if family not in seen:
+            seen.append(family)
+    return seen
+
+
+def _capability_rows(family: str = "", q: str = "") -> list[str]:
+    """Rows for the capabilities table, optionally narrowed by the GET filter:
+    an exact registry family and/or a case-insensitive substring across the
+    row's joined text columns. An unknown family or a non-matching query
+    yields no rows (the template shows the honest no-match row)."""
+    needle = q.strip().casefold()
     rows = []
-    for family, capability, qualification, cls, restriction, deps, limits in _CAPABILITY_ROWS:
+    for family_name, capability, qualification, cls, restriction, deps, limits in _CAPABILITY_ROWS:
+        if family and family_name != family:
+            continue
+        if needle and needle not in " ".join(
+                (family_name, capability, qualification, restriction, deps, limits)).casefold():
+            continue
         rows.append(
             "<tr>"
-            f'<td class="mono">{_esc(family)}</td>'
+            f'<td class="mono">{_esc(family_name)}</td>'
             f"<td>{_esc(capability)}</td>"
             f"<td>{_status_chip(qualification, cls)}</td>"
             f"<td>{_esc(restriction)}</td>"
@@ -314,6 +340,18 @@ def _capability_rows() -> list[str]:
             "</tr>"
         )
     return rows
+
+
+def _options(options: list[str], selected: str, all_label: str) -> list[str]:
+    """Server-rendered <option> strings for a GET filter select (no page JS).
+    Returned as a list so render_template inserts them verbatim. ``selected``
+    is matched case-insensitively against the display values."""
+    parts = [f'<option value=""{" selected" if not selected else ""}>'
+             f"{_esc(all_label)}</option>"]
+    for value in options:
+        mark = " selected" if selected and value.casefold() == selected.casefold() else ""
+        parts.append(f'<option value="{_esc(value)}"{mark}>{_esc(value)}</option>')
+    return parts
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +419,7 @@ def _receipt_chip(receipt: dict) -> tuple[str, str]:
     return _RECEIPT_CHIP.get(str(receipt.get("status")), (_UNKNOWN, _MUTED))
 
 
-def _overview() -> dict:
+def _overview(query: dict | None = None) -> dict:
     ping, client, bridge_err = _probe_bridge()
     instances = _fl_instances()
     fl_running = instances > 0
@@ -435,17 +473,28 @@ def _overview() -> dict:
 
     tunnel_id_display = tunnel["tunnel_id"] or "not configured"
     recovery_note = tunnel["recovery_log_path"] or "no recovery log recorded"
+    compat = _compat(ping)
+    # Header chip: the FL detection truth, identical on every page (the UX
+    # lane caught the hardcoded "Not detected" contradicting a live body).
+    header_status, header_class = fl_status, fl_class
+    # A recorded run/pid without a live process is history — say so inline.
+    tunnel_run_display = tunnel["run"] or _DASH
+    tunnel_pid_display = tunnel["pid"] or _DASH
+    if tunnel["run"] and not tunnel["live"]:
+        tunnel_run_display += " (not running)"
 
     return {
+        "header_status": header_status, "header_status_class": header_class,
         "fl_status": fl_status, "fl_status_class": fl_class,
         "fl_edition": fl_edition, "fl_pid": fl_pid, "fl_api": fl_api,
         "bridge_status": bridge_status, "bridge_status_class": bridge_class,
         "bridge_protocol": bridge_protocol, "bridge_version": bridge_version,
-        "bridge_compat": _compat(ping),
+        "bridge_compat": compat,
+        "bridge_compat_class": _OK if compat == "Verified" else _MUTED,
         "tunnel_status": tunnel["status"], "tunnel_status_class": tunnel["class"],
         "tunnel_id": tunnel_id_display,
-        "tunnel_run": tunnel["run"] or _DASH,
-        "tunnel_pid": tunnel["pid"] or _DASH,
+        "tunnel_run": tunnel_run_display,
+        "tunnel_pid": tunnel_pid_display,
         "tunnel_recovery_note": recovery_note,
         "project_status": project_status, "project_status_class": project_class,
         "project_title": project["title"],
@@ -524,19 +573,31 @@ def _startup_config_values() -> dict:
     }
 
 
-def _connections() -> dict:
+def _header_state() -> tuple[str, str]:
+    """(word, class) for the shared header chip: the FL detection truth,
+    identical on every page so the header can never contradict the body."""
+    ping, _client, _err = _probe_bridge()
+    if ping is not None or _fl_instances() > 0:
+        return "Connected", _OK
+    return "Not detected", _MUTED
+
+
+def _connections(query: dict | None = None) -> dict:
     tunnel = _tunnel_state()
     credential_text, credential_class = _credential_state(tunnel["tunnel_id"])
     can_start = "1" if (os.name == "nt" and not tunnel["live"]) else ""
     can_stop = "1" if tunnel["live"] else ""
     tunnel_id_display = tunnel["tunnel_id"] or "not configured"
+    header_status, header_class = _header_state()
     return {
+        "header_status": header_status, "header_status_class": header_class,
         "stdio_clients": _stdio_client_rows(),
         "tunnel_status": tunnel["status"], "tunnel_status_class": tunnel["class"],
         "tunnel_state_note": tunnel["state_note"] or tunnel["status"],
         "tunnel_id": tunnel_id_display,
         "tunnel_profile": tunnel["profile"] or "read",
         "credential_state": credential_text,
+        "credential_state_class": credential_class,
         "supervisor_note": tunnel["supervisor_note"],
         "recovery_log_path": tunnel["recovery_log_path"] or "no recovery log recorded",
         "can_start": can_start,
@@ -576,15 +637,15 @@ def _unresolved_row(request_id: str, action: str, note: str) -> str:
             f"{_esc(note)}</span></td></tr>")
 
 
-def _journal_rows(limit: int = 25) -> tuple[list[str], str]:
-    """Rows from the persisted ActionJournal when persistence is on. The
-    panel process cannot read another process's in-memory journal, so without
-    FLMCP_JOURNAL_PERSIST only the receipt-based rows are shown (the caller
-    notes that)."""
+def _journal_entries(limit: int = 25) -> tuple[list[tuple[str, str, str]], str]:
+    """(searchable text, result word, rendered row) triples from the persisted
+    ActionJournal when persistence is on. The panel process cannot read another
+    process's in-memory journal, so without FLMCP_JOURNAL_PERSIST only the
+    receipt-based rows are shown (the caller notes that)."""
     from .action_journal import ActionJournal, default_journal_path
 
     if os.environ.get("FLMCP_JOURNAL_PERSIST", "").strip().casefold() not in _TRUTHY:
-        return [], ("the server Action Journal is in memory (default); set "
+        return [], ("The server Action Journal is in memory (default); set "
                     "FLMCP_JOURNAL_PERSIST=1 to show recorded operations here")
     path_env = os.environ.get("FLMCP_JOURNAL_PATH", "").strip()
     path = path_env or str(default_journal_path())
@@ -593,7 +654,7 @@ def _journal_rows(limit: int = 25) -> tuple[list[str], str]:
         data = journal.history(limit=limit)
     except Exception as exc:  # noqa: BLE001 - an unreadable journal is a note, not a crash
         return [], f"journal at {path} unreadable ({type(exc).__name__}: {exc})"
-    rows = []
+    entries = []
     for entry in data.get("entries", []):
         ok = entry.get("ok") is True
         status = entry.get("status") or ("completed" if ok else "failed")
@@ -605,10 +666,11 @@ def _journal_rows(limit: int = 25) -> tuple[list[str], str]:
             result, cls = "ok", _OK
         else:
             result, cls = "failed", _ERR
-        rows.append(_activity_row(_short_time(entry.get("timestamp", "")),
-                                  str(entry.get("tool", "")), result, cls,
-                                  "Unknown", _DASH))
-    return rows, ""
+        operation = str(entry.get("tool", ""))
+        entries.append((operation, result,
+                        _activity_row(_short_time(entry.get("timestamp", "")),
+                                      operation, result, cls, "Unknown", _DASH)))
+    return entries, ""
 
 
 _ACTIVITY_RESULT = {
@@ -627,10 +689,16 @@ _ACTIVITY_RESULT = {
     "invalid": ("unknown", _WARN),
 }
 
+# Distinct result words an activity row can carry — the filter select's
+# honest option set (derived, never hardcoded twice). "none" maps to None
+# (no receipt row at all) and is excluded.
+_ACTIVITY_RESULT_WORDS = sorted({pair[0] for pair in _ACTIVITY_RESULT.values()
+                                 if pair is not None})
 
-def _receipt_rows(receipt: dict) -> list[str]:
-    """The current receipt as one activity row (receipt-based evidence even
-    when the journal itself is in-memory elsewhere)."""
+
+def _receipt_entries(receipt: dict) -> list[tuple[str, str, str]]:
+    """The current receipt as one filterable activity entry (receipt-based
+    evidence even when the journal itself is in-memory elsewhere)."""
     status = str(receipt.get("status"))
     mapped = _ACTIVITY_RESULT.get(status)
     if mapped is None:
@@ -643,7 +711,8 @@ def _receipt_rows(receipt: dict) -> list[str]:
         request_id = str(receipt.get("request_id") or "")
         if request_id:
             operation = f"{operation}, request {request_id}"
-    return [_activity_row(_DASH, operation, result, cls, "Unknown", _DASH)]
+    return [(operation, result,
+             _activity_row(_DASH, operation, result, cls, "Unknown", _DASH))]
 
 
 def _unresolved_rows(receipt: dict) -> list[str]:
@@ -667,16 +736,39 @@ def _unresolved_rows(receipt: dict) -> list[str]:
     return []
 
 
-def _activity() -> dict:
+def _activity(query: dict | None = None) -> dict:
+    params = query or {}
+    result_filter = str(params.get("result") or "").strip().casefold()
+    q = str(params.get("q") or "").strip().casefold()
     receipt = _receipt()
-    journal_rows, note = _journal_rows()
-    rows = journal_rows + _receipt_rows(receipt)
+    journal_entries, note = _journal_entries()
+    # Keep (searchable text, result word, rendered row) together so the GET
+    # filter narrows real data instead of scraping rendered HTML.
+    entries: list[tuple[str, str, str]] = list(journal_entries)
+    entries.extend(_receipt_entries(receipt))
+    if result_filter:
+        # casefold both sides: the "Unresolved" display word must match its
+        # own option value (the filter lane caught the one-sided casefold).
+        entries = [e for e in entries if e[1].casefold() == result_filter]
+    if q:
+        entries = [e for e in entries if q in e[0].casefold()]
+    filtered = bool(result_filter or q)
+    rows = [html_row for _, _, html_row in entries]
     if not rows:
-        rows = [_activity_row(_DASH, "no recorded operations", "Unknown", _MUTED, "Unknown", _DASH)]
+        if filtered:
+            rows = [_no_match_row(5, "activity")]
+        else:
+            rows = [_activity_row(_DASH, "no recorded operations", "Unknown", _MUTED, "Unknown", _DASH)]
+    header_status, header_class = _header_state()
     data = {
+        "header_status": header_status, "header_status_class": header_class,
         "activity_rows": rows,
         "unresolved": _unresolved_rows(receipt),
-        "sample_note": _SAMPLE_NOTE,
+        "result_options": _options(_ACTIVITY_RESULT_WORDS, result_filter, "All results"),
+        "q": str(params.get("q") or "").strip(),
+        # The journal note rides on the always-rendered sample note so the
+        # template needs no empty-pill branch (UX lane: stray state-note).
+        "sample_note": (_SAMPLE_NOTE + " " + note) if note else _SAMPLE_NOTE,
     }
     if note:
         # Contract allows a note key when only receipt-based rows are shown.
@@ -904,8 +996,17 @@ def _doctor_report_path() -> str:
     return str(_managed_root() / "doctor-report.json")
 
 
-def _settings() -> dict:
+def _settings(query: dict | None = None) -> dict:
+    tunnel_id = ""
+    try:
+        tunnel_id = str(_tunnel_state().get("tunnel_id") or "")
+    except Exception:  # noqa: BLE001 - credential display never breaks the page
+        pass
+    credential_text, credential_class = _credential_state(tunnel_id)
+    wake_name, wake_ok, _wake_note = _wake_state()
+    header_status, header_class = _header_state()
     return {
+        "header_status": header_status, "header_status_class": header_class,
         "paths": _path_rows(),
         "midi_rows": _midi_rows(),
         "audio_deps": _audio_dep_rows(),
@@ -913,6 +1014,11 @@ def _settings() -> dict:
         "diagnostics_status": _diagnostic_rows(),
         "version": __version__,
         "doctor_report_path": _doctor_report_path(),
+        "credential_state": credential_text,
+        "credential_state_class": credential_class,
+        "wake_port_name": wake_name,
+        "wake_port_state": "Configured" if wake_ok else "Not detected",
+        "wake_port_class": _OK if wake_ok else _MUTED,
         "sample_note": _SAMPLE_NOTE,
         **_startup_config_values(),
     }
@@ -922,8 +1028,27 @@ def _settings() -> dict:
 # Dispatcher
 # ---------------------------------------------------------------------------
 
-def _capabilities() -> dict:
-    return {"capability_rows": _capability_rows(), "sample_note": _SAMPLE_NOTE}
+def _capabilities(query: dict | None = None) -> dict:
+    params = query or {}
+    family = str(params.get("family") or "").strip()
+    q = str(params.get("q") or "").strip()
+    rows = _capability_rows(family, q)
+    if not rows:
+        rows = [_no_match_row(6, "capabilities")]
+    header_status, header_class = _header_state()
+    return {
+        "header_status": header_status, "header_status_class": header_class,
+        "capability_rows": rows,
+        "family_options": _options(_capability_families(), family, "All families"),
+        "q": q,
+        "sample_note": _SAMPLE_NOTE,
+    }
+
+
+def _no_match_row(columns: int, page: str) -> str:
+    return (f'<tr><td colspan="{columns}"><span class="helper">No {page} rows '
+            f"match the active filter — clear the search or choose another "
+            f"value.</span></td></tr>")
 
 
 def _fallback(page: str, error: Exception) -> dict:
@@ -933,7 +1058,7 @@ def _fallback(page: str, error: Exception) -> dict:
     unknown = (_UNKNOWN, _MUTED)
     not_detected = ("Not detected", _MUTED)
     if page == "overview":
-        keys = {}
+        keys = {"header_status": "Not detected", "header_status_class": _MUTED}
         for key in ("fl_status", "bridge_status", "tunnel_status", "project_status",
                     "operation_status"):
             word, cls = not_detected if key == "tunnel_status" else unknown
@@ -942,7 +1067,8 @@ def _fallback(page: str, error: Exception) -> dict:
         keys.update({
             "fl_edition": _UNKNOWN, "fl_pid": _UNKNOWN, "fl_api": _UNKNOWN,
             "bridge_protocol": _UNKNOWN, "bridge_version": _UNKNOWN,
-            "bridge_compat": _UNKNOWN, "tunnel_id": "not configured",
+            "bridge_compat": _UNKNOWN, "bridge_compat_class": _MUTED,
+            "tunnel_id": "not configured",
             "tunnel_run": _DASH, "tunnel_pid": _DASH,
             "tunnel_recovery_note": "no recovery log recorded",
             "project_title": _UNKNOWN, "project_channels": _UNKNOWN,
@@ -955,10 +1081,12 @@ def _fallback(page: str, error: Exception) -> dict:
         return keys
     if page == "connections":
         return {
+            "header_status": "Not detected", "header_status_class": _MUTED,
             "stdio_clients": [], "tunnel_status": not_detected[0],
             "tunnel_status_class": not_detected[1],
             "tunnel_state_note": reason, "tunnel_id": "not configured",
             "tunnel_profile": "read", "credential_state": _UNKNOWN,
+            "credential_state_class": _MUTED,
             "supervisor_note": reason, "recovery_log_path": "no recovery log recorded",
             "can_start": "1" if os.name == "nt" else "", "can_stop": "",
             "config_profile": "full", "config_client": "", "config_tunnel_id": "",
@@ -968,17 +1096,29 @@ def _fallback(page: str, error: Exception) -> dict:
             "sample_note": _SAMPLE_NOTE,
         }
     if page == "capabilities":
-        return {"capability_rows": [], "sample_note": _SAMPLE_NOTE}
+        return {
+            "header_status": "Not detected", "header_status_class": _MUTED,
+            "capability_rows": [], "sample_note": _SAMPLE_NOTE,
+            "family_options": _options(_capability_families(), "", "All families"),
+            "q": "",
+        }
     if page == "activity":
         return {
+            "header_status": "Not detected", "header_status_class": _MUTED,
             "activity_rows": [_activity_row(_DASH, "activity unavailable", "unknown", _WARN, "Unknown", _DASH)],
             "unresolved": [], "sample_note": _SAMPLE_NOTE, "note": reason,
+            "result_options": _options(_ACTIVITY_RESULT_WORDS, "", "All results"),
+            "q": "",
         }
     if page == "settings":
         return {
+            "header_status": "Not detected", "header_status_class": _MUTED,
             "paths": [], "midi_rows": [], "audio_deps": [], "startup_prefs": [],
             "diagnostics_status": [], "version": __version__,
             "doctor_report_path": _doctor_report_path(),
+            "credential_state": _UNKNOWN, "credential_state_class": _MUTED,
+            "wake_port_name": "fLMCP", "wake_port_state": _UNKNOWN,
+            "wake_port_class": _MUTED,
             "config_profile": "full", "config_client": "", "config_tunnel_id": "",
             "config_tempos": "", "config_midi_port": "",
             "sample_note": _SAMPLE_NOTE, "note": reason,
@@ -986,11 +1126,13 @@ def _fallback(page: str, error: Exception) -> dict:
     return {"sample_note": _SAMPLE_NOTE, "note": reason}
 
 
-def collect(page: str) -> dict:
+def collect(page: str, query: dict | None = None) -> dict:
     """The template keys for one panel page, from the real surfaces only.
 
-    Raises ValueError("unknown page") for a page name outside the contract;
-    every other failure collapses into the design's truthful states.
+    ``query`` carries the page's GET filter parameters (capabilities:
+    family/q, activity: result/q); providers ignore unknown keys. Raises
+    ValueError("unknown page") for a page name outside the contract; every
+    other failure collapses into the design's truthful states.
     """
     name = str(page).strip().casefold()
     provider = {
@@ -1003,7 +1145,7 @@ def collect(page: str) -> dict:
     if provider is None:
         raise ValueError("unknown page")
     try:
-        data = provider()
+        data = provider(query)
     except Exception as exc:  # noqa: BLE001 - rule 2: providers never break the panel
         data = _fallback(name, exc)
     return data

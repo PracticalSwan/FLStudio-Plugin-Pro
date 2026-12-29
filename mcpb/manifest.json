@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "flmcp",
   "display_name": "fLMCP — FL Studio",
-  "version": "1.0.0+batch13.6",
+  "version": "1.0.0+batch13.7",
   "description": "Control FL Studio 2026 (tested 26.2.1): transport, mixer, piano roll, project memory, versioned FLP edits and preset grafting.",
   "long_description": "Control FL Studio from MCP clients: compose piano-roll parts, mix with checkpoints, render saved projects, and analyze loudness, stereo image and tonal balance. Start FL Studio with your project open first, install the wheel from the same checkout, run `flmcp install` to set up the controller and Piano Roll scripts, then launch `flmcp start` for the dedicated tunnel (it refuses while FL is closed by design) and verify with `flmcp doctor`. Keep projects under Documents\\Image-Line\\FL Studio\\Projects. Current platform and feature limits: docs/LIMITATIONS.md.",
   "author": {

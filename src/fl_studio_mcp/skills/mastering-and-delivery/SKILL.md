@@ -78,7 +78,9 @@ The full delivery-target table, with the source named per row, lives in
   FL stays open and, with default `calibrate: true`, holds FL Studio's
   native Master peak meter over the same window and reports
   the calibration block's `capture_offset_db` (captured true peak minus
-  native master peak). Within +/-1 dB the capture is `capture_trusted: true`; larger
+  native master peak; the field is absent when the native meter is silent
+  and `capture_trusted` is then false). Within +/-1 dB the capture is
+  `capture_trusted: true`; larger
   offsets mean the capture path sits below/above FL's output (measured live
   2026-12-28: the Windows process-loopback backend sat ~9.5 dB below FL's
   meter on an FL Studio ASIO setup, while the desktop-loopback path carried
@@ -115,7 +117,13 @@ report the gap instead of looping again.
 1. **Gate.** Mixing-balance acceptance checks pass. If not, stop.
 2. **Save.** `fl_project(action="save")` -> `{"ok": true, "status":
    "saved", "path": ..., "sha256": ..., "verified": true}`. An untitled
-   project cannot save this way — use FL's Save As first.
+   project cannot save this way — use FL's Save As first. If the save
+   returns `status: "unknown"` (a byte-identical no-op after script edits:
+   FL's dirty flag misses mixer/plugin-script writes), do not retry
+   blindly — reconcile the receipt locally (`flmcp recover
+   --acknowledge-inspected <request_id>`; `fl_reconnect` cannot
+   acknowledge save receipts) with operator disposition, or use File > Save
+   in FL, before continuing the loop.
 3. **Close FL.** Every FL instance must exit; `render` detects a running
    process and refuses.
 4. **Render.** `fl_project(action="render", args={"flp_path": P,

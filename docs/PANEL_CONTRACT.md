@@ -30,21 +30,28 @@ action returns immediately and status re-reads from the run directories.
 
 ## Modules
 
-- `src/fl_studio_mcp/panel_data.py` — `collect(page: str) -> dict` returning
-  the template keys for one page. Every key the templates use MUST come from
-  here (single source of the real values).
+- `src/fl_studio_mcp/panel_data.py` — `collect(page: str, query: dict | None
+  = None) -> dict` returning the template keys for one page; `query` carries
+  the page's GET filter parameters (capabilities: `family`/`q`, activity:
+  `result`/`q`) and unknown keys are ignored. Every key the templates use MUST
+  come from here (single source of the real values).
 - `src/fl_studio_mcp/panel_templates/` — the design pages converted to
   templates: `{{key}}` placeholders, `{{key | default}}`-free (defaults live in
   panel_data), one file per route (overview.html, connections.html,
   capabilities.html, activity.html, settings.html). The state variants stay
   static files served verbatim (they are design annotations, not runtime
-  states).
-- `src/fl_studio_mcp/panel.py` — the server: routes `/{page}.html`, static
-  `styles.css`, `/action/<name>` POST endpoints (tunnel-start, tunnel-stop,
-  doctor, profile, settings) each gated on `confirm=yes` and re-rendering the
-  page afterward (200 on success, 409 with the escaped reason on failure);
-  binds `127.0.0.1`, ephemeral port, logs one line to stderr, shuts down on
-  Ctrl+C.
+  states). The header Refresh/Diagnostics controls are links (Refresh
+  re-renders the page, Diagnostics opens capabilities.html); the capabilities
+  and activity tables filter through GET forms (`Apply filters`), never page
+  JS.
+- `src/fl_studio_mcp/panel.py` — the server: routes `/{page}.html` (the query
+  string reaches `collect` as a plain dict; actions are never reachable via
+  GET), static `styles.css`, `/action/<name>` POST endpoints (tunnel-start,
+  tunnel-stop, doctor, profile, settings) each gated on `confirm=yes` and
+  re-rendering the page afterward (200 on success, 409 with the escaped reason
+  on failure); binds `127.0.0.1`, ephemeral port, logs one line to stderr,
+  shuts down on Ctrl+C. The Settings page carries its own doctor form (same
+  `/action/doctor` code path).
   - `profile` (`POST /action/profile`, field `value` = `full|read|tempo`) —
     stores the remote profile used by the next `flmcp start` into the per-user
     start configuration.
@@ -58,9 +65,13 @@ action returns immediately and status re-reads from the run directories.
 
 ## Template data keys (page → keys; values from the real surfaces)
 
+Every page carries `header_status`/`header_status_class` (the FL-detection
+truth for the shared header chip — never hardcoded) and `sample_note`.
+
 - overview: `fl_status`, `fl_status_class`, `fl_edition`, `fl_pid`,
   `fl_api`, `bridge_status`, `bridge_status_class`, `bridge_protocol`,
-  `bridge_version`, `bridge_compat`, `tunnel_status`, `tunnel_status_class`,
+  `bridge_version`, `bridge_compat`, `bridge_compat_class`,
+  `tunnel_status`, `tunnel_status_class`,
   `tunnel_id`, `tunnel_run`, `tunnel_pid`, `tunnel_recovery_note`,
   `project_status`, `project_status_class`, `project_title`, `project_channels`,
   `project_patterns`, `project_mixer`, `operation_status`, `operation_status_class`,
@@ -68,23 +79,35 @@ action returns immediately and status re-reads from the run directories.
   `refreshed_at`, `sample_note` (sample-attachment hint line).
 - connections: `stdio_clients` (list of {name, config_path, status,
   status_class}), `tunnel_status`, `tunnel_status_class`, `tunnel_state_note`,
-  `tunnel_id`, `tunnel_profile`, `credential_state`, `supervisor_note`,
+  `tunnel_id`, `tunnel_profile`, `credential_state`, `credential_state_class`,
+  `supervisor_note`,
   `recovery_log_path`, `can_start`, `can_stop` ("1"/"" gating button disabled),
   `config_profile`, `config_client`, `config_tunnel_id`, `config_tempos`,
   `config_midi_port` (the stored tunnel-start configuration; no secrets),
   `profile_full_disabled`, `profile_read_disabled`, `profile_tempo_disabled`
   (attribute text disabling the active profile's switcher button),
   `sample_note` (sample-attachment hint line).
-- capabilities: `capability_rows` (list of {family, capability, qualification,
-  qualification_class, restriction, dependencies, limitations}) — sourced from
-  the recorded inventory (LIMITATIONS/CAPABILITIES), the same rows as the
-  design sample; `sample_note` (sample-attachment hint line).
-- activity: `activity_rows` (list of {time, operation, result, result_class,
-  client, duration}), `unresolved` (list of {request_id, action, note}) or empty,
-  `sample_note` (sample-attachment hint line).
+- capabilities: `capability_rows` (pre-rendered `<tr>` HTML; narrowed by the
+  GET filter: exact `family` and/or case-insensitive `q` substring across all
+  text columns, with an honest no-match row when nothing qualifies),
+  `family_options` (pre-rendered `<option>` list, active family marked),
+  `q` (escaped echo of the search text), `sample_note` (sample-attachment hint
+  line). Rows are sourced from the recorded inventory
+  (LIMITATIONS/CAPABILITIES).
+- activity: `activity_rows` (pre-rendered `<tr>` HTML from the persisted
+  journal plus the current receipt; narrowed by the GET filter: exact
+  `result` word and/or case-insensitive `q` substring, with an honest no-match
+  row when nothing qualifies), `unresolved` (pre-rendered rows) or empty,
+  `result_options` (pre-rendered `<option>` list derived from the real result
+  word set, active value marked), `q` (escaped echo), `sample_note`,
+  optional `note` when only receipt-based rows are shown.
 - settings: `paths` (list of {label, value, status, status_class, note}),
   `midi_rows`, `audio_deps` (list of {name, status, status_class, note}),
   `startup_prefs`, `diagnostics_status`, `version`, `doctor_report_path`,
+  `credential_state`/`credential_state_class` (the same collected DPAPI-store
+  truth the connections page shows — never hardcoded),
+  `wake_port_name`/`wake_port_state`/`wake_port_class` (the detected MIDI
+  wake-port truth, matching the MIDI table),
   `config_profile`, `config_client`, `config_tunnel_id`, `config_tempos`,
   `config_midi_port` (the stored tunnel-start configuration; no secrets),
   `sample_note` (sample-attachment hint line).
@@ -96,7 +119,9 @@ action returns immediately and status re-reads from the run directories.
   code paths the CLI exposes (startup stop/start-configuration storage, the
   detached `flmcp start` spawn, doctor) — nothing new is authorized.
 - No secrets in templates: the credential renders as the fixed
-  "Protected credential stored" text from panel_data, never the value.
+  "Protected credential stored" text from panel_data when the DPAPI store
+  exists, "Not detected" when it does not (the text follows the store's
+  existence, never leads it) — never the value.
 - Escape every injected value HTML-safely (the escaper is part of the
   template renderer; never `.format` raw HTML).
 - Action responses carry the complete escaped UTF-8 reason in the page.

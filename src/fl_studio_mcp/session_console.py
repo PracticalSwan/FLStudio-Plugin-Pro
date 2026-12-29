@@ -126,6 +126,15 @@ def record_meters(loudness_report: Any) -> dict[str, Any] | None:
         "true_peak_db": _first_num(loudness_report, "true_peak_dbtp", "true_peak_db"),
         "correlation": _first_num(loudness_report, "correlation"),
     }
+    # Capture-trust summary (b21): the console shows whether the displayed
+    # loudness comes from a meter-faithful capture or a corrected/untrusted
+    # one, so an operator never certifies from the wrong channel.
+    calibration = loudness_report.get("calibration")
+    if isinstance(calibration, dict) and "capture_trusted" in calibration:
+        meters["capture_trusted"] = bool(calibration.get("capture_trusted"))
+        offset = calibration.get("capture_offset_db")
+        if isinstance(offset, (int, float)) and not isinstance(offset, bool):
+            meters["capture_offset_db"] = round(float(offset), 2)
     if all(v is None for v in meters.values()):
         return None
     target = _first_num(loudness_report, "target_lufs")
@@ -355,6 +364,7 @@ _BODY = """
       <div class="gauge"><div class="name">True peak dBTP</div><div class="val" id="g-tp">–</div><div class="track"><div class="fill" id="f-tp"></div></div></div>
       <div class="gauge"><div class="name">Stereo correlation</div><div class="val" id="g-corr">–</div><div class="track"><div class="fill" id="f-corr"></div></div></div>
     </div>
+    <div class="legend" id="capture-trust" hidden></div>
   </section>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -788,6 +798,18 @@ _JS = r"""
       tp != null && tp > -1 ? "var(--bad)" : "var(--ok)");
     gauge("corr", corr, function (v) { return v.toFixed(2); }, corr == null ? 0 : (corr + 1) / 2,
       corr != null && corr < 0 ? "var(--bad)" : corr != null && corr < 0.3 ? "var(--warn)" : "var(--ok)");
+    var trust = $("capture-trust");
+    if (!trust) return;
+    if (m.capture_trusted === true) {
+      trust.hidden = false;
+      trust.textContent = "capture trusted (calibrated against FL's Master meter)";
+    } else if (m.capture_trusted === false) {
+      trust.hidden = false;
+      var off = (m.capture_offset_db == null ? "" : " " + (m.capture_offset_db > 0 ? "+" : "") + m.capture_offset_db + " dB vs FL meter;");
+      trust.textContent = "capture UNTRUSTED (" + off + " corrected values are advisory only - do not certify)";
+    } else {
+      trust.hidden = true;
+    }
   }
 
   function renderMorph() {

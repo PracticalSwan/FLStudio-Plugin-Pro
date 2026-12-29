@@ -12,7 +12,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from functools import cached_property
 from pathlib import Path
@@ -318,6 +318,35 @@ def _process_lock(path: Path, deadline: float) -> Iterator[None]:
             yield
         finally:
             release()
+
+@contextmanager
+def audition_guard(timeout: float = 5.0) -> Iterator[None]:
+    """Cross-process single flight for transport-mutating auditions.
+
+    Auditions (mixer_listen, mixer_peak_watch, mixer_compare_masking) mutate
+    transport state (play/stop/position/loop mode) and restore it afterward;
+    two concurrent auditions from two server processes sharing one FL Studio
+    instance interleave those restores into each other's measurement windows.
+    The in-process middleware lock already serializes one server process; this
+    byte-range lock (same never-delete idiom as _process_lock) extends the
+    single flight across processes. Contention waits up to `timeout` seconds
+    and then raises RPCError("audition", ...); a TimeoutError raised BY THE
+    GUARDED BODY (e.g. a hung capture) passes through unchanged - only lock
+    contention becomes the contention error.
+    Not reentrant: an audition that starts another audition deadlocks until
+    the wait deadline - no current path nests.
+    """
+    lock_path = paths.bridge_dir() / "audition.lock"
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_process_lock(lock_path, deadline))
+        except TimeoutError:
+            raise RPCError(
+                "audition",
+                "another audition is already in progress (mixer_listen / peak_watch / "
+                "compare_masking mutate transport); wait for it to finish") from None
+        yield
 
 
 @asynccontextmanager
@@ -841,6 +870,10 @@ class BridgeClient:
             if record.get("status") != "pending" or self.recovery_status() != record:
                 raise RPCError(_PIANO_ROLL_ACTION, "Piano Roll recovery reservation changed")
             self._persist_operation(record, status, deadline)
+
+    def audition_guard(self, timeout: float = 5.0):
+        """Cross-process single flight for transport-mutating auditions."""
+        return audition_guard(timeout)
 
     def _prepare_recovery(self, deadline):
         """Under the command lock, neutralize an abandoned unconsumed request."""

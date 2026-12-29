@@ -2,6 +2,17 @@ from __future__ import annotations
 
 import os
 
+from fl_studio_mcp.protocol import RPCError
+
+
+class AuditionGuardStub:
+    """Fakes that reach _watch_peaks share this no-op audition guard."""
+
+    def audition_guard(self):
+        from contextlib import nullcontext
+
+        return nullcontext()
+
 import pytest
 
 from fl_studio_mcp import fx_chains, mix_doctor
@@ -214,7 +225,7 @@ def test_bus_opportunity_requires_three_stems_with_direct_master_routes():
     assert not any(p.startswith("Ungrouped") for p in _problems(mix_doctor.diagnose(mixed)))
 
 
-class PeakClient:
+class PeakClient(AuditionGuardStub):
     def __init__(self, playing=False):
         self.playing = playing
         self.calls = []
@@ -261,7 +272,7 @@ def test_watch_peaks_leaves_running_playback_alone(monkeypatch):
     assert "transport.start" not in client.calls and "transport.stop" not in client.calls
 
 
-class SuspectPeakClient:
+class SuspectPeakClient(AuditionGuardStub):
     """Serves a device `suspect` over-unity flag for the Master track."""
 
     def __init__(self):
@@ -312,7 +323,7 @@ def test_peak_watch_reports_suspect_meter_state(monkeypatch):
     assert "meter_note" in result
 
 
-class HotInsertClient:
+class HotInsertClient(AuditionGuardStub):
     """Serves Kick (track 1) holding above 0 dBFS - normal pre-sum level."""
 
     def __init__(self):
@@ -350,7 +361,7 @@ def test_peak_watch_inserts_never_report_clipping(monkeypatch):
     assert master["over_0dbfs"] is False and master["clipping"] is False
 
 
-class LoadClient:
+class LoadClient(AuditionGuardStub):
     def __init__(self):
         self.calls = []
 
@@ -553,7 +564,7 @@ def test_watch_peaks_completes_when_playback_persists(monkeypatch):
     assert interrupted is False and samples > 0
 
 
-class _InstantPeaksClient:
+class _InstantPeaksClient(AuditionGuardStub):
     def __init__(self, tracks):
         self._tracks = tracks
 
@@ -591,3 +602,66 @@ def test_instant_peaks_exactly_unity_is_over_0dbfs_without_suspect(monkeypatch):
     entry = result["tracks"][0]
     assert entry["over_0dbfs"] is True and entry["clipping"] is True
     assert "suspect" not in entry
+
+
+class HostileRowsClient(AuditionGuardStub):
+    """Serves meter rows a version-skewed controller might emit."""
+
+    def __init__(self):
+        self.calls = []
+        self.n = 0
+
+    def call(self, action, **params):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False}
+        if action in ("transport.start", "transport.stop"):
+            return {"ok": True}
+        if action == "mixer.peaks":
+            self.n += 1
+            return {"tracks": [
+                {"track": "0", "left": 9e9, "right": 9e9},          # str track id
+                {"name": "NoTrack", "left": 1.0, "right": 1.0},     # missing track
+                {"track": True, "left": 5.0, "right": 5.0},         # bool track id
+                {"track": 2, "name": "Bass", "left": 0.3, "right": 0.1},
+                {"track": 0, "name": "Master", "left": float("nan"), "right": float("inf")},
+            ]}
+        return {}
+
+
+def test_watch_peaks_skips_hostile_rows_without_dying(monkeypatch):
+    client = HostileRowsClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    held, _names, _samples, _started, _interrupted, suspect = mixer_tools._watch_peaks(1.0, True)
+    # only the well-formed rows survive; NaN/Inf never enter held
+    assert set(held) == {2}
+    assert held[2] == pytest.approx(max(0.3, 0.1))
+    assert suspect == {}
+
+
+class StopFailsClient(AuditionGuardStub):
+    def __init__(self):
+        self.calls = []
+
+    def call(self, action, **params):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": False}
+        if action == "transport.stop":
+            raise RPCError("transport.stop", "bridge died before stop")
+        if action == "mixer.peaks":
+            return {"tracks": [{"track": 2, "name": "Bass", "left": 0.3, "right": 0.3}]}
+        return {}
+
+
+def test_watch_peaks_stop_failure_surfaced_not_masked(monkeypatch):
+    client = StopFailsClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    with pytest.raises(RPCError, match="bridge died before stop"):
+        mixer_tools._watch_peaks(1.0, True)
