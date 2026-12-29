@@ -209,74 +209,77 @@ def test_save_named_title_survives_transient_metadata_error(tmp_path, monkeypatc
     assert result["ok"] is True and result["status"] == "saved"
 
 
-def test_save_noop_recovered_by_tempo_nudge_and_redispatch(tmp_path, monkeypatch):
-    """b20: a script-edit-only save is a native no-op (FL's dirty flag misses
-    script edits) — bytes identical, dispatch returns, the tight poll fails.
-    The tool now reconciles the observed no-op receipt, dirties the project
-    with a benign native write (re-set the live tempo), re-dispatches, and
-    finishes with real persistence evidence."""
+@pytest.mark.parametrize("case", ["same", "switched", "late"])
+def test_save_noop_requires_operator_disposition_but_late_write_verifies(tmp_path, monkeypatch, case):
+    """An unchanged file cannot authenticate operator intent or a fresh save target."""
     target = tmp_path / "work.flp"
     updated = tmp_path / "updated.flp"
-    # The on-disk title must differ from the live metadata title so the
-    # pre-dispatch already-saved shortcut does not swallow the scenario; the
-    # window title is extension-less (like the live session) so the resolver
-    # uses the live fingerprint instead of refusing without one.
+    other = tmp_path / "other.flp"
     flp_builder.build_flp(target, tempo=120, title="OnDisk", dry_run=False)
     flp_builder.build_flp(updated, tempo=126, title="OnDisk", dry_run=False)
-    saved_state = {"persisted": False}   # first save: FL no-ops (clean flag)
-    calls = {"setTempo": 0, "save": 0, "ack": 0}
+    flp_builder.build_flp(other, tempo=110, title="Other", dry_run=False)
+    original = target.read_bytes()
+    other_original = other.read_bytes()
+    calls = {"setTempo": 0, "save": 0, "ack": 0, "finish": 0, "clock": 0}
 
     class Client:
         def recovery_status(self):
-            if calls["save"] >= 1:
-                return {"status": "unknown", "action": "project.save",
-                        "request_id": "124"}
+            if calls["save"]:
+                return {"status": "unknown", "action": "project.save", "request_id": "124"}
             return {"status": "none"}
 
         def finish_verified_save(self, request_id, path, before, *, live_fingerprint=None):
-            assert request_id == "125"
+            calls["finish"] += 1
+            assert case == "late" and request_id == "124" and path == target
+            assert before != flp_transaction._sha256_file(path)
             return {"ok": True, "status": "saved", "path": str(path),
                     "sha256": flp_transaction._sha256_file(path), "verified": True}
 
         def acknowledge_recovery(self, request_id, *, operator_disposition):
             calls["ack"] += 1
-            assert request_id == "124" and operator_disposition == "operator_acknowledged"
             return {"status": "operator_acknowledged"}
 
         def call(self, action, **params):
             if action == "meta.ping":
                 return {"ok": True, "pid": 10}
             if action == "transport.status":
-                return {"ok": True, "is_playing": False, "is_recording": False,
-                        "bpm": 120.0}
+                return {"ok": True, "is_playing": False, "is_recording": False, "bpm": 120.0}
             if action == "transport.setTempo":
                 calls["setTempo"] += 1
-                saved_state["persisted"] = True   # the nudge dirties the project
                 return {"ok": True, "bpm": params["bpm"]}
             if action == "project.metadata":
                 return {"title": "Base", "channel_count": 1, "pattern_count": 1,
                         "mixer_tracks": 18, "ppq": 96}
             if action == "project.changedFlag":
-                return {"ok": True, "flag": 0}   # script edits leave the flag clean
+                return {"ok": True, "flag": 0}
             assert action == "project.save", action
             calls["save"] += 1
-            if calls["save"] == 1:
-                return {"ok": False, "dispatched": True, "status": "dispatched",
-                        "request_id": "124"}
-            assert saved_state["persisted"] is True
-            target.write_bytes(updated.read_bytes())
+            if calls["save"] > 1:
+                (other if case == "switched" else target).write_bytes(updated.read_bytes())
             return {"ok": False, "dispatched": True, "status": "dispatched",
-                    "request_id": "125"}
+                    "request_id": str(123 + calls["save"])}
+
+    def monotonic():
+        calls["clock"] += 1
+        if calls["clock"] == 2 and case == "late":
+            target.write_bytes(updated.read_bytes())
+        return calls["clock"] * 4.0
 
     monkeypatch.setattr(project, "get_client", Client)
+    monkeypatch.setattr(project.time, "monotonic", monotonic)
     monkeypatch.setattr(fl_windows, "fl_main_window_title",
-                        lambda **kw: "Fresh session - FL Studio 2026")
+                        lambda **kw: "Other - FL Studio 2026" if case == "switched" and calls["save"]
+                        else "Fresh session - FL Studio 2026")
     monkeypatch.setattr(flp_transaction, "resolve_live_project_path",
-                        lambda **kw: {"ok": True, "path": str(target)})
+                        lambda **kw: {"ok": True, "path": str(other if kw["window_title"].startswith("Other") else target)})
     reg = Registrar()
     project.register(reg)
     result = reg.tools["project_save"]()
-    assert result["ok"] is True and result["status"] == "saved"
-    assert "tempo nudge" in result.get("note", "")
-    assert calls["setTempo"] == 1 and calls["save"] == 2 and calls["ack"] == 1
-    assert target.read_bytes() == updated.read_bytes()
+    assert calls["setTempo"] == 0 and calls["save"] == 1 and calls["ack"] == 0
+    assert other.read_bytes() == other_original
+    if case == "late":
+        assert result["ok"] is True and result["status"] == "saved"
+        assert calls["finish"] == 1 and target.read_bytes() == updated.read_bytes()
+    else:
+        assert result["ok"] is False and result["status"] == "unknown"
+        assert calls["finish"] == 0 and target.read_bytes() == original

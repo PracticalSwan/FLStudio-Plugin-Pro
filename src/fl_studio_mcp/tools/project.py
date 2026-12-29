@@ -626,66 +626,14 @@ def register(tools: ToolRegistrar) -> None:
                                             "post-poll re-check (FL wrote late)"}
         except (OSError, RPCError, ValueError):
             pass
-        # No-byte-change case: FL's own dirty flag misses Piano-Roll script
-        # edits (live finding 2026-12-23), so a script-edit-only save is a
-        # native no-op — bytes identical, receipt unknown. The no-op receipt is
-        # reconciled with the observed evidence (FL answered, nothing was
-        # written), then a benign native write (re-setting the live tempo)
-        # marks the project dirty so a re-dispatched save actually writes
-        # bytes and the sha-change proof can establish persistence. If FL is
-        # playing, the reconciliation is skipped and the failure below names
-        # the blocking receipt.
-        try:
-            after = flp_transaction._sha256_file(path)
-            flag = client.call("project.changedFlag")
-            if (after == before and type(flag.get("flag")) is int and flag["flag"] == 0
-                    and flp_parser.inspect_flp(path).get("ok") is True):
-                rec = client.recovery_status()
-                if rec.get("status") == "unknown" and rec.get("action") == "project.save" \
-                        and request_id is not None and rec.get("request_id") == request_id:
-                    client.acknowledge_recovery(
-                        request_id, operator_disposition="operator_acknowledged")
-                status_now = client.call("transport.status")
-                bpm = status_now.get("bpm") if isinstance(status_now, dict) else None
-                # the native setter accepts 10..522 BPM (device-verified range)
-                if type(bpm) in (int, float) and 10.0 <= bpm <= 522.0:
-                    client.call("transport.setTempo", bpm=float(bpm))
-                    result = client.call("project.save")
-                    if result.get("dispatched") is not True:
-                        return result
-                    retry_id = result.get("request_id")
-                    deadline = time.monotonic() + 3.0
-                    while time.monotonic() < deadline:
-                        title = fl_windows.fl_main_window_title(expected_pid=pid)
-                        if not title:
-                            break
-                        current = flp_transaction.resolve_live_project_path(
-                            window_title=title, live_fingerprint=live_fp,
-                            launch_args=launch_args)
-                        if current.get("ok") is not True or Path(current["path"]) != path:
-                            break
-                        flag = client.call("project.changedFlag")
-                        after = flp_transaction._sha256_file(path)
-                        if (type(flag.get("flag")) is int and flag["flag"] == 0
-                                and after != before
-                                and flp_parser.inspect_flp(path).get("ok") is True):
-                            if not isinstance(retry_id, str):
-                                break
-                            return {**client.finish_verified_save(
-                                        retry_id, path, before,
-                                        live_fingerprint=live_fp),
-                                    "note": ("the first save was a native no-op (FL's dirty "
-                                             "flag misses script edits); the tempo nudge "
-                                             "dirtied the project and the re-save wrote it")}
-                        time.sleep(0.1)
-        except (OSError, RPCError, ValueError):
-            pass
+        # Unchanged bytes do not establish persistence or operator disposition.
+        # Keep the original receipt unresolved and never write or re-dispatch
+        # merely to force a hash change: the live project may have changed.
         return {"ok": False, "status": "unknown", "error": "Save persistence not established",
-                "hint": ("Inspect FL Studio and the project file before retrying. If this "
-                         "session's edits were made through Piano Roll tools, FL's save can "
-                         "be a no-op (its dirty flag misses script edits): use File > Save "
-                         "once in FL Studio, then run save again. If a mutation receipt is "
-                         "blocking, reconcile it first (fl_reconnect / flmcp recover).")}
+                "hint": ("Inspect the exact FL Studio project and saved file. A byte-identical "
+                         "save may be a native no-op after script edits. Reconcile the original "
+                         "receipt locally (fl_reconnect / flmcp recover) with operator "
+                         "disposition before retrying or manually saving.")}
 
     @tools.write("Save Project As", destructive=True)
     def project_save_as(

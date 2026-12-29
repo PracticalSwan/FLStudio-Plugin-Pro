@@ -194,10 +194,10 @@ def test_pattern_length_native_clamp_is_refused_with_guidance(tmp_path, monkeypa
 
     async def exercise():
         async with Client(build_app()) as client:
-            result = await client.call_tool("pattern_set_length",
-                                            {"index": 1, "bars": 48})
-            assert result.is_error, result
-            exchange.assert_not_called()
+            for args in ({"index": 1, "steps": 513}, {"index": 1, "beats": 129}):
+                result = await client.call_tool("pattern_set_length", args)
+                assert result.is_error, result
+                exchange.assert_not_called()
 
     run(exercise)
 
@@ -215,6 +215,9 @@ def test_pattern_length_native_clamp_is_refused_with_guidance(tmp_path, monkeypa
 @pytest.mark.parametrize("args", [
     {"index": 1, "steps": 16},
     {"index": 1, "bars": 1},
+    {"index": 1, "bars": 40},
+    {"index": 1, "bars": 42},
+    {"index": 1, "bars": 64},
     {"index": 2, "beats": 2.5},
 ])
 def test_pattern_length_valid_arguments_reach_dispatch(tmp_path, monkeypatch, args):

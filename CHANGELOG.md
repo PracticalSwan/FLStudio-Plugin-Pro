@@ -5,6 +5,11 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Save recovery and meter-aware pattern length: a byte-identical save remains unresolved until
+  verified persistence or explicit local operator disposition; it no longer changes tempo or
+  dispatches a second save automatically. Bar-based pattern lengths are checked against the
+  native project meter and 512-step limit before the setter, rather than assuming 4/4.
+
 - Meter integrity, calibrated live loudness, and mastering-guide workflow (2026-12-29,
   build `1.0.0+batch13.6`): a ChatGPT v5.1 session surfaced two live measurement defects, both
   reproduced live and fixed. Impossible meter readings (master "4.2184" = +12.5 dB with a -1 dB
@@ -57,8 +62,8 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
   persistence re-check (FL's UI thread can write the save bytes after the 3 s window closes, e.g.
   when saving during playback) and, for script-edit-only sessions where FL's save is a native no-op
   (its dirty flag misses script edits), reconciles the observed no-op receipt, marks the project
-  dirty with a benign native write, and re-dispatches the save so the bytes actually land — instead
-  of stranding an opaque blocking unknown. The session console, compact router description and
+  dirty with a benign native write, and re-dispatches the save so the bytes actually land.
+  This recovery mechanism is superseded by the unresolved-receipt correction above. The session console, compact router description and
   server instructions now advertise the authored craft guides (`skill_read`) so remote clients read
   the mixing/mastering/arrangement guides before improvising; the guides' own stale 512-step
   loop-length claims were corrected.

@@ -1319,6 +1319,10 @@ def test_pattern_length_receipt_requires_matching_readback(idle, monkeypatch, ba
     ({"index": 1, "beats": 2.5}, {"index": 1, "requested_steps": 10, "length_steps": 10}, True),
     ({"index": 1, "beats": 2.5}, {"index": 1, "requested_steps": 11, "length_steps": 11}, False),
     ({"index": 1, "bars": 2}, {"index": 1, "requested_steps": 28, "length_steps": 28, "steps_per_bar": 14}, True),
+    ({"index": 1, "bars": 40}, {"index": 1, "requested_steps": 480, "length_steps": 480, "steps_per_bar": 12}, True),
+    ({"index": 1, "bars": 42}, {"index": 1, "requested_steps": 504, "length_steps": 504, "steps_per_bar": 12}, True),
+    ({"index": 1, "bars": 64}, {"index": 1, "requested_steps": 512, "length_steps": 512, "steps_per_bar": 8}, True),
+    ({"index": 1, "bars": 48}, {"index": 1, "requested_steps": 768, "length_steps": 512, "steps_per_bar": 16}, False),
     ({"index": 1, "bars": 2}, {"index": 1, "requested_steps": 28, "length_steps": 28, "steps_per_bar": None}, False),
 ])
 def test_pattern_length_receipt_checks_target_and_unit_conversion(idle, monkeypatch, args, returned, expected):
@@ -1328,6 +1332,33 @@ def test_pattern_length_receipt_checks_target_and_unit_conversion(idle, monkeypa
     assert result["ok"] is expected
     assert c.recovery_status()["status"] == ("acknowledged" if expected else "unknown")
 
+
+
+@pytest.mark.parametrize("bars,quarters,steps", [
+    (40, 3, 480), (42, 3, 504), (64, 2, 512),
+    (48, 4, None), (43, 3, None), (65, 2, None), (32, 5, None),
+])
+def test_pattern_bars_use_native_meter_before_setter(idle, monkeypatch, bars, quarters, steps):
+    calls = []
+    monkeypatch.setattr(idle.general, "getRecPPQ", lambda: 192)
+    monkeypatch.setattr(idle.general, "getRecPPB", lambda: 192 * quarters, raising=False)
+    monkeypatch.setattr(idle.general, "safeToEdit", lambda: True, raising=False)
+    monkeypatch.setattr(idle.patterns, "patternMax", lambda: 999, raising=False)
+    monkeypatch.setattr(idle.patterns, "setPatternLength",
+                        lambda i, value: calls.append((i, value)), raising=False)
+    monkeypatch.setattr(idle.patterns, "getPatternLength",
+                        lambda i: calls[-1][1], raising=False)
+    client = BridgeClient()
+    if steps is None:
+        with pytest.raises(RPCError, match="512"):
+            client.call("patterns.setLength", index=1, bars=bars)
+        assert calls == []
+        assert client.recovery_status()["status"] in ("none", "rejected")
+    else:
+        result = client.call("patterns.setLength", index=1, bars=bars)
+        assert result["ok"] is True and result["length_steps"] == steps
+        assert calls == [(1, steps)]
+        assert client.recovery_status()["status"] == "acknowledged"
 
 def test_remote_matching_generation_without_verified_binding_is_refused(idle):
     client = BridgeClient()

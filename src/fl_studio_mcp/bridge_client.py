@@ -138,8 +138,7 @@ def _check_pattern_length_result(params: dict, result: Any) -> Any:
     """Do not acknowledge a length change without matching native readback.
 
     FL's native setPatternLength clamps above 512 steps (verified live
-    2026-12-28), so the readback bound matches both the input bound and the
-    native clamp: a clamped write is refused as unverified instead of
+    2026-12-28), so the readback bound matches the native step cap: a clamped write is refused as unverified instead of
     silently passing."""
     if isinstance(result, dict) and result.get("ok") is False:
         return result
@@ -367,12 +366,10 @@ def _mutation_input_error(action, p):
                 return ("Expected a positive integer step count within 1..512 (FL's "
                         "native pattern loop length limit; longer arrangements need "
                         "multiple patterns)")
-        elif (not _bounded_duration(value, MAX_PATTERN_STEPS // 16 if unit == "bars"
+        # Bars depend on the live meter; only the native controller can
+        # convert them to steps and enforce the 512-step cap before mutation.
+        elif (not _bounded_duration(value, 2**31 - 1 if unit == "bars"
                                     else MAX_PATTERN_STEPS // 4) or value == 0):
-            if unit == "bars":
-                return ("Expected a positive finite length within FL's pattern loop cap "
-                        "(512 steps = 32 bars in 4/4); for longer arrangements use "
-                        "multiple patterns")
             return "Expected a positive finite numeric length within the supported range"
         elif unit == "beats" and round(value * 4) < 1:
             return "Length must convert to at least one step"
