@@ -323,6 +323,61 @@ def test_peak_watch_reports_suspect_meter_state(monkeypatch):
     assert "meter_note" in result
 
 
+class SilentPlaybackClient(AuditionGuardStub):
+    """The exact v5.3 live condition: the transport plays but FL's audio output
+    device is dead, so every meter reads 0.0 and the device-level silent filter
+    drops every row — mixer.peaks returns `tracks: []` for the whole window.
+    Transport is a state machine like the real device: start latches playing,
+    stop clears it."""
+
+    def __init__(self):
+        self.calls = []
+        self.playing = False
+        self.selection_active = False
+
+    def call(self, action, **params):
+        self.calls.append(action)
+        if action == "transport.status":
+            return {"is_playing": self.playing, "is_recording": False, "loop_mode": "song",
+                    "position_ticks": 0}
+        if action == "transport.start":
+            self.playing = True
+            return {"ok": True}
+        if action == "transport.stop":
+            self.playing = False
+            return {"ok": True}
+        if action in ("transport.setPosition", "arrangement.setSelection"):
+            if action == "arrangement.setSelection":
+                self.selection_active = True
+            return {"ok": True, "active": self.selection_active}
+        if action == "arrangement.selectionStatus":
+            return {"can_set": True, "active": self.selection_active, "start_tick": 0,
+                    "end_tick": 1, "ticks_per_bar": 384}
+        if action == "mixer.peaks":
+            return {"tracks": []}
+        return {}
+
+
+def test_peak_watch_names_silent_playback_instead_of_a_bare_empty_result(monkeypatch):
+    """v5.3 regression: `tracks: []` with hundreds of samples read as a
+    successful-but-silent measurement; an all-dead window must carry an
+    explicit meter_note instead (a dead audio device is not a mix verdict)."""
+    client = SilentPlaybackClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools, "METER_SETTLE", 0.0)
+    monkeypatch.setattr(mixer_tools, "PEAK_SAMPLE_INTERVAL", 0.0)
+    clock = iter([0.0] + [0.1 * i for i in range(1, 1000)])
+    monkeypatch.setattr(mixer_tools.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda s: None)
+    result = _tool("mixer_peak_watch")(seconds=1.0, start_bar=33, end_bar=49)
+    assert result["tracks"] == []
+    assert result["samples"] > 0
+    assert result["transport_interrupted"] is False
+    assert "meter_note" in result
+    assert "heard no audio" in result["meter_note"]
+    assert "gain decision" in result["meter_note"]
+
+
 class HotInsertClient(AuditionGuardStub):
     """Serves Kick (track 1) holding above 0 dBFS - normal pre-sum level."""
 

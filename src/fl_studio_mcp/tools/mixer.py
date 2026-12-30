@@ -1489,6 +1489,16 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             result["meter_note"] = ("at least one track read above 0 dBFS twice, 30 ms apart (the "
                                     "device re-read guard) - verify limiter bypass/input-gain state "
                                     "before trusting this as a mix-level reading")
+        if not tracks and samples and not interrupted:
+            # v5.3 live finding: FL played with a dead audio output (ASIO endpoint
+            # grab failed) — the transport ran, every meter stayed 0.0, and a bare
+            # `tracks: []` read as a successful-but-silent measurement. Say so.
+            result["meter_note"] = ("the window heard no audio — playback may not have been "
+                                    "running, FL's audio output device may have failed to "
+                                    "initialize (silent playback), or every source is muted: "
+                                    "verify transport, FL's audio device and channel/track "
+                                    "enable state; this is NOT a silent-mix verdict and must "
+                                    "not feed any gain decision")
         if interrupted:
             result["hint"] = ("playback stopped externally during the measurement window "
                               "(operator interaction or device close): peaks cover only the "

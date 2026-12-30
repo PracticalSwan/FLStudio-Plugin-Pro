@@ -5,6 +5,24 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- v5.3 connector-blocker resolution (2026-12-30, build `1.0.0+batch13.8`): the ChatGPT v5.3 session
+  blocked at Step 4 with `mixer_peak_watch` returning `tracks: []` despite hundreds of samples and no
+  transport interruption. Live investigation proved the tool was honest at every step: FL Studio itself
+  was in a zombie transport — the FL Studio ASIO wrapper failed to grab its WASAPI output endpoint on
+  relaunch, so the playhead never advanced (`position_ticks` frozen across a 2.5 s window) and all 17
+  mixer meters read exactly 0.0; the device-level silent filter therefore dropped every row. The repair
+  was environmental (a clean FL restart re-grabbed the stored Realtek endpoint; the registry value was
+  verified correct at rest and left unchanged), and both previously failing calls were re-verified live
+  on the production arrangement (drop 33-49: 9 tracks, Master −4.4 dBFS, no suspect flags, no clipping;
+  intro 1-9: identical). The one justified contract hardening from the report was implemented:
+  `mixer_peak_watch` now attaches an explicit `meter_note` ("the window heard no audio — playback may
+  not have been running, FL's audio output device may have failed to initialize, or every source is
+  muted … must not feed any gain decision") whenever a completed, un-interrupted window measures no
+  tracks at all, instead of returning a bare successful-looking empty result. Verified: `mixer_listen`
+  already refuses `capture_trusted=true` whenever the native Master meter is unreadable (audited, no
+  change needed). Regression test models the dead-device transport as a state machine. Review lane:
+  no material findings.
+
 - Control-panel UI defect round (2026-12-30, build `1.0.0+batch13.7`): an operator-reported
   sweep (scrollbar resizing, middle alignment, text alignment, placement) probed all five panel
   pages at two viewports with a DOM overflow probe and fixed every confirmed defect. The viewport
