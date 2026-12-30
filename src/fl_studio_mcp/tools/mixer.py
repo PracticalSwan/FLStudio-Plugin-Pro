@@ -1464,6 +1464,10 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         Playlist bar range; use `mixer_peaks` for a zero-wait instant snapshot or
         `mixer_diagnose` for full problem detection with fix recommendations. Temporarily
         starts/stops playback and restores original playhead, loop mode, and Playlist selection.
+        A completed, un-interrupted window that measures no tracks at all carries `meter_note`
+        (the window heard no audio — playback may be silent because FL's audio output device
+        failed, not because the mix is silent): treat it as an environment failure and never
+        feed it into any gain decision.
         """
         with _section(start_bar, end_bar) as (section, was_playing):
             held, names, samples, started, interrupted, suspect = _watch_peaks(seconds, play or was_playing)
