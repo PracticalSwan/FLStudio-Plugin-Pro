@@ -218,11 +218,22 @@ h3.card-title {
   outline-offset: 2px;
 }
 
-.actions { display: flex; gap: var(--s2); justify-content: flex-end; margin-top: var(--s2); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s2); justify-content: flex-end; margin-top: var(--s2);
+  /* wrap instead of overflow: at wide-viewport grid widths a non-wrapping row spills
+     LEFT through the card's padding/border (flex-end pushes overflow to the start) */ }
 
 /* ---------- tables ---------- */
 
 table { width: 100%; border-collapse: collapse; }
+
+/* Wide tables (Activity) must scroll inside their card, never bleed past its
+   border: a block-level table takes a horizontal scrollbar at its own box
+   when min-content columns exceed the card width. Narrow tables are unchanged
+   (width stays 100%, nothing to scroll). */
+.card > table {
+  display: block;
+  overflow-x: auto;
+}
 
 th {
   text-align: left;
@@ -249,6 +260,11 @@ th, td { overflow-wrap: anywhere; }
 /* Short enum columns (family/name, qualification/result) never mid-break. */
 th:first-child, td:first-child,
 th:nth-child(3), td:nth-child(3) { white-space: nowrap; }
+
+/* A colspan cell is a full-width annotation row (unresolved-receipt notes),
+   not a short enum column: nowrap here made its note one unbreakable line
+   that set the whole table's min width past the card (round-8 UI audit). */
+td[colspan] { white-space: normal; }
 
 .table-toolbar > * { flex: 1 1 auto; min-width: 0; }
 .table-toolbar select { max-width: 280px; flex: 0 1 280px; }
