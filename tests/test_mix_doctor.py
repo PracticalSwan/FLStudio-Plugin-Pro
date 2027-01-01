@@ -442,6 +442,37 @@ def _tool(name):
     return registrar.tools[name]
 
 
+class LoadMixClient(LoadClient):
+    """loadEffect succeeds on the first call; records the follow-up slot state."""
+
+    def call(self, action, **params):
+        self.calls.append((action, params))
+        if action == "mixer.loadEffect":
+            return {"ok": True, "track": params["track"],
+                    "loaded": [{"slot": 1, "name": "Fruity Limiter"}]}
+        if action == "mixer.setSlot":
+            self.setslot = dict(params)
+            return {"track": params["track"], "slot": params["slot"]}
+        return {}
+
+
+def test_load_effect_enables_the_slot_and_restores_full_wet_mix(monkeypatch):
+    """Live-proven 2027-01-01: FL's launcher leaves a script-loaded slot at mix
+    0.01 (1% wet - inaudible); a human load starts it at 100%. The tool must
+    normalize the new slot to enabled + full wet itself."""
+    from fl_studio_mcp import plugin_database
+
+    monkeypatch.setattr(plugin_database, "resolve",
+                        lambda name, kind: plugin_database.PluginEntry(
+                            "Fruity Limiter", "effect", "Dynamics", "C:/db/Fruity Limiter.fst"))
+    client = LoadMixClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    result = _tool("mixer_load_effect")(track=0, plugin="fruity limiter")
+    assert result["ok"] is True
+    assert client.setslot == {"track": 0, "slot": 1, "enabled": True, "mix": 1.0}
+    assert result["slot_mix_normalized"] == [{"slot": 1, "enabled": True, "mix": 1.0, "ok": True}]
+
+
 def test_load_effect_stages_a_preset_from_another_drive(monkeypatch, tmp_path):
     import tempfile
     from pathlib import Path

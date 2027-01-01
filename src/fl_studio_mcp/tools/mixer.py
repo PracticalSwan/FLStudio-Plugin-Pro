@@ -1370,6 +1370,22 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                 result = client.call("mixer.loadEffect", track=track, preset=str(retry), fl_dir=fl_dir)
         result.pop("other_drive", None)
         result.pop("data_system", None)
+        # FL's audio-editor launcher leaves a newly loaded slot at mix 0.01 (1%
+        # wet) — a human dragging the same effect in starts it at 100%. Without
+        # this normalization every script-loaded effect is silently inaudible
+        # (live-proven 2027-01-01: a mastering limiter on slot 1 sat muted for a
+        # whole session). Enable + full wet, matching the human-load behavior.
+        normalized = []
+        for entry in result.get("loaded", []):
+            slot = entry.get("slot")
+            if slot is None:
+                continue
+            setslot = client.call("mixer.setSlot", track=track, slot=int(slot),
+                                  enabled=True, mix=1.0)
+            normalized.append({"slot": int(slot), "enabled": True, "mix": 1.0,
+                               "ok": bool(setslot.get("ok", True))})
+        if normalized:
+            result["slot_mix_normalized"] = normalized
         result["plugin"] = entry_name
         if preset_meta is not None:
             result["preset"] = preset_meta
