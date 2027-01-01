@@ -5,6 +5,15 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Panel UI round 8 (2027-01-01): an operator-reported defect probed to root cause — the Quick-actions
+  Connect button crossed its card's left border at wide viewports because the non-wrapping `.actions`
+  row overflowed when the auto-fit grid narrowed the card (flex-end pushes overflow out the left side);
+  buttons now wrap inside the box. The same sweep (5 pages × 3 viewports, border-crossing + page-overflow
+  + text-clip probes) caught two more: the Activity table visually escaped its card with unreachable
+  columns (wide card tables now scroll within their own box), and a `td:first-child` nowrap rule turned
+  the unresolved-receipt note row into one unbreakable line that set the table's min width past the card
+  (colspan rows now wrap). All pages re-verified clean at 1514/1920/1280 widths.
+
 - v5.3 connector-blocker resolution (2026-12-30, build `1.0.0+batch13.8`): the ChatGPT v5.3 session
   blocked at Step 4 with `mixer_peak_watch` returning `tracks: []` despite hundreds of samples and no
   transport interruption. Live investigation proved the tool was honest at every step: FL Studio itself
