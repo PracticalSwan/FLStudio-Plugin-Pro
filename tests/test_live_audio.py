@@ -561,6 +561,15 @@ def test_ducking_preference_snapshot_maps_registry_values(monkeypatch):
     assert live_audio.ducking_preference_snapshot() == "windows-default"
 
 
+def test_ducking_preference_snapshot_fails_soft_without_winreg(monkeypatch):
+    # CI regression (ubuntu, Python 3.13): auto-mode tests monkeypatch
+    # sys.platform to "win32" on hosts where the winreg module does not exist;
+    # the snapshot must fail soft to None, never raise ImportError.
+    monkeypatch.setattr(live_audio.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", None)  # `import winreg` raises ImportError
+    assert live_audio.ducking_preference_snapshot() is None
+
+
 # --- `auto` keeps FL's isolated capture even when it is silent (R3-M2) -----------
 
 

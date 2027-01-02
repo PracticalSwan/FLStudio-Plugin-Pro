@@ -807,7 +807,10 @@ def ducking_preference_snapshot() -> str | None:
             value, f"unknown({value})")
     except FileNotFoundError:
         return "windows-default"
-    except OSError:
+    except Exception:
+        # ModuleNotFoundError included: tests (and CI legs) monkeypatch
+        # sys.platform to "win32" on hosts where the winreg module does not
+        # exist at all — fail soft exactly like the endpoint snapshot sibling.
         log.debug("ducking preference read failed", exc_info=True)
         return None
 
