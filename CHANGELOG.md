@@ -5,6 +5,27 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Remote-verification capture round (2027-01-02, build `1.0.0+batch14.0`): a real ChatGPT verification
+  session against the 13.9 release exposed two product gaps, both fixed at the root. The live-capture
+  trust path gained named-cause diagnostics: `mixer_listen`'s preflight now reports FL's Windows
+  audio-session volume/mute and the communications-ducking preference (optional `pycaw` in the
+  `[audio]` extra — raw-ctypes session reads stay forbidden per the recorded AudioSes access
+  violation), a muted/attenuated FL session hard-fails the calibration with `fl_session_warning`
+  instead of returning silently wrong numbers, and a stable FL-only process-tap offset (≤3 dB,
+  healthy session) earns `capture_trusted` via `offset_explained` with certification-grade
+  `corrected_*`. The calibration offset itself was corrected to compare sample peak against FL's
+  sample-peak meter (true-peak intersample overshoot no longer pollutes the path-gain estimate),
+  `mixer_compare_masking` discloses a failed state restore instead of swallowing it, `inspect_flp`
+  carries the parsed bytes' sha256 for remote lineage checks, and `fl_skill_read` serves a skill's
+  reference files (genre packs, instruments map) that tunnel connectors previously could not fetch.
+  Version swept to `1.0.0+batch14.0` with offline gates green (release/build tests 47, ruff,
+  TOOLS.md check, flbench 50/50 strict, full suite). Live-qualified on this machine: ChatGPT-parity
+  Streamable HTTP round-trip (288 tools, bearer auth, wrong-token rejection), headed panel audit of
+  all five pages, the sample source-add → download → validate pipeline through the product tools,
+  and the root cause of the v5.6 blocked step — FL's Windows audio session sat muted at volume 0.0
+  (endpoint loopback captured foreign apps; the FL-only `wasapi_process` tap measured the same bars
+  −18.95 LUFS against the −17.99 certified render, repeatably, once the session was restored).
+
 - Mix-density release round (2027-01-02, build `1.0.0+batch13.9`): the version label moved across the
   eight release spots (pyproject, README, server.json, mcpb manifest + pyproject + pin, package
   `__init__`, bridge `BRIDGE_VERSION`, piano-roll `PIANO_ROLL_BUILD`) with the offline gates green

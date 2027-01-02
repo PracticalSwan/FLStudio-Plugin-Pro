@@ -5,6 +5,7 @@ by length, including extended typed events used in FL 26. No plugin is loaded.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import stat
@@ -268,7 +269,9 @@ def inspect_flp(path: str | Path) -> dict:
             data = stream.read(size + 1)
             if len(data) != size:
                 raise ValueError("FLP changed size while being read; retry on a stable saved copy")
-        return {**_inspect(data), "path": str(file)}
+        # Hash of the exact bytes parsed above: lets remote clients verify a
+        # known project lineage without shell access (sha256 of the saved file).
+        return {**_inspect(data), "sha256": hashlib.sha256(data).hexdigest(), "path": str(file)}
     except MemoryError:
         return {"ok": False, "path": str(file), "error": "Insufficient memory to inspect FLP"}
     except (ValueError, OSError, struct.error) as exc:

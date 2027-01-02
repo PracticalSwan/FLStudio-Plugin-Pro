@@ -29,6 +29,9 @@ except ImportError:  # Python 3.10
 PEAK_SAMPLE_INTERVAL = 0.05
 METER_SETTLE = 0.3  # after a start, the meters still hold the last level heard
 CAPTURE_JOIN_TIMEOUT = 30.0  # wait for a hung capture thread before failing the audition
+CAPTURE_TRUST_TOLERANCE_DB = 1.0  # |offset| within this of the native meter is trusted as-is
+CAPTURE_EXPLAINED_OFFSET_DB = 3.0  # FL-only taps may sit this low with a healthy session; corrected_* certify
+FL_SESSION_MIN_VOLUME = 0.95  # below this (or muted), FL's Windows session poisons every capture
 
 
 def _watch_peaks(seconds: float, play: bool) -> tuple[dict[int, float], dict[int, str], int, bool, bool, dict[int, bool]]:
@@ -2038,7 +2041,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         ] = None,
         calibrate: Annotated[
             bool,
-            Field(description="Hold FL Studio's native Master peak meter during the capture and report the capture level offset against it (default True). Captures within ±1 dB of the native meter are `trusted`; others get `corrected_*` loudness fields and must not be certified."),
+            Field(description="Hold FL Studio's native Master peak meter during the capture and report the capture level offset against it (default True). Captures within ±1 dB of the native meter are `trusted`; an FL-only process tap with a healthy FL session and a stable offset ≤3 dB is also trusted via `offset_explained` (its `corrected_*` fields are certification-grade); a muted/attenuated FL Windows session hard-fails with `fl_session_warning` and no usable numbers (needs the optional pycaw package); any other offset gets advisory `corrected_*` and must not be certified."),
         ] = True,
     ) -> dict[str, Any]:
         """Audition the live FL Studio mix without closing FL Studio and return full BS.1770 loudness, true peak, tonal balance, and stereo metrics.
@@ -2055,9 +2058,15 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
         native-master-peak. Capture paths are not all level-faithful (e.g. the Windows WASAPI
         process-loopback backend can sit several dB below FL's output on FL Studio ASIO setups,
         while endpoint loopback can carry device processing): offsets within ±1 dB leave the
-        capture `trusted`; larger linear offsets produce `corrected_integrated_lufs` /
-        `corrected_true_peak_dbtp` for mastering targets. Only a trusted capture certifies a
-        loudness number; measure the loud section (or full mix), never a quiet intro.
+        capture `trusted`; an FL-only process tap whose offset is bounded (≤3 dB) and whose FL
+        session is healthy is trusted via `offset_explained` with certification-grade
+        `corrected_integrated_lufs` / `corrected_true_peak_dbtp`; any other offset keeps
+        `capture_trusted: false` with advisory `corrected_*`. With the optional `pycaw`
+        package installed, the preflight also reports FL's Windows audio-session volume/mute
+        and the communications-ducking preference — a muted or attenuated FL session
+        hard-fails the calibration with `fl_session_warning` instead of returning silently
+        wrong numbers. Only a trusted capture certifies a loudness number; measure the loud
+        section (or full mix), never a quiet intro.
         """
         import importlib.util
         from ..live_audio import capture_live
@@ -2164,12 +2173,69 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                 if native_held.get(0):
                     calibration["native_master_peak_db"] = round(20 * math.log10(native_held[0]), 2)
                 tp = out["loudness"].get("true_peak_dbtp")
+                session = cap.get("fl_session_volume")
+                session_mute = cap.get("fl_session_mute")
+                # The named-cause warning applies to EVERY calibration outcome:
+                # a muted/attenuated FL session poisons even silent captures.
+                session_warning = None
+                if session is not None and (session_mute or session < FL_SESSION_MIN_VOLUME):
+                    session_warning = (
+                        f"FL Studio's Windows audio session is "
+                        f"{'MUTED' if session_mute else f'attenuated (volume {session})'}; live "
+                        "captures under-report FL while its internal meters stay healthy. "
+                        "Restore FL's volume in the Windows Volume Mixer to 1.0 and recapture.")
                 if tp is not None and native_held.get(0):
-                    offset = round(tp - calibration["native_master_peak_db"], 2)
+                    # Path gain must be measured sample-peak vs sample-peak: FL's
+                    # native meter is a sample-peak meter while the captured true
+                    # peak carries content-dependent intersample overshoot (batch14
+                    # audit P2) — measuring tp-vs-native could false-block a good
+                    # path or cancel out a bad one. corrected_true_peak_dbtp below
+                    # then subtracts a pure-gain offset from the true peak, which
+                    # stays algebraically honest.
+                    sp = out["loudness"].get("sample_peak_dbfs")
+                    offset = round((sp if sp is not None else tp)
+                                   - calibration["native_master_peak_db"], 2)
                     calibration["capture_offset_db"] = offset
-                    calibration["capture_trusted"] = abs(offset) <= 1.0
-                    if not calibration["capture_trusted"]:
-                        lufs = out["loudness"].get("integrated_lufs")
+                    lufs = out["loudness"].get("integrated_lufs")
+                    session = cap.get("fl_session_volume")
+                    session_mute = cap.get("fl_session_mute")
+                    if session is not None:
+                        calibration["fl_session_volume"] = session
+                        calibration["fl_session_mute"] = bool(session_mute)
+                    if cap.get("ducking_preference") is not None:
+                        calibration["ducking_preference"] = cap["ducking_preference"]
+                    # An FL-only tap (isolated process capture, never the
+                    # endpoint-retry mix) with a bounded offset and a healthy FL
+                    # session is calibration-grade after correction: the offset is
+                    # the documented process-tap attenuation (linear, repeatable -
+                    # live-proven 2027-01-02: two runs 0.15 dB apart), not foreign
+                    # content. Endpoint loopback can never earn this tier because
+                    # other apps' audio may dominate its mix while staying stable.
+                    fl_only = bool(cap.get("isolated")) and not cap.get("process_loopback_silent")
+                    if session_warning is not None:
+                        # Fail with the CAUSE, not just a bad offset: a muted or
+                        # attenuated FL session poisons every backend while FL's
+                        # internal meters look healthy (live-proven 2027-01-02).
+                        calibration["capture_trusted"] = False
+                        calibration["fl_session_warning"] = session_warning
+                    elif abs(offset) <= CAPTURE_TRUST_TOLERANCE_DB:
+                        calibration["capture_trusted"] = True
+                    elif (fl_only and session is not None
+                          and abs(offset) <= CAPTURE_EXPLAINED_OFFSET_DB):
+                        calibration["capture_trusted"] = True
+                        calibration["offset_explained"] = True
+                        if lufs is not None:
+                            calibration["corrected_integrated_lufs"] = round(lufs - offset, 2)
+                        calibration["corrected_true_peak_dbtp"] = round(tp - offset, 2)
+                        calibration["note"] = ("stable FL-only capture path carrying its documented "
+                                               "linear tap attenuation; corrected_* fields are the "
+                                               "certification-grade values")
+                        out["loudness"].setdefault("flags", []).append(
+                            f"FL-only capture path differs from FL's native meter by {offset:+.1f} dB "
+                            "(stable linear tap offset); certification-grade values are "
+                            "calibration.corrected_*.")
+                    else:
+                        calibration["capture_trusted"] = False
                         if lufs is not None:
                             calibration["corrected_integrated_lufs"] = round(lufs - offset, 2)
                         calibration["corrected_true_peak_dbtp"] = round(tp - offset, 2)
@@ -2186,12 +2252,16 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                                            "(silent meter or a metering error) while the capture "
                                            "held audio; the offset cannot be computed, so this "
                                            "capture must not be used for loudness decisions")
+                    if session_warning is not None:
+                        calibration["fl_session_warning"] = session_warning
                     out["loudness"].setdefault("flags", []).append(
                         "Native Master meter silent during a non-silent capture; loudness numbers "
                         "are uncalibrated.")
                 else:
                     calibration["capture_trusted"] = False
                     calibration["note"] = "captured audio was silent or had no measurable true peak"
+                    if session_warning is not None:
+                        calibration["fl_session_warning"] = session_warning
                 out["calibration"] = calibration
                 # The console gauges carry the trust badge, so the loudness dict
                 # must include the calibration block before it is recorded.
@@ -2283,6 +2353,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
 
         cap_a: dict[str, Any] | None = None
         cap_b: dict[str, Any] | None = None
+        report: dict[str, Any] | None = None
         try:
             with client.audition_guard():
                 cap_a = _capture_solo(track_a)
@@ -2296,6 +2367,7 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             return report
         finally:
             # Clear the active solo (even if capture failed on track_a) and restore mute/solo flags.
+            restore_error: str | None = None
             if last_soloed is not None:
                 try:
                     client.call("mixer.solo", track=last_soloed, solo=False)
@@ -2309,8 +2381,13 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
                     )
                     for offset in range(0, len(restore_edits), 16):
                         client.call_batch(restore_edits[offset : offset + 16])
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # Disclose instead of swallowing: a failed restore leaves the
+                    # mixer dirty while the report would otherwise read as if the
+                    # original solo/mute state survived (batch14 audit P3).
+                    restore_error = f"{type(exc).__name__}: {exc}"
+            if report is not None and restore_error is not None:
+                report["mixer_restore_error"] = restore_error
             for cap in (cap_a, cap_b):
                 if cap and cap.get("path"):
                     Path(cap["path"]).unlink(missing_ok=True)

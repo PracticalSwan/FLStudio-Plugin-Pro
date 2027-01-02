@@ -120,3 +120,68 @@ def test_parse_frontmatter_supports_nested_metadata_map():
     assert meta["metadata.genre"] == "techno"
     assert meta["metadata.bpm"] == "134"
     assert body.startswith("# Body")
+
+
+# --- batch14: reference files serve through the TOOL (tunnel connectors have no resources) ---
+
+
+def _payload(result):
+    payload = result.structured_content
+    if payload:
+        return payload
+    import json as _json
+
+    return _json.loads(result.content[0].text)
+
+
+def test_skill_reference_files_serve_through_the_tool(monkeypatch):
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+
+    async def exercise():
+        from mcp import Client
+
+        async with Client(build_app()) as client:
+            result = await client.call_tool("fl_skill_read", {
+                "name": "sound-selection-and-layering",
+                "file": "references/instruments-and-plugins.md"})
+            assert not result.is_error
+            payload = _payload(result)
+            assert payload["file"] == "references/instruments-and-plugins.md"
+            assert len(payload["text"]) > 500  # the instruments map is substantial
+
+    run(exercise)
+
+
+def test_skill_reference_traversal_and_missing_files_are_refused(monkeypatch):
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+
+    async def exercise():
+        from mcp import Client
+
+        async with Client(build_app()) as client:
+            for bad in ("../../../Documents/secret.md", "references/../../device_FLStudioMCP.py",
+                        "references/no-such-file.md"):
+                result = await client.call_tool("fl_skill_read", {
+                    "name": "sound-selection-and-layering", "file": bad})
+                assert result.is_error, f"fl_skill_read accepted {bad!r}"
+                blob = result.content[0].text
+                assert "relative path of simple names" in blob or "Unknown file" in blob
+
+    run(exercise)
+
+
+def test_skill_read_without_file_still_serves_skill_md(monkeypatch):
+    monkeypatch.setenv("FLMCP_TOOLSETS", "all")
+
+    async def exercise():
+        from mcp import Client
+
+        async with Client(build_app()) as client:
+            result = await client.call_tool("fl_skill_read", {
+                "name": "sound-selection-and-layering"})
+            assert not result.is_error
+            payload = _payload(result)
+            assert payload["text"].startswith("---")
+            assert "file" not in payload
+
+    run(exercise)

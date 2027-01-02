@@ -1,6 +1,6 @@
 [project]
 name = "flmcp-studio"
-version = "1.0.0+batch13.9"
+version = "1.0.0+batch14.0"
 description = "Control FL Studio from MCP clients: compose piano-roll parts, mix with checkpoints, render saved projects, and analyze loudness, stereo image and tonal balance."
 requires-python = ">=3.10"
 readme = "README.md"
@@ -38,6 +38,11 @@ audio = [
     "librosa>=0.10",
     "soundfile>=0.12",
     "sounddevice>=0.4.6",
+    # Windows audio-session diagnostics (FL session volume/mute preflight in
+    # mixer_listen). Raw-ctypes session enumeration access-violates inside
+    # AudioSes GetSession (docs/LIMITATIONS.md), so the proper COM wrapper is
+    # the only supported route; the feature degrades to absent fields without it.
+    "pycaw>=20240221 ; sys_platform == 'win32'",
 ]
 gui = [
     "dearpygui>=1.9",

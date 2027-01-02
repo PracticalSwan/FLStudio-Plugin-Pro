@@ -253,7 +253,8 @@ class _CalibrationClient:
         return {"ok": True}
 
 
-def _register_calibrated(monkeypatch, wav, true_peak_dbtp, integrated_lufs):
+def _register_calibrated(monkeypatch, wav, true_peak_dbtp, integrated_lufs, capture_extra=None,
+                         sample_peak_dbfs=None):
     client = _CalibrationClient()
     monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
     monkeypatch.setattr(mixer_tools.time, "sleep", lambda _s: None)
@@ -267,11 +268,17 @@ def _register_calibrated(monkeypatch, wav, true_peak_dbtp, integrated_lufs):
         import threading
 
         threading.Event().wait(0.05)
-        return {"ok": True, "path": str(wav), "silent_capture": False}
+        cap = {"ok": True, "path": str(wav), "silent_capture": False}
+        if capture_extra:
+            cap.update(capture_extra)
+        return cap
 
     monkeypatch.setattr(live_audio, "capture_live", fake_capture)
     monkeypatch.setattr(loudness, "report", lambda *a, **kw: {
-        "integrated_lufs": integrated_lufs, "true_peak_dbtp": true_peak_dbtp, "flags": []})
+        "integrated_lufs": integrated_lufs, "true_peak_dbtp": true_peak_dbtp,
+        # Default sp to tp: the legacy offset math (pre-domain-separation) holds.
+        "sample_peak_dbfs": sample_peak_dbfs if sample_peak_dbfs is not None else true_peak_dbtp,
+        "flags": []})
     reg = Registrar()
     mixer_tools.register(reg)
     return reg.tools["mixer_listen"], client
@@ -310,6 +317,248 @@ def test_mixer_listen_calibration_corrects_linear_offset_and_refuses_certificati
     assert cal["corrected_true_peak_dbtp"] == pytest.approx(-6.02, abs=0.2)
     assert "not be used to certify" in cal["note"]
     assert any("not certification-grade" in f for f in result["loudness"]["flags"])
+
+
+# --- session diagnostics trust tiers (batch14: capture failures name their cause) ---
+
+
+def test_mixer_listen_explained_fl_only_offset_trusts_corrected_values(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_tap.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-8.5, integrated_lufs=-14.0,
+        capture_extra={"isolated": True, "fl_session_volume": 1.0, "fl_session_mute": False,
+                       "ducking_preference": "do-nothing"})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    # Live-proven 2027-01-02: the FL-only process tap sits ~2.3 dB below FL's
+    # native meter, repeatably. With a healthy session that offset is explained
+    # and the corrected values become certification-grade.
+    assert cal["capture_trusted"] is True
+    assert cal["offset_explained"] is True
+    assert cal["capture_offset_db"] == pytest.approx(-2.48, abs=0.2)
+    assert cal["corrected_integrated_lufs"] == pytest.approx(-11.52, abs=0.2)
+    assert cal["corrected_true_peak_dbtp"] == pytest.approx(-6.02, abs=0.2)
+    assert "certification-grade" in cal["note"]
+    assert cal["fl_session_volume"] == 1.0
+    assert cal["fl_session_mute"] is False
+    assert cal["ducking_preference"] == "do-nothing"
+    assert any("certification-grade" in f for f in result["loudness"]["flags"])
+
+
+def test_mixer_listen_fl_session_mute_hard_fails_with_named_cause(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_muted.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-5.9, integrated_lufs=-12.0,
+        capture_extra={"isolated": True, "fl_session_volume": 0.0, "fl_session_mute": True})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    # Even a within-tolerance offset must NOT trust a muted session: FL's
+    # internal meters stay healthy while the captures hear other apps.
+    assert cal["capture_trusted"] is False
+    assert "MUTED" in cal["fl_session_warning"]
+    assert "Volume Mixer" in cal["fl_session_warning"]
+
+
+def test_mixer_listen_attenuated_fl_session_hard_fails_with_named_cause(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_ducked.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-5.9, integrated_lufs=-12.0,
+        capture_extra={"isolated": True, "fl_session_volume": 0.375, "fl_session_mute": False})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert "attenuated (volume 0.375)" in cal["fl_session_warning"]
+
+
+def test_mixer_listen_endpoint_loopback_cannot_earn_explained_trust(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_endp.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-8.5, integrated_lufs=-14.0,
+        capture_extra={"isolated": False, "fl_session_volume": 1.0, "fl_session_mute": False})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    # Endpoint loopback can carry other apps' audio while staying stationary,
+    # so a bounded offset alone never certifies it.
+    assert cal["capture_trusted"] is False
+    assert "not be used to certify" in cal["note"]
+
+
+def test_mixer_listen_fl_only_offset_beyond_explained_band_stays_uncertified(tmp_path, monkeypatch):
+    wav = _write_sine(tmp_path / "cal_deep.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-9.5, integrated_lufs=-14.0,
+        capture_extra={"isolated": True, "fl_session_volume": 1.0, "fl_session_mute": False})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert "not be used to certify" in cal["note"]
+
+
+def test_mixer_listen_offset_uses_sample_peak_domain(tmp_path, monkeypatch):
+    # Native Master meter is a SAMPLE-peak meter: the path-gain offset must
+    # compare sample peak vs sample peak, never true peak (intersample
+    # overshoot would pollute it — batch14 audit P2).
+    wav = _write_sine(tmp_path / "cal_domain.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=-5.0, integrated_lufs=-12.0,
+        sample_peak_dbfs=-5.9)
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    # From the sample peak: +0.12 dB -> trusted. From the true peak (+1.02)
+    # this capture would have been wrongly refused.
+    assert cal["capture_offset_db"] == pytest.approx(0.12, abs=0.2)
+    assert cal["capture_trusted"] is True
+
+
+def test_mixer_listen_silent_capture_with_muted_session_still_names_the_cause(tmp_path, monkeypatch):
+    # The named-cause warning must reach EVERY calibration outcome: a muted
+    # session poisons even a silent capture (true peak None -> silent branch).
+    wav = _write_sine(tmp_path / "cal_silent.wav", 440.0, seconds=0.5)
+    listen, _ = _register_calibrated(
+        monkeypatch, wav, true_peak_dbtp=None, integrated_lufs=None,
+        capture_extra={"isolated": True, "fl_session_volume": 0.0, "fl_session_mute": True})
+    result = listen(seconds=1.0)
+    cal = result["calibration"]
+    assert cal["capture_trusted"] is False
+    assert "captured audio was silent" in cal["note"]
+    assert "MUTED" in cal["fl_session_warning"]
+
+
+def test_mixer_compare_masking_discloses_failed_restore(tmp_path, monkeypatch):
+    wav_a = _write_sine(tmp_path / "ra.wav", 85.0, amp=0.3, seconds=0.6)
+    wav_b = _write_sine(tmp_path / "rb.wav", 92.0, amp=0.28, seconds=0.6)
+    wavs = iter([wav_a, wav_b])
+
+    class FakeClient:
+        def audition_guard(self):
+            from contextlib import nullcontext
+
+            return nullcontext()
+
+        def call(self, action, **p):
+            if action == "mixer.allTracks":
+                return {"tracks": [
+                    {"index": 0, "name": "Master", "is_muted": False, "is_solo": False},
+                    {"index": 1, "name": "Kick", "is_muted": False, "is_solo": False},
+                    {"index": 2, "name": "Bass", "is_muted": False, "is_solo": False},
+                ]}
+            if action == "transport.status":
+                return {"is_playing": False, "is_recording": False,
+                        "position_ticks": 0, "loop_mode": "song"}
+            return {"ok": True}
+
+        def call_batch(self, edits):
+            raise RuntimeError("bridge offline mid-restore")
+
+    client = FakeClient()
+    monkeypatch.setattr(mixer_tools, "get_client", lambda: client)
+    monkeypatch.setattr(mixer_tools.time, "sleep", lambda _: None)
+    monkeypatch.setattr(live_audio, "capture_live", lambda seconds, **kw: {
+        "ok": True, "path": str(next(wavs)), "silent_capture": False, "temporary": True,
+    })
+    reg = Registrar()
+    mixer_tools.register(reg)
+    res = reg.tools["mixer_compare_masking"](track_a=1, track_b=2, seconds=1.0)
+    # The analysis still ships, but the failed restore is disclosed, never swallowed.
+    assert "bridge offline mid-restore" in res["mixer_restore_error"]
+
+
+# --- Windows session preflight diagnostics ---------------------------------------
+
+
+def test_capture_live_preflight_carries_fl_session_and_ducking(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_audio.sys, "platform", "win32")
+    monkeypatch.setattr(live_audio, "capture_wasapi_loopback", lambda seconds, target, device=None: {
+        "ok": True, "backend": "wasapi", "path": str(target), "device": "Speakers",
+        "silent_capture": False})
+    monkeypatch.setattr(live_audio, "endpoint_volume_snapshot",
+                        lambda: {"endpoint_volume": 1.0, "endpoint_mute": False})
+    monkeypatch.setattr(live_audio, "fl_session_volume_snapshot",
+                        lambda: {"fl_session_pid": 4321, "fl_session_volume": 0.375,
+                                 "fl_session_mute": True})
+    monkeypatch.setattr(live_audio, "ducking_preference_snapshot", lambda: "do-nothing")
+    info = live_audio.capture_live(0.5, output_path=str(tmp_path / "pre.wav"), backend="wasapi")
+    assert info["fl_session_volume"] == 0.375
+    assert info["fl_session_mute"] is True
+    assert info["fl_session_pid"] == 4321
+    assert info["ducking_preference"] == "do-nothing"
+
+
+def test_fl_session_volume_snapshot_degrades_without_pycaw(monkeypatch):
+    import importlib.util
+
+    monkeypatch.setattr(live_audio.sys, "platform", "win32")
+    real_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name: None if name == "pycaw" else real_find_spec(name))
+    assert live_audio.fl_session_volume_snapshot() is None
+
+
+def test_fl_session_volume_snapshot_reads_the_fl_session(monkeypatch):
+    import types
+
+    class _Volume:
+        def GetMasterVolume(self):
+            return 0.5
+
+        def GetMute(self):
+            return False
+
+    class _Session:
+        ProcessId = 4321
+        SimpleAudioVolume = _Volume()
+
+    class _Utilities:
+        @staticmethod
+        def GetAllSessions():
+            return [_Session()]
+
+    fake_pycaw = types.ModuleType("pycaw")
+    fake_pycaw_pycaw = types.ModuleType("pycaw.pycaw")
+    fake_pycaw_pycaw.AudioUtilities = _Utilities
+    fake_pycaw.pycaw = fake_pycaw_pycaw
+    # find_spec() reads module.__spec__ for names already in sys.modules; a bare
+    # ModuleType has none and would make the probe fail soft to None.
+    import importlib.machinery
+
+    fake_pycaw.__spec__ = importlib.machinery.ModuleSpec("pycaw", None)
+    fake_pycaw.__path__ = []
+    monkeypatch.setattr(live_audio.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "pycaw", fake_pycaw)
+    monkeypatch.setitem(sys.modules, "pycaw.pycaw", fake_pycaw_pycaw)
+    monkeypatch.setattr(wpl, "find_fl_pid_windows", lambda: 4321)
+    snap = live_audio.fl_session_volume_snapshot()
+    assert snap == {"fl_session_pid": 4321, "fl_session_volume": 0.5, "fl_session_mute": False}
+
+
+def test_ducking_preference_snapshot_maps_registry_values(monkeypatch):
+    import types as _types
+
+    class _FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_open(key, path):
+        assert "Multimedia\\Audio" in path
+        return _FakeKey()
+
+    stub = _types.SimpleNamespace(
+        HKEY_CURRENT_USER=0,
+        OpenKey=fake_open,
+        QueryValueEx=lambda key, value: (3, 4),
+    )
+    monkeypatch.setattr(live_audio.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winreg", stub)
+    assert live_audio.ducking_preference_snapshot() == "do-nothing"
+
+    def missing(key, value):
+        raise FileNotFoundError(value)
+
+    stub.QueryValueEx = missing
+    assert live_audio.ducking_preference_snapshot() == "windows-default"
 
 
 # --- `auto` keeps FL's isolated capture even when it is silent (R3-M2) -----------

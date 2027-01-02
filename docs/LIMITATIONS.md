@@ -185,8 +185,14 @@ recent list and may refuse saves until FL runs at matching elevation.
   vs render" boundary still deserves a render-anchored re-measurement.
   Reading per-app Windows session volumes through raw ctypes crashes
   (access violation inside AudioSes `GetSession`) — session volume reads
-  must go through a proper COM wrapper (pycaw/comtypes), so the product
-  ships endpoint volume preflight only.
+  must go through a proper COM wrapper (pycaw/comtypes). Since batch14 the
+  `[audio]` extra includes `pycaw` (Windows-only) and `mixer_listen`'s
+  preflight reports FL's session volume/mute plus the communications-ducking
+  preference; a muted or attenuated FL session hard-fails the calibration
+  with `fl_session_warning` instead of returning silently wrong numbers.
+  Live-proven 2027-01-02: FL's session sat muted at 0.0 and endpoint
+  loopback captured foreign apps; the bounded-offset explained-trust tier
+  covers the stable FL-only process-tap attenuation.
 
 ### Mixer EQ
 - ✅ `mixer_get_eq`, `mixer_set_eq_band` — use the real API (`getEqGain`,

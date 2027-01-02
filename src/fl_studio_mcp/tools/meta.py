@@ -415,13 +415,19 @@ def register(
             str | None,
             Field(description="Skill name as listed by this tool with no arguments (e.g. 'drum-programming-genre'). Omit to list the available skills."),
         ] = None,
+        file: Annotated[
+            str | None,
+            Field(description="Optional reference file inside the skill directory (e.g. 'references/instruments-and-plugins.md'). Resolved against the skill folder; traversal and dotfiles are refused. Omit to read the skill's SKILL.md."),
+        ] = None,
     ) -> dict[str, Any]:
-        """Read an authored music-production skill guide (or list the skills).
+        """Read an authored music-production skill guide, one of its reference
+        files, or list the skills.
 
         Serves the same content as the `fl://skills/{name}` resource as a TOOL so
         clients whose connector does not surface MCP resources (some tunnel
-        connectors) can still follow the genre/production guidance. Read-only;
-        runs locally with no FL Studio connection."""
+        connectors) can still follow the genre/production guidance, including the
+        per-genre reference packs and the instruments map the SKILL.md files
+        point at. Read-only; runs locally with no FL Studio connection."""
         import re
         from pathlib import Path
 
@@ -435,15 +441,33 @@ def register(
             return {"skills": names}
         if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) is None:
             raise ToolError("Skill name must be lowercase letters, digits and hyphens")
-        target = (base / name / "SKILL.md").resolve()
-        if not target.is_relative_to(base) or not target.is_file():
+        skill_dir = (base / name).resolve()
+        if not skill_dir.is_relative_to(base) or not (skill_dir / "SKILL.md").is_file():
             raise ToolError(f"Unknown skill {name!r}; call this tool with no argument to list skills")
+        if file is None:
+            target = skill_dir / "SKILL.md"
+        else:
+            # Only simple relative names, no dotfiles, no traversal: every
+            # component must start with an alphanumeric character.
+            parts = [p for p in file.replace("\\", "/").split("/") if p not in ("", ".")]
+            if not parts or any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", p) is None
+                                for p in parts):
+                raise ToolError("file must be a relative path of simple names inside the skill directory")
+            target = skill_dir.joinpath(*parts).resolve()
+            if not target.is_relative_to(skill_dir) or not target.is_file():
+                raise ToolError(f"Unknown file {file!r} in skill {name!r}; omit `file` to read SKILL.md")
+        limit = 65536  # byte-bounded like every served text surface
         try:
             with target.open("rb") as fh:
-                text = fh.read(65536).decode("utf-8", errors="replace")  # byte-bounded
+                text = fh.read(limit).decode("utf-8", errors="replace")
         except OSError as exc:
             raise ToolError(f"Cannot read skill {name!r}: {exc}") from None
-        return {"name": name, "path": str(target), "text": text}
+        out: dict[str, Any] = {"name": name, "path": str(target), "text": text}
+        if file is not None:
+            out["file"] = file
+        if target.stat().st_size > limit:
+            out["truncated"] = True
+        return out
 
     @tools.read("List fLMCP Toolsets")
     def fl_list_toolsets() -> dict[str, Any]:

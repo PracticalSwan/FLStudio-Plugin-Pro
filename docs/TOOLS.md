@@ -38,7 +38,7 @@ Groups or presets can be selected with `FLMCP_TOOLSETS` (default `compact`, or `
 | `fl_call_raw` | action, params? | write ⚠ | Invoke a low-level FL Studio MIDI bridge action with its native parameters. |
 | `fl_batch` | actions | write ⚠ | Execute 1 to 32 ordered FL Studio bridge actions in a single MIDI wake tick. |
 | `fl_introspect` | module?, search?, include_docs? | read | List the Python scripting functions exposed by the currently running FL Studio build. |
-| `fl_skill_read` | name? | read | Read an authored music-production skill guide (or list the skills). |
+| `fl_skill_read` | name?, file? | read | Read an authored music-production skill guide, one of its reference files, or list the skills. |
 | `fl_list_toolsets` |  | read | List enabled fLMCP toolsets, presets, compact router status, disabled tools, and startup configuration. |
 | `fl_search_tools` | query?, group?, include_params?, limit? | read | Search all fLMCP tools (including unloaded groups) by keyword or group without expanding full schemas into context. |
 | `fl_enable_toolsets` | enable?, disable? | write | Add or remove fLMCP tool groups, presets, or individual tools dynamically on the live session and emit `tools/list_changed`. |

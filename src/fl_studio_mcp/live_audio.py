@@ -746,6 +746,72 @@ def endpoint_volume_snapshot() -> dict[str, Any] | None:
         return None
 
 
+def fl_session_volume_snapshot() -> dict[str, Any] | None:
+    """FL Studio's Windows audio-session volume/mute for capture preflight reports.
+
+    The session volume sits between FL's stream and EVERY Windows capture
+    backend (endpoint loopback captures post-endpoint, process loopback taps
+    post-session-volume), so a muted or attenuated FL session poisons every
+    live loudness measurement while FL's internal meters stay healthy
+    (live-proven 2027-01-02: FL's session sat muted at 0.0 and captures read
+    foreign apps instead). Requires the optional `pycaw` package - raw-ctypes
+    session enumeration access-violates inside AudioSes `GetSession`
+    (docs/LIMITATIONS.md). Returns None off-Windows, without pycaw, or when
+    FL runs without a session - diagnostic metadata, never a capture blocker."""
+    if sys.platform != "win32":
+        return None
+    try:
+        from importlib.util import find_spec
+
+        if find_spec("pycaw") is None:
+            return None
+        try:
+            from .win_process_loopback import find_fl_pid_windows
+
+            pid = find_fl_pid_windows()
+        except Exception:
+            log.debug("FL pid probe for session volume failed", exc_info=True)
+            return None
+        if not pid:
+            return None
+        from pycaw.pycaw import AudioUtilities
+
+        for session in AudioUtilities.GetAllSessions():
+            if session.ProcessId == pid and session.SimpleAudioVolume is not None:
+                return {"fl_session_pid": pid,
+                        "fl_session_volume": round(
+                            float(session.SimpleAudioVolume.GetMasterVolume()), 4),
+                        "fl_session_mute": bool(session.SimpleAudioVolume.GetMute())}
+    except Exception:
+        log.debug("FL session volume snapshot failed", exc_info=True)
+    return None
+
+
+def ducking_preference_snapshot() -> str | None:
+    """Windows communications-ducking preference for capture preflight reports.
+
+    Reads HKCU\\Software\\Microsoft\\Multimedia\\Audio\\UserDuckingPreference
+    (0 mute / 1 reduce-80% / 2 reduce-50% / 3 do-nothing). An absent value
+    means the Windows default; a communication app can duck FL's session and
+    a crashed one can leak the attenuation, silently poisoning live captures.
+    Returns None off-Windows or when the registry is unreadable."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Multimedia\Audio") as key:
+            value, _ = winreg.QueryValueEx(key, "UserDuckingPreference")
+        return {0: "mute", 1: "reduce-80%", 2: "reduce-50%", 3: "do-nothing"}.get(
+            value, f"unknown({value})")
+    except FileNotFoundError:
+        return "windows-default"
+    except OSError:
+        log.debug("ducking preference read failed", exc_info=True)
+        return None
+
+
 def capture_live(
     seconds: float,
     output_path: str | Path | None = None,
@@ -870,13 +936,21 @@ def capture_live(
         # Preflight only where the default RENDER endpoint is semantically
         # related to the capture: desktop loopback captures the endpoint mix
         # (post endpoint volume), process loopback taps the FL session stream
-        # (pre endpoint stage) — both are Windows render paths. Input devices
-        # and the macOS tap are unrelated to it, and attaching the default
-        # render volume there would invite misreads.
+        # (post session volume, pre endpoint stage) — both are Windows render
+        # paths, and BOTH sit downstream of FL's audio-session volume, so the
+        # session snapshot is attached alongside the endpoint one. Input
+        # devices and the macOS tap are unrelated to them, and attaching the
+        # default render volume there would invite misreads.
         if sys.platform == "win32" and str(info.get("backend", "")).startswith("wasapi"):
             volume = endpoint_volume_snapshot()
             if volume is not None:
                 info.update(volume)
+            session = fl_session_volume_snapshot()
+            if session is not None:
+                info.update(session)
+            ducking = ducking_preference_snapshot()
+            if ducking is not None:
+                info["ducking_preference"] = ducking
         if info.get("silent_capture"):
             info["hint"] = silent_hint or (
                 "Captured digital silence. Make sure FL Studio is playing"

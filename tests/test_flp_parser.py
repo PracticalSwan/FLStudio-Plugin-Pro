@@ -44,6 +44,11 @@ def test_project_entities_and_arrangements(tmp_path, stride):
     f.write_bytes(original)
     d = inspect_flp(f)
     assert d["ok"] and not d["warnings"] and f.read_bytes() == original
+    # The hash covers exactly the parsed bytes so remote clients can verify a
+    # project lineage (e.g. house_edm_v1 01907f9f...) without shell access.
+    import hashlib
+
+    assert d["sha256"] == hashlib.sha256(original).hexdigest()
     assert (d["title"], d["author"], d["genre"], d["ppq"], d["tempo"]) == ("東京", "Jan", "Jazz", 96, 127.5)
     channel, = d["channels"]
     assert channel == {"index": 0, "name": "Drums", "plugin": "Fruity Wrapper", "mixer_track": 160,
