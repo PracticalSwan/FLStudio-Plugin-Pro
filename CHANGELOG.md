@@ -5,6 +5,23 @@ FL Studio Plugin Pro changes are listed under Unreleased; the historical release
 
 ## [Unreleased]
 
+- Mix-density release round (2027-01-02, build `1.0.0+batch13.9`): the version label moved across the
+  eight release spots (pyproject, README, server.json, mcpb manifest + pyproject + pin, package
+  `__init__`, bridge `BRIDGE_VERSION`, piano-roll `PIANO_ROLL_BUILD`) with the offline gates green
+  (release/build tests 47 passed, ruff, TOOLS.md check, flbench 50/50 strict). The production
+  arrangement's loudness gap was attacked at mix level under a swarm-audited design: insert-fader
+  rebalance with the kick and drum bus held as peak anchors (Bass +3.5, Chords +3.0, Clap +2.0,
+  OpHat +1.5, Lead +1.0, Closed-hat +1.0 dB) and note-level density in the drop's sparse second
+  halves (pattern 2 local bars 9-16: 52 closed-hat 16th notes, 24 open-hat figures, 8 clap
+  backbeats, +0.15 pad and +0.10 bass-root velocity lifts; P2 384→468 notes, groove locking, stabs,
+  single climax and arrangement untouched; saved sha 01907f9f). Certification used paired offline
+  renders, which also closed the December render anomaly as procedural: FL's CLI render exports the
+  last-saved state, and the chain is now saved, so renders carry it (drop half-2 −21.79→−17.99 LUFS,
+  +3.80; build +2.54; full programme −13.42→−12.83; crest 11.2→10.1; LRA 12.9→9.5). A live
+  endpoint-loopback capture failed to receive mid-pass while FL's internal meters stayed healthy —
+  the recorded Windows session-level capture instability re-confirmed live; certification therefore
+  moved to offline renders and live-capture iteration was stopped per the honest-stop rule.
+
 - Panel UI round 8 (2027-01-01): an operator-reported defect probed to root cause — the Quick-actions
   Connect button crossed its card's left border at wide viewports because the non-wrapping `.actions`
   row overflowed when the auto-fit grid narrowed the card (flex-end pushes overflow out the left side);
