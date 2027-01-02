@@ -760,10 +760,13 @@ def capture_live(
     (PortAudio device). `auto` on Windows tries `wasapi_process` first when no
     `device` is given and a single FL process is running, then falls back to
     `wasapi`; on macOS it prefers `coreaudio_tap`. A silent process capture in
-    `auto` is kept as is (`isolated=True`, `silent_capture=True` and a hint):
-    it is never swapped for the whole desktop mix, which would leak browsers and
-    system sounds. With `wasapi_process`, `device` is the PID to isolate (a
-    positive int or a string of digits; default: the running FL Studio);
+    `auto` is kept as is for captures under 2 s (`isolated=True`,
+    `silent_capture=True` and a hint) — it is never swapped for the whole
+    desktop mix, which would leak browsers and system sounds. For captures of
+    2 s and more a persistently silent process session triggers one endpoint
+    retry: the result carries `endpoint_mix_note` disclosing that other apps'
+    audio may be mixed in. With `wasapi_process`, `device` is the PID to isolate
+    (a positive int or a string of digits; default: the running FL Studio);
     anything else is rejected.
     """
     if not math.isfinite(seconds) or not 0.2 <= seconds <= 60.0:

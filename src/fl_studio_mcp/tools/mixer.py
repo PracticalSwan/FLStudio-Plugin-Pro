@@ -1380,10 +1380,14 @@ def register(tools: ToolRegistrar, describe_toolsets=None) -> None:
             slot = entry.get("slot")
             if slot is None:
                 continue
-            setslot = client.call("mixer.setSlot", track=track, slot=int(slot),
-                                  enabled=True, mix=1.0)
-            normalized.append({"slot": int(slot), "enabled": True, "mix": 1.0,
-                               "ok": bool(setslot.get("ok", True))})
+            try:
+                setslot = client.call("mixer.setSlot", track=track, slot=int(slot),
+                                      enabled=True, mix=1.0)
+                normalized.append({"slot": int(slot), "enabled": True, "mix": 1.0,
+                                   "ok": bool(setslot.get("ok", True))})
+            except Exception as exc:  # noqa: BLE001 - report per-slot, keep the load result
+                normalized.append({"slot": int(slot), "enabled": True, "mix": 1.0,
+                                   "ok": False, "error": f"{type(exc).__name__}: {exc}"})
         if normalized:
             result["slot_mix_normalized"] = normalized
         result["plugin"] = entry_name
