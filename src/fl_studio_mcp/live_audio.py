@@ -809,11 +809,29 @@ def capture_live(
                     log.warning("FL process loopback capture failed (%s); falling back to endpoint loopback",
                                 process_error)
                     info = None
-                if info is not None:
+                if info is not None and info.get("silent_capture") and seconds >= 2.0:
+                    # A silent FL-only capture used to be kept as the result, but
+                    # when the process session goes persistently silent while FL
+                    # still plays (live-proven 2027-01-01: three sessions in a
+                    # row), auto mode must recover via the endpoint mix instead
+                    # of returning silence. The endpoint mix can leak other apps'
+                    # audio, so the result says so.
+                    log.warning("FL process loopback captured silence; "
+                                "retrying via the endpoint loopback mix")
+                    try:
+                        retry = capture_wasapi_loopback(seconds, target)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        log.warning("endpoint loopback retry failed (%s); keeping the isolated capture", exc)
+                    else:
+                        retry["isolated"] = False
+                        retry["process_loopback_silent"] = True
+                        retry["endpoint_mix_note"] = ("the FL-only capture came back silent, so this is "
+                                                      "the endpoint mix - other apps' audio may be mixed in")
+                        info = retry
+                        silent_hint = None
+                if info is not None and "isolated" not in info:
                     info["isolated"] = True
                     if info.get("silent_capture"):
-                        # Keep the FL-only capture: the endpoint mix would leak every other app.
-                        log.warning("FL process loopback captured silence; keeping the isolated capture")
                         silent_hint = _SILENT_PROCESS_HINT
 
         use_wasapi = backend == "wasapi" or (backend == "auto" and _wasapi_available() and not isinstance(device, int))

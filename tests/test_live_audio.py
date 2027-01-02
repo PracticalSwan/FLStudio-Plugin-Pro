@@ -346,21 +346,35 @@ class _Loopbacks:
                 "device": "Speakers", "silent_capture": self._endpoint_silent}
 
 
-def test_auto_keeps_a_silent_process_capture_isolated(tmp_path, monkeypatch, caplog):
+def test_auto_retries_a_silent_process_capture_via_the_endpoint_mix(tmp_path, monkeypatch, caplog):
+    """Live-proven 2027-01-01: the FL process session can go persistently silent
+    while FL still plays (the b21-era keep-silent rule then returned silence for
+    every later capture). Auto mode must recover through the endpoint mix and
+    disclose that other apps' audio may be mixed in."""
     fakes = _Loopbacks(monkeypatch)
     target = (tmp_path / "auto.wav").resolve()
     with caplog.at_level("WARNING", logger="fl_studio_mcp.live_audio"):
-        out = live_audio.capture_live(1.0, output_path=target, backend="auto")
-    assert out["backend"] == "wasapi_process_loopback" and out["isolated_pid"] == 4321
-    assert out["isolated"] is True and out["silent_capture"] is True and out["temporary"] is False
-    assert "fallback_from" not in out and "endpoint_loopback_silent" not in out
-    assert "endpoint_loopback_error" not in out
-    hint = out["hint"]
-    assert "isolated" in hint and "ASIO" in hint and "backend='wasapi'" in hint
-    assert out["path"] == str(target) and target.read_bytes() == b"process"
-    assert fakes.process_calls == [(1.0, target, 4321)]
+        out = live_audio.capture_live(2.5, output_path=target, backend="auto")
+    assert out["backend"] == "wasapi" and out["isolated"] is False
+    assert out["process_loopback_silent"] is True
+    assert "endpoint_mix_note" in out and "other apps" in out["endpoint_mix_note"]
+    assert "hint" not in out
+    assert fakes.process_calls == [(2.5, target, 4321)]
+    assert fakes.endpoint_calls == [(2.5, target, None)]
+    assert out["path"] == str(target) and target.read_bytes() == b"endpoint"
     assert list(tmp_path.iterdir()) == [target]
-    assert "keeping the isolated capture" in caplog.text
+    assert "retrying via the endpoint loopback mix" in caplog.text
+
+
+def test_auto_keeps_a_short_silent_process_capture_isolated(tmp_path, monkeypatch):
+    # A 1 s capture can be genuinely silent (section boundary): no retry, no
+    # desktop mix - the documented b21 leak protection still holds there.
+    fakes = _Loopbacks(monkeypatch)
+    out = live_audio.capture_live(1.0, output_path=tmp_path / "auto.wav", backend="auto")
+    assert out["backend"] == "wasapi_process_loopback" and out["isolated"] is True
+    assert out["silent_capture"] is True and "hint" in out
+    assert fakes.endpoint_calls == []
+    assert (tmp_path / "auto.wav").read_bytes() == b"process"
 
 
 @pytest.mark.parametrize("endpoint_silent", [False, True])
